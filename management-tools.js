@@ -3,13 +3,13 @@ const el=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=
 const home=document.getElementById('view-home');if(!home)return;
 const panel=el('section');panel.className='card';panel.append(el('h2','Indicadores de manutenção'));
 panel.classList.add('maintenance-indicators');
-panel.append(el('p','Indicadores das vistorias salvas e sincronizadas neste aparelho.'));
+panel.append(el('p','Todos os pontos registrados nas vistorias salvas, sincronizadas e em edição neste aparelho.'));
 const holder=el('label','Área da vistoria');holder.className='indicator-area';
 const filter=el('select');filter.setAttribute('aria-label','Área dos indicadores');holder.append(filter);panel.append(holder);
 const summary=el('div');summary.className='indicator-grid';summary.setAttribute('aria-live','polite');panel.append(summary);
 const csv=el('button','Exportar indicadores para Excel (CSV)');csv.type='button';panel.append(csv);
 const anchor=home.querySelector('.home-metrics-disclosure')||home.querySelector('.metrics');anchor.after(panel);
-function indicatorRows(){return historyItems.flatMap(x=>(x.document.records||[]).map(p=>({p,m:x.document.meta,area:vistoriaReportArea(x.document)})))}
+function indicatorRows(){return window.VistoriaAllReportRows().map(({r:p,doc})=>({p,m:doc.meta,area:vistoriaReportArea(doc)}))}
 function indicatorFilter(data,area){
  const key=v=>String(v||'').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR');
  return data.filter(row=>!area||key(row.area)===area);
@@ -17,7 +17,7 @@ function indicatorFilter(data,area){
 function rows(){return indicatorFilter(indicatorRows(),filter.value)}
 function update(){
  const old=filter.value;
- const catalog=vistoriaAreaCatalog();
+ const catalog=[...vistoriaAreaCatalog(),...indicatorRows().map(row=>row.area)];
  const unique=new Map(catalog.map(name=>[vistoriaAreaKey(name),vistoriaAreaName(name)]).filter(([key])=>key));
  const choices=[['','Todas as áreas'],...unique];
  if(filter.options.length!==choices.length||choices.some(([value,label],i)=>filter.options[i]?.value!==value||filter.options[i]?.text!==label)){
@@ -32,7 +32,7 @@ function update(){
  const completion=el('div');completion.className='indicator-completion';completion.append(el('span','Índice de conclusão'),el('strong',data.length?(100*done/data.length).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':'—'));
  const meter=el('progress');meter.max=Math.max(1,data.length);meter.value=done;meter.setAttribute('aria-label','Índice de conclusão');completion.append(meter);summary.append(completion);
 }
-filter.onchange=update;document.addEventListener('vistoria-saved',update);new MutationObserver(update).observe(document.getElementById('historyList'),{childList:true});update();
+filter.onchange=update;for(const event of ['vistoria-saved','vistoria-history-refreshed','vistoria-dirty'])document.addEventListener(event,update);new MutationObserver(update).observe(document.getElementById('historyList'),{childList:true});new MutationObserver(update).observe(document.getElementById('entries'),{childList:true});update();
 const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 csv.onclick=()=>{const table=[['OS / referência','Data','TAG','Área da vistoria','Localização do ponto','Equipamento','Prioridade','Situação','Responsável','Prazo','Condição','Ação'],...rows().map(({p,m,area})=>[p.pointWorkOrder||m.workOrder||m.number,m.date,p.tag,area,p.area,p.equipment,p.priority,p.status,p.owner,p.deadline,p.problem,p.action])];download(new Blob(['\ufeff'+table.map(row=>row.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'Indicadores-vistoria-'+today()+'.csv')};
 // O ditado é controlado por voice-dictation.js para evitar botões e captações duplicados.

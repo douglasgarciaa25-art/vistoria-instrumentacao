@@ -74,6 +74,6 @@
  $('entries').addEventListener('click',e=>{if(e.target.closest('[data-edit],[data-duplicate-item]'))show('editor',true)},true);
  function update(){updateReportSummary();const docs=historyItems.map(r=>r.document),points=reportPointsAcrossSavedReports(historyItems,activeReportId,records);$('metricReports').textContent=docs.length;$('metricPoints').textContent=points.length;$('metricPending').textContent=points.filter(r=>['Pendente','Em acompanhamento'].includes(r.status)).length;$('count').textContent=records.length;const label=$('number').value||'Vistoria em edição';$('activeLabel').textContent=label;$('currentReference').textContent=label;
  document.querySelectorAll('.badge').forEach(b=>{b.dataset.tone=/Crítica|Alta/.test(b.textContent)?'urgent':/Corrigido|Sem pendência/.test(b.textContent)?'good':'neutral'})}
- for(const el of [$('historyList'),$('entries')])new MutationObserver(update).observe(el,{childList:true,subtree:true});$('number').addEventListener('input',update);
+ for(const el of [$('historyList'),$('entries')])new MutationObserver(update).observe(el,{childList:true,subtree:true});$('number').addEventListener('input',update);document.addEventListener('vistoria-history-refreshed',update);
  function connection(){$('connectionBadge').textContent=navigator.onLine?'Online':'Offline';$('connectionBadge').classList.toggle('offline',!navigator.onLine)}addEventListener('online',connection);addEventListener('offline',connection);connection();show('home');
 })();

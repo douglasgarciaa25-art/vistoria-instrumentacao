@@ -495,8 +495,10 @@ test('indicadores usam exclusivamente o cadastro de áreas das vistorias',()=>{
  assert.equal(apply(data,'').length,4);
  assert.equal(apply(data,'c240').length,0);
  assert.equal(JSON.stringify(data),original);
- assert.match(source,/const catalog=vistoriaAreaCatalog\(\)/);
- assert.match(source,/area:vistoriaReportArea\(x.document\)/);
+ assert.match(source,/vistoriaAreaCatalog\(\)/);
+ assert.match(source,/area:vistoriaReportArea\(doc\)/);
+ assert.match(source,/window\.VistoriaAllReportRows\(\)/);
+ assert.match(source,/vistoria-history-refreshed/);
  assert.match(source,/\.\.\.rows\(\)\.map/);
  assert.doesNotMatch(source,/const sub=control|const equipment=control|const status=control/);
 });
@@ -511,3 +513,16 @@ test('modo rápido organiza seções e mantém os controles originais',()=>{
  assert.match(css,/quick-save-row\{position:sticky/);
  assert.match(css,/indicator-grid\{display:grid/);
 });
+
+ test('painel e plano usam a mesma origem do relatório e atualizam após sincronização',()=>{
+ const workflow=readFileSync('workflow.js','utf8'),management=readFileSync('management-tools.js','utf8'),history=readFileSync('history.js','utf8'),layout=readFileSync('layout.js','utf8');
+ for(const source of [workflow,management,history,layout])assert.doesNotThrow(()=>new vm.Script(source));
+ const start=workflow.indexOf(' const pointKey='),end=workflow.indexOf(' function selectedRows()',start);
+ const saved=[{id:'a',document:{meta:{reportArea:'BV'},records:[{pointId:'a1',status:'Pendente'},{pointId:'a2',status:'Pendente'}]}},{id:'b',document:{meta:{reportArea:'BVO',finalizedAt:'2026-11-28'},records:[{pointId:'b1',status:'Corrigido'}],deletedPoints:[{point:{pointId:'b2'}}]}}];
+ const current={meta:{reportArea:'BV'},records:[{pointId:'a1',status:'Corrigido'},{pointId:'a3',status:'Em acompanhamento'},{pointId:'a4',status:'Pendente'}]};
+ const context={window:{},data:()=>current,activeReportId:'a',historyItems:saved};
+ vm.runInNewContext(workflow.slice(start,end),context);
+ const rows=context.window.VistoriaAllReportRows();
+ assert.equal(rows.length,4);assert.equal(rows.filter(x=>x.r.status==='Corrigido').length,2);assert.equal(rows.filter(x=>x.id==='a').length,3);assert.ok(!rows.some(x=>x.r.pointId==='b2'));
+ assert.match(workflow,/actionRows=scopedRows\(\)/);assert.match(history,/dispatchEvent\(new CustomEvent\('vistoria-history-refreshed'\)\)/);assert.match(layout,/vistoria-history-refreshed/);
+ });
