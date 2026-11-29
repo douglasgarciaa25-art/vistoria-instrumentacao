@@ -526,3 +526,15 @@ test('modo rápido organiza seções e mantém os controles originais',()=>{
  assert.equal(rows.length,4);assert.equal(rows.filter(x=>x.r.status==='Corrigido').length,2);assert.equal(rows.filter(x=>x.id==='a').length,3);assert.ok(!rows.some(x=>x.r.pointId==='b2'));
  assert.match(workflow,/actionRows=scopedRows\(\)/);assert.match(history,/dispatchEvent\(new CustomEvent\('vistoria-history-refreshed'\)\)/);assert.match(layout,/vistoria-history-refreshed/);
  });
+
+ test('prévia consolidada não mostra aviso vazio do editor quando há pontos de outra vistoria',()=>{
+ const source=readFileSync('workflow.js','utf8');
+ const start=source.indexOf(' function renderSelectedPreview(){'),end=source.indexOf(' function selectedReportSnapshot(',start);
+ const placeholder={hidden:false},emptySelection={hidden:false},makeSummary={disabled:true},otherPreview={replaceChildren(){},append(){}};
+ const element=()=>({append(){},textContent:'',className:''});
+ const context={$:id=>id==='entries'?{querySelectorAll:selector=>selector===':scope > .empty'?[placeholder]:[]}:makeSummary,records:[],selectedPoints:new Set(['other']),activeReportId:'empty',selectedRows:()=>[{id:'other',r:{tag:'TAG',photos:[]},doc:{meta:{}},i:0}],otherPreview,emptySelection,document:{createElement:element},reportPointDetails:()=>[]};
+ vm.runInNewContext(source.slice(start,end)+';renderSelectedPreview()',context);
+ assert.equal(placeholder.hidden,true);assert.equal(emptySelection.hidden,true);assert.equal(makeSummary.disabled,false);
+ context.selectedPoints.clear();context.selectedRows=()=>[];vm.runInNewContext(source.slice(start,end)+';renderSelectedPreview()',context);
+ assert.equal(placeholder.hidden,true);assert.equal(emptySelection.hidden,false);assert.equal(makeSummary.disabled,true);
+ });

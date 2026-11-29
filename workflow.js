@@ -71,6 +71,8 @@
  otherPreview.id='otherSelectedPoints';
  $('entries').after(otherPreview);
  function renderSelectedPreview(){
+  // O estado vazio do editor não representa o consolidado de todas as vistorias.
+  for(const placeholder of $('entries').querySelectorAll(':scope > .empty'))placeholder.hidden=true;
   $('entries').querySelectorAll('.entry').forEach((entry,i)=>{
    const r=records[i];entry.hidden=!r||!selectedPoints.has(currentKey(r));
   });
