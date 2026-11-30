@@ -3,8 +3,8 @@
  if(matchMedia('(display-mode: standalone)').matches||navigator.standalone)panel.hidden=true;
  function network(){state.textContent=navigator.onLine?'Nuvem disponível com conexão à internet.':'Sem internet. Continue preenchendo neste aparelho; salve na nuvem quando a conexão voltar.'}
  network();addEventListener('online',network);addEventListener('offline',network);
- addEventListener('beforeinstallprompt',event=>{event.preventDefault();prompt=event;button.textContent='Instalar aplicativo';help.textContent='Adicione Vistorias ao celular para abrir em uma tela própria.'});
- button.addEventListener('click',async()=>{if(!prompt){help.textContent='No Chrome, toque em ⋮ → Instalar aplicativo.';return}const pending=prompt;prompt=null;await pending.prompt();const result=await pending.userChoice;button.textContent=result.outcome==='accepted'?'Instalação solicitada':'Como instalar'});
+ addEventListener('beforeinstallprompt',event=>{event.preventDefault();prompt=event;button.textContent='Baixar / instalar aplicativo';help.textContent='Toque para instalar Vistoria Técnica diretamente no celular.'});
+ button.addEventListener('click',async()=>{if(!prompt){help.textContent=/iPad|iPhone|iPod/i.test(navigator.userAgent||'')?'No Safari, toque em Compartilhar → Adicionar à Tela de Início.':'No Chrome, toque em ⋮ → Instalar aplicativo (ou Adicionar à tela inicial).';return}const pending=prompt;prompt=null;button.disabled=true;try{await pending.prompt();const result=await pending.userChoice;button.textContent=result.outcome==='accepted'?'Instalação solicitada':'Baixar / instalar aplicativo';if(result.outcome!=='accepted')help.textContent='Você pode tentar pelo menu de instalação do navegador.'}catch{help.textContent='Instalação direta indisponível. Use o menu de instalação do navegador.'}finally{button.disabled=false}});
  addEventListener('appinstalled',()=>{panel.hidden=true;prompt=null});
  // Um único controle de atualização, independente do painel de instalação.
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(reg=>{
