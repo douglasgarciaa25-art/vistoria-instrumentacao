@@ -126,6 +126,19 @@
    input.setAttribute('aria-label','Selecionar ponto '+(i+1)+' '+(r.tag||''));
   });
  }
+ function selectOpenedReportPoints(rows,reportId,selection){
+  selection.clear();
+  for(const row of rows)if(row.id===reportId)selection.add(row.key);
+ }
+ function selectOpenedReport(reportId){
+  if(reportId!==activeReportId)return;
+  filterReportId=reportId;initialSelectionPending=false;
+  $('onlySelectedPoints').checked=true;$('reportSearch').value='';$('reportStatusFilter').value='';
+  if(selectionDialog.open)selectionDialog.close();
+  selectOpenedReportPoints(scopedRows(),reportId,selectedPoints);
+  invalidateSummary();filterReport();
+ }
+ document.addEventListener('vistoria-review-opened',event=>selectOpenedReport(event.detail?.reportId));
  function filterReport(){
   if(filterReportId!==activeReportId){filterReportId=activeReportId;selectedPoints.clear();initialSelectionPending=true;invalidateSummary();$('onlySelectedPoints').checked=true;$('reportSearch').value='';$('reportStatusFilter').value='';if(selectionDialog.open)selectionDialog.close()}
   updatePointSelection();
