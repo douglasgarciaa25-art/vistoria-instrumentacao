@@ -29,3 +29,12 @@ test('operação em andamento não força atualização',async()=>{const s=setup
 test('atualização já ativada por outra aba salva antes de recarregar',async()=>{const s=setup({activateElsewhere:true});await s.click();assert.deepEqual(s.events,['save','reload']);});
 test('timeout libera botão para nova tentativa sem descartar dados',async()=>{const s=setup({autoActivate:false});const pending=s.click();await new Promise(resolve=>setImmediate(resolve));assert.equal(s.timers.size,1);for(const cb of [...s.timers.values()])cb();await pending;assert.equal(s.button().disabled,false);assert.equal(s.main.inert,false);assert.ok(!s.events.includes('reload'));});
 test('não há segundo botão de atualização',()=>{const e=readFileSync(new URL('./enhancements.js',import.meta.url),'utf8');assert.doesNotMatch(e,/applyUpdate|ACTIVATE_UPDATE|controllerchange/);assert.match(source,/action.id='vistoria-update'/);});
+
+
+test('instalação fica visível abaixo do backup na aba Nuvem',()=>{
+ const layout=readFileSync(new URL('./layout.js',import.meta.url),'utf8');
+ const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+ assert.match(layout,/storage\.append\(cloud,extras,install\)/);
+ assert.doesNotMatch(layout,/extras\.append\(extrasTitle,backup,install\)/);
+ assert.match(html,/id="installApp"[^>]*>Baixar \/ instalar aplicativo/);
+});
