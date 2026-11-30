@@ -338,6 +338,7 @@ $('historyList').addEventListener('click',e=>{
   if(!row)throw Error('Vistoria não encontrada. Atualize a lista.');
   reset();activeReportId=row.id;fill(row.document);
   await persistCurrent();
+  document.dispatchEvent(new CustomEvent('vistoria-review-opened',{detail:{reportId:row.id}}));
   const tab=document.querySelector('[data-view="review"]');
   if(tab)tab.click();
   notify(records.length?'Relatório da vistoria selecionada aberto.':'Esta vistoria ainda não possui pontos adicionados ao relatório.');
