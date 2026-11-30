@@ -538,3 +538,18 @@ test('modo rápido organiza seções e mantém os controles originais',()=>{
  context.selectedPoints.clear();context.selectedRows=()=>[];vm.runInNewContext(source.slice(start,end)+';renderSelectedPreview()',context);
  assert.equal(placeholder.hidden,true);assert.equal(emptySelection.hidden,false);assert.equal(makeSummary.disabled,true);
  });
+
+
+test('Ver relatório seleciona automaticamente apenas os pontos da vistoria aberta',()=>{
+ const source=readFileSync('workflow.js','utf8'),history=readFileSync('history.js','utf8');
+ const start=source.indexOf(' function selectOpenedReportPoints('),end=source.indexOf(' function selectOpenedReport(',start);
+ const select=new Function(source.slice(start,end)+';return selectOpenedReportPoints')();
+ const rows=[{id:'a',key:'a1'},{id:'b',key:'b1'},{id:'b',key:'b2'}];
+ const selected=new Set(['b1']);
+ select(rows,'a',selected);assert.deepEqual([...selected],['a1']);
+ selected.clear();assert.equal(selected.size,0);
+ select(rows,'b',selected);assert.deepEqual([...selected],['b1','b2']);
+ select(rows,'c',selected);assert.equal(selected.size,0);
+ assert.match(history,/dispatchEvent\(new CustomEvent\('vistoria-review-opened'/);
+ assert.match(source,/addEventListener\('vistoria-review-opened'/);
+});
