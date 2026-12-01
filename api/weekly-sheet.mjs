@@ -1,4 +1,4 @@
-export function createHandler({getId=()=>process.env.VISTORIA_WEEKLY_SHEET_ID}={}){
+export function createHandler({getId=()=> '1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'}={}){
  return function handler(req,res){
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Robots-Tag','noindex, nofollow');
