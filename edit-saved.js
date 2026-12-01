@@ -62,7 +62,7 @@
  const originalFill=fill;fill=function(d){originalFill(d);refreshPicker()};
  window.openSavedPointEditor=function(){
   const defaults={condition:'',priority:'Média',status:'Pendente'};
-  const pending=editing!==null||photos.length||itemKeys.some(k=>{const el=$(k);if(!el)return false;const value=el.value.trim();if(!value)return false;if(el.tagName==='SELECT')return value!==(el.querySelector('option[selected]')||el.options[0])?.value;return value!==(defaults[k]||'')});
+  const pending=editing!==null||photos.length||itemKeys.some(k=>{const el=$(k);if(!el)return false;const value=el.value.trim();if(!value)return false;if(k==='area'&&window.VistoriaAreaDefault?.isInherited())return false;if(el.tagName==='SELECT')return value!==(el.querySelector('option[selected]')||el.options[0])?.value;return value!==(defaults[k]||'')});
   if(!pending&&records.length)openPoint(0);
   refreshPicker();
  };
