@@ -64,8 +64,15 @@ async function syncDirectInstrumentation(tools,C){
   if(requests.length)await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});
   const verified=await cells(name,row,last);
   if(val(verified[ix]).slice(0,5)!==a||val(verified[ix+1]).slice(0,5)!==b||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
+  // A successful write is not sufficient: confirm calculated HH as well.
+  const calcMinutes=c=>{const n=c?.effectiveValue?.numberValue;if(typeof n==='number'&&Number.isFinite(n))return n*1440;const m=val(c).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:null;};
+  const ownHH=calcMinutes(verified[ix+2]);
+  if(ownHH===null||Math.abs(ownHH-(j.end_min-j.start_min))>0.01)throw Error('HH calculado diverge do horário registrado; conferir fórmula na planilha');
+  const allHH=[];for(let k=j.planned?8:7;k<total;k+=3)allHH.push(calcMinutes(verified[k]));
+  const totalHH=calcMinutes(verified[total]);
+  if(totalHH===null||allHH.some(v=>v===null)||Math.abs(totalHH-allHH.reduce((n,v)=>n+v,0))>0.01)throw Error('Total de HH da OS diverge da soma dos profissionais; conferir fórmula');
   if(j.planned&&j.executed&&val(verified[5])!=='SIM')throw Error('Status não confirmado');
   await finish(j,'synced',name+' · linha '+row);stats.synced++;
- }catch(e){const msg=String(e.message||e).slice(0,250);await finish(j,'conflict',msg);stats.conflicts.push({unit:j.unit,os:j.target.os,reason:msg});}}
+ }catch(e){const msg=String(e.message||e).slice(0,250);if(/Google Planilhas: (401|403|429|5\d\d)|timeout|aborted|Falha no banco|fetch failed|rate limit|temporarily unavailable/i.test(msg))throw e;await finish(j,'conflict',msg);stats.conflicts.push({unit:j.unit,os:j.target.os,reason:msg});}}
  return stats;
 }
