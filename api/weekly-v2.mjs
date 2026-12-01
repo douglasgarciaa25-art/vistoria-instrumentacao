@@ -28,7 +28,7 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
     let rows;try{rows=C.parsePlan(b.csv,week);}catch(e){return reply(400,{error:e.message})}
     if(rows.length>1500)return reply(400,{error:'Limite de 1500 operações por arquivo.'});
     const records=rows.map(r=>({...r,operation_key:createHash('sha256').update(JSON.stringify([r.os,normalized(r.description),normalized(r.tag),r.scheduled])).digest('hex'),created_by:member.google_subject}));
-    await db('vistoria_weekly_plans?on_conflict=week,operation_key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(records)});
+    await db('vistoria_weekly_plans?on_conflict=week,operation_key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,missing=default,return=minimal'},body:JSON.stringify(records)});
     return reply(200,{ok:true,imported:records.length});
    }
    if(b.action==='log'){
