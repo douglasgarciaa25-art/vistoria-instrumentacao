@@ -5,6 +5,10 @@
   ],
   "builds": [
     {
+      "src": "api/weekly-v2.mjs",
+      "use": "@vercel/node"
+    },
+    {
       "src": "api/weekly-sheet.mjs",
       "use": "@vercel/node"
     },
@@ -100,6 +104,10 @@
     }
   ],
   "routes": [
+    {
+      "src": "/api/weekly-v2",
+      "dest": "/api/weekly-v2.mjs"
+    },
     {
       "src": "/api/weekly-sheet",
       "dest": "/api/weekly-sheet.mjs"
