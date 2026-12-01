@@ -257,7 +257,7 @@
   const row=routineCatalog.find(r=>r.tag===routineSelect.value);if(!row)return;
   if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento? As marcações e observações serão reiniciadas. Revise as fotos antes de salvar.')){refreshEquipmentChoice();return;}
   const changed=normalizeTag($('tag').value)!==normalizeTag(row.tag);if(changed){$('checklistData').value='';routineObservation.value='';resetRoutineExtras();legacyRoutineLabels=null;profileSelect.value=inferRoutineProfile(row.equipment);}
-  $('tag').value=row.tag;$('area').value=row.area;$('equipment').value=row.equipment||'';routineManual=false;drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
+  $('tag').value=row.tag;$('area').value=row.area||$('reportArea').value.trim();$('equipment').value=row.equipment||'';inheritedArea=row.area?'':$('area').value;routineManual=false;drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
  };
  profileSelect.onchange=()=>{if(checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Trocar o tipo de equipamento e reiniciar as marcações?')){profileSelect.value=checklistValues()[0]?.profile||'Geral';return;}legacyRoutineLabels=null;$('checklistData').value='';scaleError.value='';reference.value='';indicated.value='';limit.value='';drawRoutine();updateRoutineFields();save();};
  for(const el of [scaleError,reference,indicated,unit,limit,priorityChoice,statusChoice])el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{updateRoutineFields();save()});
@@ -539,10 +539,31 @@
   if(document.getElementById('status').value==='Corrigido')expanded[3]=true;
   render();
  });
+
+ // A área geral é um valor inicial, não substitui a localização técnica já registrada.
+ let inheritedArea='';
+ function inheritedPointArea(current,previous,general,isEditing){
+  if(isEditing)return current;
+  return !String(current||'').trim()||current===previous?String(general||'').trim():current;
+ }
+ function applyReportArea(){
+  const field=$('area'),general=$('reportArea').value.trim(),old=field.value;
+  const next=inheritedPointArea(old,inheritedArea,general,editing!==null);
+  if(editing===null&&(!old.trim()||old===inheritedArea)){field.value=next;inheritedArea=next;}
+  if(routine)refreshEquipmentChoice();
+ }
+ window.VistoriaAreaDefault={
+  isInherited:()=>editing===null&&!!inheritedArea&&$('area').value===inheritedArea,
+  markSpecific:()=>{inheritedArea='';if(routine)refreshEquipmentChoice();}
+ };
+ $('reportArea').addEventListener('change',()=>{applyReportArea();save();});
+ $('area').addEventListener('input',()=>{inheritedArea='';});
+ const oldBlankReport=blankReport;
+ blankReport=function(){const result=oldBlankReport.apply(this,arguments);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
  const oldReset=reset;
- reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));setStep(0);return result};
+ reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
- fill=function(){const result=oldFill.apply(this,arguments);switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
+ fill=function(){const result=oldFill.apply(this,arguments);inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
  document.getElementById('savedPointPicker')?.addEventListener('vistoria-saved-point-opened',()=>{
   switchInspectionMode(typeField.value==='Rotina',{restore:true});revealFilledOptions();setStep(0);
  });
