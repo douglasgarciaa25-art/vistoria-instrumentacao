@@ -87,3 +87,14 @@ export async function inspectExpiredFile(task){
  return {photos:[...new Set(packet.photos)]};
 }
 export async function removeExpiredFile(id){try{await drive(API+'/'+encodeURIComponent(id),{method:'DELETE'});}catch(e){if(e.message!=='Drive central: 404')throw e;}}
+
+/* Restricted to the existing weekly instrumentation workbook. No token leaves the server. */
+export async function weeklyGoogleRequest(suffix='',options={}){
+ const root='https://sheets.googleapis.com/v4/spreadsheets/1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
+ if(typeof suffix!=='string'||!(suffix===''||suffix.startsWith('?')||suffix.startsWith('/values/')||suffix===':batchUpdate'))throw Error('Operação de planilha fora do escopo');
+ const method=options.method||'GET';
+ if((method!=='GET'&&method!=='POST')||(method==='POST'&&suffix!==':batchUpdate'))throw Error('Método de planilha inválido');
+ const response=await fetch(root+suffix,{method,headers:{Authorization:'Bearer '+await token(),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify(options.body)}:{}),signal:AbortSignal.timeout(12000)});
+ if(!response.ok)throw Error('Google Planilhas: '+response.status);
+ return response.json();
+}
