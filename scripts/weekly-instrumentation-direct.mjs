@@ -1,0 +1,55 @@
+async function syncDirectInstrumentation(tools,C){
+ const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',project_id='qwfsvyqyxpraulmwkfdb';
+ const q=v=>"'"+String(v).replace(/'/g,"''")+"'",str=v=>String(v??'').trim();
+ async function sql(query){const r=await tools.mcp__Supabase__execute_sql({project_id,query});const a=typeof r.text==='string'?JSON.parse(r.text):r;const x=a.result;if(Array.isArray(x))return x;const m=typeof x==='string'&&x.match(/(?:^|\n)<untrusted-data-[^>\n]+>\r?\n([\s\S]*?)\r?\n<\/untrusted-data-[^>\n]+>/);if(!m)throw Error('SQL sem confirmação');return JSON.parse(m[1]);}
+ const p=(await sql("select original_payload from public.vistoria_weekly_sheet_reference where id=1"))[0]?.original_payload;
+ if(p?.source_id!==spreadsheet_id)throw Error('Fonte incorreta. Escrita suspensa.');
+ const bindings=await sql("select * from public.vistoria_weekly_direct_binding"),jobs=await sql("select * from public.vistoria_weekly_direct_jobs where state='pending' order by created_at,id limit 100");
+ const meta=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
+ const specs={BV:{true:[0,'Programadas Instrumentação BV'],false:[2093958954,'Corretivas Instrumentação BV']},DW:{true:[1184093932,'Programadas Instrumentação DW'],false:[839412743,'Corretivas Instrumentação DW']}};
+ const stats={pending:jobs.length,synced:0,conflicts:[]};
+ const day=(w,d)=>C.directDay(w,d);
+ const hhmm=n=>String(Math.floor((n%1440)/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+ async function cells(name,row,col){const r=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!A"+row+":"+col+row],cell_fields:"formattedValue,userEnteredValue,dataValidation,effectiveValue,effectiveFormat(numberFormat)"});const s=r.result.sheets?.find(x=>x.properties.title===name);if(!s?.data?.[0]?.rowData?.[0]?.values)throw Error('Não foi possível confirmar as células');return s.data[0].rowData[0].values;}
+ const val=c=>str(c?.formattedValue);
+ const raw=c=>c?.userEnteredValue;
+ function isBlank(c){return !raw(c)||Object.keys(raw(c)).length===0}
+ function checkTime(c){if(raw(c)?.formulaValue)throw Error('Horário contém fórmula');if(!c?.dataValidation)return;const k=c.dataValidation.condition?.type;if(k==='ONE_OF_RANGE'||k==='ONE_OF_LIST')return;throw Error('Validação de horário desconhecida');}
+ async function finish(j,state,detail){await sql("update public.vistoria_weekly_direct_jobs set state="+q(state)+",detail="+q(detail)+",synced_at=now() where id="+q(j.id)+"::uuid and state='pending' returning id");}
+ for(const j of jobs){try{
+  const bind=bindings.find(b=>b.unit===j.unit),sig=C.directSignature(p.groups,j.unit);
+  if(!bind||bind.week!==j.week||bind.signature!==sig||j.signature!==sig)throw Error('Semana ou programação alterada. Reconfirme antes de lançar.');
+  const [id,name]=specs[j.unit]?.[String(j.planned)]||[];const props=meta.sheets.find(s=>s.properties.sheetId===id)?.properties;if(!props||props.title!==name)throw Error('Aba original alterada');
+  const g=p.groups.find(x=>x.name===name),n=g?.techs.indexOf(j.technician);if(n<0||n===undefined)throw Error('Coluna do técnico não encontrada');
+  const ix=(j.planned?6:5)+3*n,last=j.planned?'V':'R',total=j.planned?21:17;
+  const header=await cells(name,2,last);if(val(header[ix])!==j.technician||val(header[total])!=='Total'||val(header[0])!=='Ordem'||val(header[4])!==(j.planned?'HH Estimado':'HH'))throw Error('Cabeçalho mudou');
+  const live=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A3:'+last+props.gridProperties.rowCount})).result.values;if(!Array.isArray(live))throw Error('Leitura das linhas indisponível');
+  const matches=live.map((r,i)=>({r,row:i+3})).filter(({r})=>C.directRowKey({os:r[0],description:r[1],day:r[2],tag:r[3]})===C.directRowKey(j.target));
+  if(matches.length>1)throw Error('OS duplicada/ambígua');
+  let row,create=false;
+  if(matches.length===1)row=matches[0].row;
+  else if(!j.planned&&j.target.new_corrective){
+    const empty=live.findIndex(r=>r.slice(0,5).every(x=>!str(x))&&[5,6,8,9,11,12,14,15].every(k=>!str(r[k])));
+    if(empty<0)throw Error('Sem linha livre preparada com fórmulas');
+    row=empty+3;create=true;
+  }else throw Error('OS foi removida ou alterada');
+  const c=await cells(name,row,last);
+  if(create){if(c.slice(0,5).some(x=>!isBlank(x))||[5,6,8,9,11,12,14,15].some(k=>!isBlank(c[k])))throw Error('Linha livre foi preenchida por outra pessoa');}
+  else if(C.directRowKey({os:val(c[0]),description:val(c[1]),day:val(c[2]),tag:val(c[3])})!==C.directRowKey(j.target))throw Error('Identidade da OS mudou');
+  if(!raw(c[ix+2])?.formulaValue||!raw(c[total])?.formulaValue)throw Error('Fórmulas originais de HH não encontradas; nenhum horário alterado');
+  const a=hhmm(j.start_min),b=hhmm(j.end_min);
+  const already=val(c[ix]).slice(0,5)===a&&val(c[ix+1]).slice(0,5)===b;
+  if(!already&&(!isBlank(c[ix])||!isBlank(c[ix+1])))throw Error('Horário já preenchido na planilha. Não foi sobrescrito.');
+  if(!already){checkTime(c[ix]);checkTime(c[ix+1]);}
+  const requests=[],write=(col,values)=>requests.push({updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:col,endColumnIndex:col+values.length},rows:[{values:values.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}}))}],fields:'userEnteredValue'}});
+  if(create)write(0,[j.target.os,j.target.description,j.target.day,j.target.tag,(j.end_min-j.start_min)/60]);
+  if(!already)write(ix,[j.start_min/1440,(j.end_min%1440)/1440]);
+  if(j.planned&&j.executed&&val(c[5])!=='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='SIM'))throw Error('Status SIM não permitido');write(5,['SIM']);}
+  if(requests.length)await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});
+  const verified=await cells(name,row,last);
+  if(val(verified[ix]).slice(0,5)!==a||val(verified[ix+1]).slice(0,5)!==b||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
+  if(j.planned&&j.executed&&val(verified[5])!=='SIM')throw Error('Status não confirmado');
+  await finish(j,'synced',name+' · linha '+row);stats.synced++;
+ }catch(e){const msg=String(e.message||e).slice(0,250);await finish(j,'conflict',msg);stats.conflicts.push({unit:j.unit,os:j.target.os,reason:msg});}}
+ return stats;
+}
