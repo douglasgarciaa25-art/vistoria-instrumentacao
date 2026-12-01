@@ -54,7 +54,7 @@ const sign=n=>n===null?'—':(n>0?'+':'')+fmt(n);
 const measure=(v,u)=>v===null?'—':fmt(v)+' '+u;
 const measureZh=(v,u)=>v===null?'—':zh(v)+' '+u;
 const err=(n,stat=false)=>n===null?'Não registrado':n.toLocaleString('pt-BR',{minimumFractionDigits:stat?2:4,maximumFractionDigits:Math.abs(n)<.01?6:4})+'%';
-const errZh=(n,stat=false)=>n===null?'未记录':n.toFixed(stat?Math.abs(n)<.01&&n!==0?6:2:4)+'%';
+const errZh=(n,stat=false)=>n===null?'未记录':n.toLocaleString('en-US',{useGrouping:false,minimumFractionDigits:stat?2:4,maximumFractionDigits:Math.abs(n)<.01?6:4})+'%';
 const dates=d=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(d||''))throw Error('Informe a data da vistoria.');const [y,m,day]=d.split('-').map(Number),date=new Date(Date.UTC(y,m-1,day));if(date.getUTCFullYear()!==y||date.getUTCMonth()+1!==m||date.getUTCDate()!==day)throw Error('Data inválida.');return {short:d.split('-').reverse().join('/'),dateLong:date.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}),dateZh:y+'年'+m+'月'+day+'日'}};
 function pointInfo(p,meta){
  let a;try{a=JSON.parse(p.checklistData||'[]')[0]}catch{}
@@ -154,6 +154,8 @@ $('scalePhotoJump').onclick=()=>$('form').querySelector('.photo')?.scrollIntoVie
 $('routineProfile').addEventListener('change',()=>{refreshRoles();void refreshTemplateState()});
 const originalThumbs=thumbs;thumbs=function(){const v=originalThumbs.apply(this,arguments);refreshRoles();return v};
 const originalFill=fill;fill=function(){const v=originalFill.apply(this,arguments);refreshRoles();void refreshTemplateState();return v};
+const originalReset=reset;reset=function(){const v=originalReset.apply(this,arguments);refreshRoles();void refreshTemplateState();return v};
+$('entries').addEventListener('click',event=>{if(event.target.closest('[data-edit],[data-duplicate-item]'))queueMicrotask(()=>{refreshRoles();void refreshTemplateState();});},true);
 $('routineMode').addEventListener('click',()=>{refreshRoles();void refreshTemplateState()});
 $('routineEquipment').addEventListener('change',()=>{refreshRoles();void refreshTemplateState()});
 $('savedPointPicker')?.addEventListener('vistoria-saved-point-opened',()=>{refreshRoles();void refreshTemplateState()});
