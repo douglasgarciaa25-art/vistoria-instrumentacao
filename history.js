@@ -109,7 +109,7 @@ function vistoriaTagFolderKey(area,tag){return JSON.stringify([area,tag])}
 function vistoriaTagFoldersHtml(area,rows,showFinalized,card,searching){
  return vistoriaGroupTags(rows,showFinalized).map(([tag,group])=>{
   const key=vistoriaTagFolderKey(area,tag);
-  return `<details class="vistoria-tag-group" data-tag-group="${esc(key)}" style="margin:8px 0 8px 12px;border:1px solid var(--line);border-radius:8px;padding:10px" ${searching||vistoriaTagOpen.get(key)===true?'open':''}><summary><b>📁 ${esc(vistoriaFolderName(area,tag,group.rows))}</b> <small>${group.rows.length} vistoria(s)</small></summary><div>${tag?`<div class="actions"><button type="button" class="secondary" data-folder-rename="${esc(key)}">Renomear pasta</button><button type="button" class="secondary" data-folder-move="${esc(key)}">Mover para área</button></div>`:''}${group.rows.map(card).join('')}</div></details>`;
+  return `<details class="vistoria-tag-group" data-tag-group="${esc(key)}" style="margin:8px 0 8px 12px;border:1px solid var(--line);border-radius:8px;padding:10px" ${searching||vistoriaTagOpen.get(key)===true?'open':''}><summary><b>📁 ${esc(vistoriaFolderName(area,tag,group.rows))}</b> <small>${group.rows.length} vistoria(s)</small></summary><div>${tag?`<div class="actions"><button type="button" class="secondary" data-folder-rename="${esc(key)}">Renomear pasta</button><button type="button" class="secondary" data-folder-move="${esc(key)}">Mover para área</button><button type="button" class="danger" data-folder-delete="${esc(key)}">Excluir pasta</button></div>`:''}${group.rows.map(card).join('')}</div></details>`;
  }).join('');
 }
 
@@ -195,20 +195,46 @@ function vistoriaCreateArea(){
  const value=prompt('Nome da nova área (ex.: Britagem, Moagem, Flotação):');if(value===null)return;
  try{const name=vistoriaRememberArea(value);renderHistory();refreshVistoriaCloudStatuses();notify('Área disponível: '+name);}catch(e){notify(e.message);}
 }
-async function vistoriaDeleteArea(key){
- if(!key)return;
- return guarded(async()=>{
-  await persistCurrent();
-  const name=vistoriaAreaCatalog().find(a=>vistoriaAreaKey(a)===key);
-  if(!name)return;
-  if(historyItems.some(r=>vistoriaAreaKey(vistoriaReportArea(r.document))===key))throw Error('Mova todas as vistorias desta área antes de excluir. Confira também as finalizadas.');
-  if(!confirm('Excluir a área vazia '+name+'? Nenhuma vistoria será excluída.'))return;
-  let saved=JSON.parse(localStorage.getItem(VISTORIA_AREA_KEY)||'[]');
-  if(!Array.isArray(saved))saved=[];
-  localStorage.setItem(VISTORIA_AREA_KEY,JSON.stringify(saved.filter(a=>vistoriaAreaKey(a)!==key)));
-  vistoriaAreaOpen.delete(key);renderHistory();refreshVistoriaCloudStatuses();notify('Área excluída neste aparelho.');
- });
+// Excluir uma pasta significa mover suas vistorias para a lixeira, nunca apagar definitivamente.
+let vistoriaFolderDeleteBusy=false;
+function vistoriaFolderDeleteSelection(rows,area,tag=''){
+ return rows.filter(r=>vistoriaAreaKey(vistoriaReportArea(r.document))===area&&(!tag||r.document.records.some(p=>vistoriaTechnicalTag(p.tag)===tag)));
 }
+async function vistoriaDeleteFolder(area,tag=''){
+ if(vistoriaFolderDeleteBusy||historyBusy||busy||!historyReady)return notify('Aguarde a conclusão da operação atual.');
+ if(!area&&!tag)return;
+ vistoriaFolderDeleteBusy=true;
+ try{
+  await persistCurrent();
+  const selected=vistoriaFolderDeleteSelection(historyItems,area,tag);
+  const name=tag?vistoriaFolderName(area,tag,selected):vistoriaAreaCatalog().find(a=>vistoriaAreaKey(a)===area)||area;
+  const mixed=tag?selected.filter(r=>r.document.records.some(p=>vistoriaTechnicalTag(p.tag)!==tag)).length:0;
+  const shared=selected.filter(r=>window.VistoriaTeamTrash?.known(r.id)).length;
+  if(!confirm('Excluir '+name+'? '+selected.length+' vistoria(s), inclusive finalizadas, serão movidas para a lixeira com fotos e histórico. '+(shared?shared+' vistoria(s) compartilhada(s) serão excluídas em todos os aparelhos e poderão ser restauradas durante 30 dias. ':'')+(mixed?'ATENÇÃO: '+mixed+' vistoria(s) também contêm outros TAGs e serão movidas integralmente. ':'')+'Nenhuma exclusão definitiva será realizada agora.'))return;
+  const failed=[];
+  for(const row of selected){
+   try{
+    const latest=await requestResult(db.transaction('reports').objectStore('reports').get(row.id));
+    if(!latest)continue;
+    if(JSON.stringify(latest.document)!==JSON.stringify(row.document))throw Error('Vistoria alterada durante a operação.');
+    if(window.VistoriaTeamTrash?.known(row.id))await window.VistoriaTeamTrash.move(row.id);
+    else if(window.VistoriaLocalTrash?.move)await window.VistoriaLocalTrash.move(row.id,{confirmed:true});
+    else throw Error('Lixeira indisponível.');
+   }catch(e){failed.push(row.id);}
+  }
+  await refreshHistory();
+  const remaining=vistoriaFolderDeleteSelection(historyItems,area,tag);
+  if(!tag&&!remaining.length&&!failed.length){
+   let saved=[];try{saved=JSON.parse(localStorage.getItem(VISTORIA_AREA_KEY)||'[]')}catch{}
+   localStorage.setItem(VISTORIA_AREA_KEY,JSON.stringify((Array.isArray(saved)?saved:[]).filter(a=>vistoriaAreaKey(a)!==area)));
+   vistoriaAreaOpen.delete(area);
+  }
+  renderHistory();refreshVistoriaCloudStatuses();await window.refreshTrash?.();
+  notify(failed.length||remaining.length?'Exclusão parcial: '+remaining.length+' vistoria(s) ainda nesta pasta. Confira a sincronização e tente novamente.':'Pasta excluída. '+selected.length+' vistoria(s) encaminhadas à lixeira.');
+ }catch(e){notify('Não foi possível excluir a pasta: '+e.message);}
+ finally{vistoriaFolderDeleteBusy=false;}
+}
+async function vistoriaDeleteArea(key){if(key)return vistoriaDeleteFolder(key);}
 async function vistoriaMoveArea(id,destination){
  return guarded(async()=>{
   await persistCurrent();
@@ -381,6 +407,7 @@ const createAreaButton=document.createElement('button');createAreaButton.type='b
 const areaHint=document.createElement('small');areaHint.className='muted';areaHint.textContent='Áreas vazias ficam neste aparelho; áreas atribuídas acompanham a sincronização.';
 areaTools.append(createAreaButton,areaHint);$('historyList').before(areaTools);
 const areaHistory=$('historyList');
+areaHistory.addEventListener('click',ev=>{const b=ev.target.closest('[data-folder-delete]');if(!b)return;ev.preventDefault();ev.stopImmediatePropagation();const [area,tag]=JSON.parse(b.dataset.folderDelete);vistoriaDeleteFolder(area,tag);},true);
 areaHistory.addEventListener('click',ev=>{const b=ev.target.closest('[data-rename-report]');if(!b)return;ev.preventDefault();ev.stopImmediatePropagation();vistoriaRenameReport(b.dataset.renameReport);},true);
 areaHistory.addEventListener('click',ev=>{
  const b=ev.target.closest('[data-folder-rename],[data-folder-move],[data-rename-area]');if(!b)return;
