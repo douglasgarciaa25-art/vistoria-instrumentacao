@@ -19,10 +19,11 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
    if(req.method==='GET'){
-    const [plans,logs]=await Promise.all([pageAll(db,'vistoria_weekly_plans?week=eq.'+eq(week)+'&order=scheduled.asc.nullslast,id.asc'),pageAll(db,'vistoria_weekly_logs?week=eq.'+eq(week)+(admin?'':'&actor_subject=eq.'+eq(member.google_subject))+'&order=date.desc,id.asc')]);
+    const previousWeek=C.addDays(week,-7), visibility=admin?'':'&actor_subject=eq.'+eq(member.google_subject);
+    const [plans,logs,previousLogs]=await Promise.all([pageAll(db,'vistoria_weekly_plans?week=eq.'+eq(week)+'&order=scheduled.asc.nullslast,id.asc'),pageAll(db,'vistoria_weekly_logs?week=eq.'+eq(week)+(admin?'':'&actor_subject=eq.'+eq(member.google_subject))+'&order=date.desc,id.asc'),pageAll(db,'vistoria_weekly_logs?week=eq.'+eq(previousWeek)+visibility+'&order=date.desc,id.asc')]);
     const refList=k=>Array.isArray(source?.[k])?source[k].filter(v=>typeof v==='string').slice(0,1000):[];
     let original=null;try{const row=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'))?.[0],p=row?.original_payload;if(p){const all=Array.isArray(p.logs)?p.logs:[],visible=all.filter(l=>admin||normalized(l.technician)===normalized(tech));const previous=C.addDays(week,-7);original={updated_at:row.original_updated_at,plan:Array.isArray(p.plan)?p.plan:[],logs:visible.filter(l=>l.date>=week&&l.date<C.addDays(week,7)),previous:visible.filter(l=>l.date>=previous&&l.date<week),teams:Array.isArray(p.teams)?p.teams:[],vacations:admin&&Array.isArray(p.vacations)?p.vacations:[],cycles:Array.isArray(p.cycles)?p.cycles:[]};}}catch{/* mantém apontamento em caso de falha da referência */}
-    return reply(200,{plans,logs,original,member:{name:tech,admin,shift:team?.[0]||'',specialty:team?.[1]||''},sheetReference:{updated_at:sheetRef?.updated_at||null,areas:refList('areas'),tags:refList('tags'),orders:refList('orders'),descriptions:refList('descriptions')}});
+    return reply(200,{plans,logs,previousLogs,original,member:{name:tech,admin,shift:team?.[0]||'',specialty:team?.[1]||''},sheetReference:{updated_at:sheetRef?.updated_at||null,areas:refList('areas'),tags:refList('tags'),orders:refList('orders'),descriptions:refList('descriptions')}});
    }
    if(req.method!=='POST')return reply(405,{error:'Método inválido'});
    const b=req.body||{};
@@ -52,6 +53,15 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
     if(report_id&&!/^[A-Za-z0-9_-]{1,100}$/.test(report_id))return reply(400,{error:'ID de vistoria inválido'});
     const payload={id:b.id,week,plan_id,os,description,tag,area,date:b.date,actor_subject:member.google_subject,technician:tech,shift,specialty,...d,status:b.status,notes:clean(b.notes,2000),impact:clean(b.impact,120)||'Não informado',report_id};
     delete payload.minutes;
+    // Existing sheet rows are reference-only; prevent a new overlapping entry before the database validation.
+    let historic=null;try{historic=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload?.logs;}catch{/* database still checks app entries */}
+    if(Array.isArray(historic)){
+      const original=historic.map(C.originalLog).filter(h=>normalized(h.technician)===normalized(tech));
+      const collision=original.some(h=>C.overlaps(h,payload));
+      if(collision)return reply(409,{error:'Já existe apontamento nesse horário na planilha original. Confira o histórico consolidado antes de registrar novamente.'});
+      const used=original.filter(h=>h.date===payload.date&&h.shift===payload.shift).reduce((n,h)=>n+h.minutes,0);
+      if(used+d.minutes>720)return reply(409,{error:'O HH existente na planilha mais este lançamento ultrapassa 12 horas no plantão.'});
+    }
     try{const saved=await db('rpc/vistoria_weekly_insert_log',{method:'POST',body:JSON.stringify({p:payload})});return reply(200,{ok:true,log:saved})}
     catch(e){return reply(409,{error:'Apontamento não confirmado. Confira sobreposição de horários e limite de 12 HH ou tente novamente.'})}
    }
