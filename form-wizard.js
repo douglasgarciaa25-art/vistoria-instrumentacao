@@ -160,7 +160,7 @@
   return {error,valid:(!String(ref).trim()&&!String(ind).trim()||hasPair&&Number.isFinite(a)&&a>0&&Number.isFinite(b))&&(!String(manual).trim()||Number.isFinite(m))&&(!String(tol).trim()||Number.isFinite(t)&&t>=0),outside:Number.isFinite(error)&&Number.isFinite(t)&&t>=0&&Math.abs(error)>t,unassessed:Number.isFinite(error)&&!Number.isFinite(t)};
  }
  function scaleState(){return scaleAssessment(reference.value,indicated.value,scaleError.value,limit.value)}
- function resetRoutineExtras(){access.value='available';priorityChoice.value='A definir';statusChoice.value='auto';reference.value='';indicated.value='';unit.value='kg';limit.value='';scaleError.value='';}
+ function resetRoutineExtras(){access.value='available';priorityChoice.value='A definir';statusChoice.value='auto';reference.value='';indicated.value='';unit.value='kg';limit.value='';scaleError.value='';$('routineOutcome').textContent='';$('routineErrorResult').textContent='';$('routineFollowup').hidden=true;}
 
  const normalizeTag=s=>String(s||'').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g,' ');
  const observationPrefix='Observação: ';
@@ -195,6 +195,7 @@
   }
   $('checklistData').value=JSON.stringify(values);
   for(const key of ['condition','status','priority','problem'])$(key).value=result[key];
+  if(!$('tag').value.trim()&&!routineObservation.value.trim()&&access.value==='available'&&!values.some(x=>x.value!=='Não verificado')&&!reference.value.trim()&&!indicated.value.trim()&&!scaleError.value.trim())$('problem').value='';
   $('routineOutcome').textContent='Situação registrada: '+(result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
   $('routineFollowup').hidden=!result.abnormal||access.value==='blocked';
  }
@@ -254,11 +255,11 @@
  $('correctiveMode').onclick=()=>switchInspectionMode(false);
  routineSelect.onchange=()=>{
   const row=routineCatalog.find(r=>r.tag===routineSelect.value);if(!row)return;
-  if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento neste ponto?')){refreshEquipmentChoice();return;}
+  if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento? As marcações e observações serão reiniciadas. Revise as fotos antes de salvar.')){refreshEquipmentChoice();return;}
   const changed=normalizeTag($('tag').value)!==normalizeTag(row.tag);if(changed){$('checklistData').value='';routineObservation.value='';resetRoutineExtras();legacyRoutineLabels=null;profileSelect.value=inferRoutineProfile(row.equipment);}
   $('tag').value=row.tag;$('area').value=row.area;$('equipment').value=row.equipment||'';routineManual=false;drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
  };
- profileSelect.onchange=()=>{if(checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Trocar o tipo de equipamento e reiniciar as marcações?')){profileSelect.value=checklistValues()[0]?.profile||'Geral';return;}legacyRoutineLabels=null;$('checklistData').value='';scaleError.value='';drawRoutine();updateRoutineFields();save();};
+ profileSelect.onchange=()=>{if(checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Trocar o tipo de equipamento e reiniciar as marcações?')){profileSelect.value=checklistValues()[0]?.profile||'Geral';return;}legacyRoutineLabels=null;$('checklistData').value='';scaleError.value='';reference.value='';indicated.value='';limit.value='';drawRoutine();updateRoutineFields();save();};
  for(const el of [scaleError,reference,indicated,unit,limit,priorityChoice,statusChoice])el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{updateRoutineFields();save()});
  access.onchange=()=>{if(access.value==='blocked'&&checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Registrar inspeção não realizada e limpar as marcações deste ponto?')){access.value='available';return;}if(access.value==='blocked'){$('checklistData').value='';reference.value='';indicated.value='';scaleError.value='';limit.value='';}drawRoutine();updateRoutineFields();save();};
  $('routineFollowup').onclick=()=>{followupRequested=true;form.requestSubmit();followupRequested=false;};
