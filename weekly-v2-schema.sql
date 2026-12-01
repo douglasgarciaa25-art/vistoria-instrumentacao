@@ -8,8 +8,9 @@ create table public.vistoria_weekly_plans (
  area text not null,
  scheduled date check (scheduled is null or (scheduled>=week and scheduled<week+7)),
  planned_minutes integer not null check (planned_minutes between 0 and 600000),
+ operation_key text not null,
  created_by text not null, created_at timestamptz not null default now(),
- unique(week,os,description,tag,scheduled)
+ unique(week,operation_key)
 );
 create table public.vistoria_weekly_logs (
  id uuid primary key,
