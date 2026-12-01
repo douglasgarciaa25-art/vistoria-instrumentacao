@@ -109,8 +109,54 @@ function vistoriaTagFolderKey(area,tag){return JSON.stringify([area,tag])}
 function vistoriaTagFoldersHtml(area,rows,showFinalized,card,searching){
  return vistoriaGroupTags(rows,showFinalized).map(([tag,group])=>{
   const key=vistoriaTagFolderKey(area,tag);
-  return `<details class="vistoria-tag-group" data-tag-group="${esc(key)}" style="margin:8px 0 8px 12px;border:1px solid var(--line);border-radius:8px;padding:10px" ${searching||vistoriaTagOpen.get(key)===true?'open':''}><summary><b>📁 ${esc(group.name)}</b> <small>${group.rows.length} vistoria(s)</small></summary><div>${group.rows.map(card).join('')}</div></details>`;
+  return `<details class="vistoria-tag-group" data-tag-group="${esc(key)}" style="margin:8px 0 8px 12px;border:1px solid var(--line);border-radius:8px;padding:10px" ${searching||vistoriaTagOpen.get(key)===true?'open':''}><summary><b>📁 ${esc(vistoriaFolderName(area,tag,group.rows))}</b> <small>${group.rows.length} vistoria(s)</small></summary><div>${tag?`<div class="actions"><button type="button" class="secondary" data-folder-rename="${esc(key)}">Renomear pasta</button><button type="button" class="secondary" data-folder-move="${esc(key)}">Mover para área</button></div>`:''}${group.rows.map(card).join('')}</div></details>`;
  }).join('');
+}
+
+// Nomes de pastas são metadados de organização; o TAG técnico não é alterado.
+function vistoriaTechnicalTag(value){return String(value||'').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleUpperCase('pt-BR')}
+function vistoriaFolderLabels(doc){try{const value=JSON.parse(doc?.meta?.folderLabels||'[]');return new Map(Array.isArray(value)?value.filter(x=>Array.isArray(x)&&typeof x[0]==='string'&&typeof x[1]==='string'):[])}catch{return new Map()}}
+function vistoriaFolderName(area,tag,rows){
+ for(const row of [...rows,...historyItems]){if(vistoriaAreaKey(vistoriaReportArea(row.document))!==area)continue;const name=vistoriaFolderLabels(row.document).get(tag);if(name)return name;}
+ return tag||'Sem TAG definida';
+}
+async function vistoriaEditFolder(action,area,tag){
+ return guarded(async()=>{
+  await persistCurrent();
+  const rows=historyItems.filter(r=>vistoriaAreaKey(vistoriaReportArea(r.document))===area&&(!tag||r.document.records.some(p=>vistoriaTechnicalTag(p.tag)===tag)));
+  const currentName=tag?vistoriaFolderName(area,tag,rows):vistoriaAreaCatalog().find(a=>vistoriaAreaKey(a)===area)||'';
+  const moving=action==='move';
+  const value=prompt(moving?'Área de destino (existente ou nova):\n'+vistoriaAreaCatalog().join(' · '):'Novo nome da pasta:',moving?'':currentName);
+  if(value===null)return;
+  const name=vistoriaAreaName(value);if(!name)throw Error('Informe um nome válido.');
+  if(moving&&rows.some(r=>r.document.records.some(p=>vistoriaTechnicalTag(p.tag)!==tag)))throw Error('Há vistorias com outros TAGs nesta pasta. Mova essas vistorias individualmente para não deslocar outros equipamentos.');
+  const destination=vistoriaAreaKey(name);
+  if(!tag&&!moving&&destination!==area&&vistoriaAreaCatalog().some(a=>vistoriaAreaKey(a)===destination))throw Error('Já existe uma área com esse nome.');
+  if(!moving&&tag&&historyItems.some(r=>vistoriaAreaKey(vistoriaReportArea(r.document))===area&&r.document.records.some(p=>{const k=vistoriaTechnicalTag(p.tag);return k&&k!==tag&&vistoriaAreaKey(vistoriaFolderName(area,k,[r]))===destination})))throw Error('Já existe uma pasta de equipamento com esse nome.');
+  if(moving&&destination===area)return;
+  if(!confirm((moving?'Mover a pasta e suas vistorias para ':'Renomear a pasta para ')+name+'? '+rows.length+' vistoria(s) serão atualizadas, inclusive as finalizadas. Fotos, IDs e TAGs técnicos serão preservados.'))return;
+  const tx=db.transaction(['reports','draft'],'readwrite'),done=transactionDone(tx),store=tx.objectStore('reports'),draft=tx.objectStore('draft');
+  const latestRows=await requestResult(store.getAll()),active=await requestResult(draft.get('current'));
+  const changes=[];
+  for(const row of rows){
+   const latest=latestRows.find(r=>r.id===row.id);
+   if(!latest||JSON.stringify(latest.document)!==JSON.stringify(row.document)){tx.abort();await done.catch(()=>{});throw Error('Uma vistoria foi alterada. Tente novamente.');}
+   const marker=await requestResult(draft.get('deleted-report:'+row.id));
+   if(marker){tx.abort();await done.catch(()=>{});throw Error('Uma vistoria foi excluída. Atualize a lista.');}
+   const meta={...latest.document.meta};
+   if(moving||!tag)meta.reportArea=name;
+   else{const labels=vistoriaFolderLabels(latest.document);labels.set(tag,name);meta.folderLabels=JSON.stringify([...labels]);}
+   changes.push({...latest,updated:new Date().toISOString(),document:{...latest.document,meta}});
+  }
+  for(const row of changes){store.put(row);if(active?.reportId===row.id)draft.put({...active,meta:row.document.meta},'current');}
+  await done;
+  const current=changes.find(r=>r.id===activeReportId);if(current){$('reportArea').value=current.document.meta.reportArea||'';$('folderLabels').value=current.document.meta.folderLabels||'';}
+  if(moving||!tag){
+   if(!tag&&!moving){let saved=[];try{saved=JSON.parse(localStorage.getItem(VISTORIA_AREA_KEY)||'[]')}catch{};localStorage.setItem(VISTORIA_AREA_KEY,JSON.stringify((Array.isArray(saved)?saved:[]).filter(a=>vistoriaAreaKey(a)!==area)));vistoriaAreaOpen.delete(area);}
+   vistoriaRememberArea(name);vistoriaAreaOpen.set(destination,true);
+  }
+  await refreshHistory();savedEvent();notify(moving?'Pasta movida.':'Pasta renomeada.');
+ });
 }
 function vistoriaRefreshAreaOptions(){
  const list=$('vistoriaAreaOptions');if(!list)return;
@@ -300,8 +346,8 @@ async function setVistoriaFinalized(id){
  });
 }
 async function refreshHistory(){const rows=await requestResult(db.transaction('reports').objectStore('reports').getAll());historyItems=rows.sort((a,b)=>b.updated.localeCompare(a.updated));renderHistory();vistoriaRefreshAreaOptions();refreshVistoriaCloudStatuses();document.dispatchEvent(new CustomEvent('vistoria-history-refreshed'))}
-function renderHistory(){const query=$('historySearch').value.trim().toLocaleLowerCase('pt-BR');const matching=historyItems.filter(r=>matchesFilters(r.document)).filter(r=>[r.document.meta.title,r.document.meta.number,r.document.meta.workOrder,r.document.meta.date,vistoriaReportArea(r.document),...r.document.records.flatMap(v=>[v.tag,v.area,v.pointWorkOrder,v.completionBy,v.owner])].join(' ').toLocaleLowerCase('pt-BR').includes(query));const showFinalized=!!$('showFinalizedReports')?.checked;const rows=matching.filter(r=>vistoriaVisible(r.document,showFinalized));const finalLabel=$('finalizedReportsLabel');if(finalLabel)finalLabel.textContent=vistoriaFinalizedLabel(matching.reduce((sum,r)=>sum+vistoriaClosedPointCount(r.document),0),showFinalized);const host=$('historyList');for(const d of host.querySelectorAll('details[data-area-group]'))vistoriaAreaOpen.set(d.dataset.areaGroup,d.open);for(const d of host.querySelectorAll('details[data-tag-group]'))vistoriaTagOpen.set(d.dataset.tagGroup,d.open);const catalog=vistoriaAreaCatalog();const groups=vistoriaGroupRows(rows,catalog);const card=r=>{const d=r.document;return `<div class="entry" data-area-report-id="${esc(r.id)}"><span class="area-drag-handle" draggable="true" title="Arraste para outra área" aria-hidden="true">⠿</span><h3>${esc(d.meta.title||'Relatório de vistoria')}</h3><p class="report-reference">${esc(d.meta.number||'')}</p>${vistoriaStatusHtml(d)}<p>${esc(datefmt(d.meta.date))} · ${d.records.length} ponto(s)${r.id===activeReportId?' · <b>Em edição</b>':''}</p><p class="muted">${esc(vistoriaHistoryPoints(d,showFinalized).map(v=>v.tag).slice(0,5).join(' · '))}</p><div class="actions"><button type="button" data-review-report="${esc(r.id)}">Ver relatório</button><button type="button" class="secondary" data-open-report="${esc(r.id)}">Abrir / editar</button><button type="button" class="secondary vistoria-finalize-action" data-finalize-report="${esc(r.id)}">${vistoriaStatusAction(d)}</button><details class="report-more"><summary>Mais opções</summary><div class="report-more-actions"><button type="button" class="secondary" data-move-report-area="${esc(r.id)}">Mover para área</button><button type="button" class="secondary" data-duplicate-report="${esc(r.id)}">Duplicar vistoria</button><button type="button" class="danger" data-remove-report="${esc(r.id)}">Mover para lixeira</button></div></details></div></div>`};const markup=groups.length?groups.map(([key,group])=>`<details class="vistoria-area-group" data-area-group="${esc(key)}" ${query||vistoriaAreaOpen.get(key)===true?'open':''}><summary><span>${esc(group.name)}</span><small>${group.rows.length} vistoria(s)</small></summary><div class="vistoria-area-body">${key?`<div class="area-folder-actions"><button type="button" class="danger" data-delete-area="${esc(key)}">Excluir área</button></div>`:''}${vistoriaTagFoldersHtml(key,group.rows,showFinalized,card,!!query)||'<p class="muted">Nenhuma vistoria visível nesta área.</p>'}</div></details>`).join(''):`<p class="empty">${query?'Nenhum formulário encontrado.':'Seus formulários aparecerão aqui ao preencher a vistoria.'}</p>`;vistoriaReplaceHistoryMarkup(host,markup);vistoriaRefreshAreaOptions()}
-function blankReport(){records=[];reset();$('title').value='Relatório de vistoria técnica';['reportArea','finalizedAt','reopenedAt','number','workOrder','objective','conclusion','revision','approver','approvalDate','homologator','homologDate','revisionNote'].forEach(k=>$(k).value='');$('date').value=today();activeReportId=newId();render()}
+function renderHistory(){const query=$('historySearch').value.trim().toLocaleLowerCase('pt-BR');const matching=historyItems.filter(r=>matchesFilters(r.document)).filter(r=>[r.document.meta.title,r.document.meta.number,r.document.meta.workOrder,r.document.meta.date,vistoriaReportArea(r.document),...r.document.records.flatMap(v=>[v.tag,v.area,v.pointWorkOrder,v.completionBy,v.owner])].join(' ').toLocaleLowerCase('pt-BR').includes(query));const showFinalized=!!$('showFinalizedReports')?.checked;const rows=matching.filter(r=>vistoriaVisible(r.document,showFinalized));const finalLabel=$('finalizedReportsLabel');if(finalLabel)finalLabel.textContent=vistoriaFinalizedLabel(matching.reduce((sum,r)=>sum+vistoriaClosedPointCount(r.document),0),showFinalized);const host=$('historyList');for(const d of host.querySelectorAll('details[data-area-group]'))vistoriaAreaOpen.set(d.dataset.areaGroup,d.open);for(const d of host.querySelectorAll('details[data-tag-group]'))vistoriaTagOpen.set(d.dataset.tagGroup,d.open);const catalog=vistoriaAreaCatalog();const groups=vistoriaGroupRows(rows,catalog);const card=r=>{const d=r.document;return `<div class="entry" data-area-report-id="${esc(r.id)}"><span class="area-drag-handle" draggable="true" title="Arraste para outra área" aria-hidden="true">⠿</span><h3>${esc(d.meta.title||'Relatório de vistoria')}</h3><p class="report-reference">${esc(d.meta.number||'')}</p>${vistoriaStatusHtml(d)}<p>${esc(datefmt(d.meta.date))} · ${d.records.length} ponto(s)${r.id===activeReportId?' · <b>Em edição</b>':''}</p><p class="muted">${esc(vistoriaHistoryPoints(d,showFinalized).map(v=>v.tag).slice(0,5).join(' · '))}</p><div class="actions"><button type="button" data-review-report="${esc(r.id)}">Ver relatório</button><button type="button" class="secondary" data-open-report="${esc(r.id)}">Abrir / editar</button><button type="button" class="secondary vistoria-finalize-action" data-finalize-report="${esc(r.id)}">${vistoriaStatusAction(d)}</button><details class="report-more"><summary>Mais opções</summary><div class="report-more-actions"><button type="button" class="secondary" data-move-report-area="${esc(r.id)}">Mover para área</button><button type="button" class="secondary" data-duplicate-report="${esc(r.id)}">Duplicar vistoria</button><button type="button" class="danger" data-remove-report="${esc(r.id)}">Mover para lixeira</button></div></details></div></div>`};const markup=groups.length?groups.map(([key,group])=>`<details class="vistoria-area-group" data-area-group="${esc(key)}" ${query||vistoriaAreaOpen.get(key)===true?'open':''}><summary><span>${esc(group.name)}</span><small>${group.rows.length} vistoria(s)</small></summary><div class="vistoria-area-body">${key?`<div class="area-folder-actions"><button type="button" class="secondary" data-rename-area="${esc(key)}">Renomear área</button><button type="button" class="danger" data-delete-area="${esc(key)}">Excluir área</button></div>`:''}${vistoriaTagFoldersHtml(key,group.rows,showFinalized,card,!!query)||'<p class="muted">Nenhuma vistoria visível nesta área.</p>'}</div></details>`).join(''):`<p class="empty">${query?'Nenhum formulário encontrado.':'Seus formulários aparecerão aqui ao preencher a vistoria.'}</p>`;vistoriaReplaceHistoryMarkup(host,markup);vistoriaRefreshAreaOptions()}
+function blankReport(){records=[];reset();$('title').value='Relatório de vistoria técnica';['reportArea','folderLabels','finalizedAt','reopenedAt','number','workOrder','objective','conclusion','revision','approver','approvalDate','homologator','homologDate','revisionNote'].forEach(k=>$(k).value='');$('date').value=today();activeReportId=newId();render()}
 async function guarded(action){if(busy||historyBusy)return notify('Aguarde a operação em andamento.');if(!historyReady)return notify('O armazenamento ainda não está disponível.');historyBusy=true;try{await action()}catch(e){notify('Não foi possível concluir: '+e.message)}finally{historyBusy=false}}
 async function createNew(){await guarded(async()=>{await persistCurrent();blankReport();await persistCurrent();notify('Nova vistoria aberta. A anterior permanece na lista.');($('identification')||$('meta')).scrollIntoView({behavior:'smooth'})})}
 $('newReport').onclick=createNew;$('clear').onclick=createNew;
@@ -314,6 +360,13 @@ const createAreaButton=document.createElement('button');createAreaButton.type='b
 const areaHint=document.createElement('small');areaHint.className='muted';areaHint.textContent='Áreas vazias ficam neste aparelho; áreas atribuídas acompanham a sincronização.';
 areaTools.append(createAreaButton,areaHint);$('historyList').before(areaTools);
 const areaHistory=$('historyList');
+areaHistory.addEventListener('click',ev=>{
+ const b=ev.target.closest('[data-folder-rename],[data-folder-move],[data-rename-area]');if(!b)return;
+ ev.preventDefault();ev.stopImmediatePropagation();
+ if(b.dataset.renameArea!==undefined)return vistoriaEditFolder('rename',b.dataset.renameArea,'');
+ const [area,tag]=JSON.parse(b.dataset.folderRename||b.dataset.folderMove);
+ vistoriaEditFolder(b.dataset.folderMove?'move':'rename',area,tag);
+},true);
 areaHistory.addEventListener('click',ev=>{const b=ev.target.closest('[data-delete-area]');if(!b)return;ev.preventDefault();ev.stopImmediatePropagation();vistoriaDeleteArea(b.dataset.deleteArea)},true);
 let draggedAreaReport=null;
 function clearAreaDrag(){draggedAreaReport=null;areaHistory.querySelectorAll('.area-drop-target').forEach(el=>el.classList.remove('area-drop-target'))}
