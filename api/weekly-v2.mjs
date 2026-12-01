@@ -70,7 +70,7 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
      if(pending.some(j=>j.planned===b.planned&&C.directRowKey(j.target)===C.directRowKey(target)))return reply(409,{error:'Esta OS já possui um apontamento aguardando sincronização para você.'});
      for(const j of pending){const day=C.directDay(week,j.target.day);if(day){const epoch=Date.parse(day+'T00:00:00Z')/60000;ranges.push([epoch+j.start_min,epoch+j.end_min,day,j.end_min-j.start_min]);}}
      if(ranges.some(x=>x[0]<z&&a<x[1])||ranges.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0)+d.minutes>720)return reply(409,{error:'Horário sobreposto ou limite de 12 HH ultrapassado.'});
-     await db('vistoria_weekly_direct_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,week,planned:b.planned,actor:member.google_subject,technician:name,target,start_min:d.start_min,end_min:d.end_min,executed:b.planned&&b.executed===true,signature})});
+     try{await db('vistoria_weekly_direct_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,week,planned:b.planned,actor:member.google_subject,technician:name,target,start_min:d.start_min,end_min:d.end_min,executed:b.planned&&b.executed===true,signature})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Outro apontamento foi recebido ou a programação mudou. Atualize a lista antes de tentar novamente.'});throw e;}
      return reply(200,{ok:true,state:'pending'});
     }
    }
