@@ -1469,5 +1469,6 @@
     if(!response.ok)throw Error(payload.error||'Revisão técnica indisponível no momento.');
     return payload;
   }
-  window.VistoriaGoogleDrive={sync,disconnect,reviewTechnical,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},getState:()=>({enabled,folderId,lastStatus,hadErrors})};
+  async function weeklyRequest(method,week,body){if(!validToken())throw Error('Conecte sua conta Google aprovada na aba Nuvem.');const token=accessToken;const r=await fetch('/api/weekly-v2?week='+encodeURIComponent(week),{method,cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,week})}:{})});const d=await r.json().catch(()=>({error:'Serviço de apontamento indisponível.'}));if(token!==accessToken)throw Error('Conta alterada. Atualize a semana.');if(!r.ok||d.error)throw Error(d.error||'Falha no apontamento.');return d;}
+  window.VistoriaGoogleDrive={sync,disconnect,reviewTechnical,weeklyRequest,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();
