@@ -6,14 +6,49 @@
  const bulk=document.createElement('div');bulk.className='selection-bar';bulk.innerHTML='<span id="selectionCount">Nenhuma vistoria selecionada</span><div class="actions"><button type="button" id="selectVisible" class="secondary">Selecionar visíveis</button><button type="button" id="clearSelection" class="secondary">Limpar seleção</button><button type="button" id="pdfSelected" disabled>PDF das selecionadas</button></div>'; $('historyList').before(bulk);
  const trash=document.createElement('details');trash.className='card trash-panel';trash.innerHTML='<summary>Lixeira <span id="trashCount">0</span></summary><p class="muted">Vistorias compartilhadas acompanham a lixeira da equipe. Cópias exclusivamente locais permanecem separadas. Vistorias na lixeira expiram após 30 dias.</p><div class="actions"><button type="button" id="emptyTrash" class="danger" disabled>Esvaziar cópias locais</button><button type="button" id="syncTrash" class="secondary">Sincronizar lixeiras</button></div><p class="muted" id="trashSyncState"></p><div id="trashList"></div>';$('historyPanel').after(trash);
  const isOverdue=r=>/^\d{4}-\d{2}-\d{2}$/.test(r.deadline||'')&&r.deadline<today()&&['Pendente','Em acompanhamento'].includes(r.status);
- function decorate(){for(const row of historyItems)if(!document.querySelector('[data-select-report="'+row.id+'"]')){const open=document.querySelector('[data-open-report="'+row.id+'"]');if(!open)continue;const entry=open.closest('.entry'),label=document.createElement('label');label.className='select-report';label.innerHTML='<input type="checkbox" data-select-report="'+esc(row.id)+'"> Selecionar para PDF';label.querySelector('input').checked=selected.has(row.id);entry.prepend(label);const late=row.document.records.filter(isOverdue).length;if(late){const p=document.createElement('p');p.className='deadline-alert';p.textContent=late+' ponto(s) com prazo vencido';entry.insertBefore(p,entry.querySelector('.actions'))}}
- for(const id of [...selected])if(!historyItems.some(r=>r.id===id))selected.delete(id);$('selectionCount').textContent=selected.size?selected.size+' vistoria(s) selecionada(s)':'Nenhuma vistoria selecionada';$('pdfSelected').disabled=!selected.size;$('metricOverdue').textContent=historyItems.flatMap(r=>r.document.records).filter(isOverdue).length;
+ // Considere somente cartões realmente visíveis, inclusive dentro das pastas de TAG.
+ function visibleReportChecks(){return Array.from($('historyList').querySelectorAll('[data-select-report]')).filter(c=>{
+  for(let node=c;node&&node!==$('historyList');node=node.parentElement){
+   if(node.hidden||node.style.display==='none'||(node.tagName==='DETAILS'&&!node.open))return false;
+  }
+  return c.getClientRects().length>0;
+ });}
+ function toggleVisibleReportIds(selection,ids){
+  const unique=[...new Set(ids)];
+  const all=unique.length>0&&unique.every(id=>selection.has(id));
+  for(const id of unique){if(all)selection.delete(id);else selection.add(id);}
+  return !all;
+ }
+ function updateSelectionButton(){
+  const ids=[...new Set(visibleReportChecks().map(c=>c.dataset.selectReport))];
+  const all=ids.length>0&&ids.every(id=>selected.has(id));
+  $('selectVisible').textContent=all?'Desmarcar visíveis':'Selecionar visíveis';
+  $('selectVisible').disabled=!ids.length;
+ }
+ function decorate(){
+  const byId=new Map(historyItems.map(row=>[row.id,row]));
+  // Uma vistoria pode aparecer em mais de uma pasta; todas as caixas refletem o mesmo ID.
+  for(const entry of $('historyList').querySelectorAll('[data-area-report-id]')){
+   const row=byId.get(entry.dataset.areaReportId);if(!row)continue;
+   if(!entry.querySelector('[data-select-report]')){
+    const label=document.createElement('label');label.className='select-report';label.innerHTML='<input type="checkbox" data-select-report="'+esc(row.id)+'"> Selecionar para PDF';entry.prepend(label);
+    const late=row.document.records.filter(isOverdue).length;
+    if(late){const p=document.createElement('p');p.className='deadline-alert';p.textContent=late+' ponto(s) com prazo vencido';entry.insertBefore(p,entry.querySelector('.actions'));}
+   }
+  }
+  for(const id of [...selected])if(!byId.has(id))selected.delete(id);
+  for(const check of $('historyList').querySelectorAll('[data-select-report]'))check.checked=selected.has(check.dataset.selectReport);
+  $('selectionCount').textContent=selected.size?selected.size+' vistoria(s) selecionada(s)':'Nenhuma vistoria selecionada';
+  $('pdfSelected').disabled=!selected.size;
+  $('metricOverdue').textContent=historyItems.flatMap(r=>r.document.records).filter(isOverdue).length;
+  updateSelectionButton();
  }
  const originalHistory=renderHistory;renderHistory=function(){originalHistory();decorate()};
  function deadlines(){$('entries').querySelectorAll('.entry').forEach((entry,i)=>{const r=records[i];if(!r)return;const p=document.createElement('p');p.className=isOverdue(r)?'deadline-alert':'deadline-detail';p.textContent=(isOverdue(r)?'Prazo vencido · ':'')+(r.deadline?'Prazo: '+datefmt(r.deadline)+' · ':'')+'Responsável: '+(r.owner||'A definir');entry.insertBefore(p,entry.querySelector('.actions'))})}
  const originalRender=render;render=function(){originalRender();deadlines()};deadlines();decorate();
  $('historyList').addEventListener('change',e=>{const id=e.target.dataset.selectReport;if(!id)return;if(e.target.checked)selected.add(id);else selected.delete(id);decorate()});
- $('selectVisible').onclick=()=>{$('historyList').querySelectorAll('details[data-area-group][open] [data-select-report]').forEach(c=>{selected.add(c.dataset.selectReport);c.checked=true});decorate()};$('clearSelection').onclick=()=>{selected.clear();$('historyList').querySelectorAll('[data-select-report]').forEach(c=>c.checked=false);decorate()};
+ $('selectVisible').onclick=()=>{toggleVisibleReportIds(selected,visibleReportChecks().map(c=>c.dataset.selectReport));decorate()};$('clearSelection').onclick=()=>{selected.clear();decorate()};
+ $('historyList').addEventListener('toggle',updateSelectionButton,true);
  $('pdfSelected').onclick=()=>guarded(async()=>{if(!selected.size)return;await persistCurrent();const rows=historyItems.filter(r=>selected.has(r.id)).sort((a,b)=>(a.document.meta.date||'').localeCompare(b.document.meta.date||'')||a.updated.localeCompare(b.updated)),docs=rows.map(r=>structuredClone(r.document));if(!docs.length)return notify('Selecione pelo menos uma vistoria.');const button=$('pdfSelected');button.disabled=true;button.textContent='Gerando PDF…';try{await exportReportDocuments(docs,rows.map(r=>r.id))}finally{button.textContent='PDF das selecionadas';decorate()}});
  window.refreshTrash=async()=>{
   if(!historyReady)return;
