@@ -153,6 +153,62 @@
  const access=$('routineAccess'),priorityChoice=$('routinePriority'),statusChoice=$('routineStatus'),reference=$('routineReference'),indicated=$('routineIndicated'),unit=$('routineUnit'),limit=$('routineLimit');
  let routine=false,routineManual=false,routineCatalog=[],catalogRequest=0,legacyRoutineLabels=null,followupRequested=false;
  const scaleFields={name:'scaleName',model:'scaleModel',activity:'scaleActivity',zeroBefore:'scaleZeroBefore',zeroAfter:'scaleZeroAfter',spanBefore:'scaleSpanBefore',spanAfter:'scaleSpanAfter',initialZero:'scaleInitialZero',finalZero:'scaleFinalZero'};
+ const scalePrefill=document.createElement('div');scalePrefill.className='muted';scalePrefill.setAttribute('role','status');
+ const scaleHistoryButton=document.createElement('button');scaleHistoryButton.type='button';scaleHistoryButton.className='secondary';scaleHistoryButton.textContent='Reaproveitar dados anteriores da TAG';
+ const sameConstants=document.createElement('button');sameConstants.type='button';sameConstants.className='secondary';sameConstants.textContent='Sem ajuste: repetir constantes verificadas';
+ $('scaleName').closest('label').before(scalePrefill,scaleHistoryButton);$('scaleConstants').append(sameConstants);
+ function previousScale(){
+  const tag=normalizeTag($('tag').value),profile=profileSelect.value;
+  if(!tag||!profile.startsWith('Balança'))return [];
+  const rows=[];
+  for(const row of historyItems||[]){
+   const doc=row.document;if(!doc)continue;
+   for(const [index,p] of (doc.records||[]).entries()){
+    if(row.id===activeReportId&&index===editing)continue;
+    if(normalizeTag(p.tag)!==tag)continue;
+    let list;try{list=typeof p.checklistData==='string'?JSON.parse(p.checklistData):p.checklistData}catch{continue}
+    const m=Array.isArray(list)?list.find(x=>x?.profile===profile&&x?.access!=='blocked'&&x?.calibration):null;
+    if(!m)continue;
+    rows.push({m,date:String(doc.meta?.date||''),updated:String(row.updated||'')});
+   }
+  }
+  return rows.sort((a,b)=>b.date.localeCompare(a.date)||b.updated.localeCompare(a.updated));
+ }
+ function fillScaleFromTag(){
+  if(!profileSelect.value.startsWith('Balança')||access.value==='blocked'||editing!==null)return;
+  const tag=$('tag').value.trim();if(!tag)return;
+  const past=previousScale(),latest=past[0];
+  const put=(el,value)=>{if(!el.value.trim()&&value!==undefined&&value!==null&&String(value).trim())el.value=String(value)};
+  put($('scaleName'),past.find(r=>r.m.calibration.name)?.m.calibration.name||tag);
+  put($('scaleModel'),past.find(r=>r.m.calibration.model)?.m.calibration.model);
+  const standard=past.find(r=>Number.isFinite(decimal(r.m.reference))&&decimal(r.m.reference)>0&&[...unit.options].some(o=>o.value===r.m.unit));
+  if(standard&&!reference.value&&!indicated.value&&!scaleError.value&&!limit.value){unit.value=standard.m.unit;put(reference,standard.m.reference);}
+  scalePrefill.textContent=latest?'Dados anteriores da TAG ('+(latest.date||'data não registrada')+'). Confira o padrão e a unidade em campo. Leituras, erro e resultados atuais não são copiados.':'Identificação preenchida pela TAG. Não há histórico estruturado compatível para os demais campos.';
+ }
+ scaleHistoryButton.onclick=()=>{
+  if(editing!==null)return notify('O ponto salvo não será preenchido automaticamente.');
+  fillScaleFromTag();
+  const last=previousScale()[0],d=last?.m.calibration;
+  if(!d){updateRoutineFields();save();return notify('Sem histórico de calibração compatível para esta TAG.');}
+  const valid=v=>String(v??'').trim()!==''&&Number.isFinite(decimal(v));
+  const options=[];
+  if(profileSelect.value!=='Balança estática'){
+   if(valid(d.zeroAfter)&&!$('scaleZeroBefore').value.trim())options.push(['scaleZeroBefore',d.zeroAfter,'Zero anterior final']);
+   if(valid(d.spanAfter)&&!$('scaleSpanBefore').value.trim())options.push(['scaleSpanBefore',d.spanAfter,'Escala anterior final']);
+  }
+  if(valid(last.m.limit)&&decimal(last.m.limit)>=0&&!limit.value.trim()&&last.m.unit===unit.value)options.push(['routineLimit',last.m.limit,'Limite anterior (%)']);
+  if(options.length&&confirm('Confirme que os valores abaixo correspondem ao equipamento e ao procedimento atual antes de preencher:\n'+options.map(x=>x[2]+': '+x[1]).join('\n'))){
+   for(const [id,v] of options)$(id).value=String(v);
+  }
+  updateRoutineFields();save();
+ };
+ sameConstants.onclick=()=>{
+  const pairs=[['scaleZeroBefore','scaleZeroAfter'],['scaleSpanBefore','scaleSpanAfter']].filter(([before,after])=>$(before).value.trim()&&Number.isFinite(decimal($(before).value))&&!$(after).value.trim());
+  if(!pairs.length)return notify('Informe as constantes verificadas antes do ajuste ou revise os campos já preenchidos.');
+  if(!confirm('Confirma que as constantes foram verificadas e permaneceram sem alteração?'))return;
+  for(const [before,after] of pairs)$(after).value=$(before).value;
+  updateRoutineFields();save();
+ };
  function readScaleDetails(){return Object.fromEntries(Object.entries(scaleFields).map(([k,id])=>[k,$(id).value.trim()]));}
  function fillScaleDetails(d={}){for(const [k,id] of Object.entries(scaleFields))$(id).value=k==='activity'?(d[k]==='calibration'?'calibration':'verification'):(d[k]??'');}
  const decimal=s=>/^[+-]?\d+(?:[,.]\d+)?$/.test(String(s).trim())?Number(String(s).replace(',','.')):NaN;
@@ -163,7 +219,7 @@
   return {error,valid:(!String(ref).trim()&&!String(ind).trim()||hasPair&&Number.isFinite(a)&&a>0&&Number.isFinite(b))&&(!String(manual).trim()||Number.isFinite(m))&&(!String(tol).trim()||Number.isFinite(t)&&t>=0),outside:Number.isFinite(error)&&Number.isFinite(t)&&t>=0&&Math.abs(error)>t,unassessed:Number.isFinite(error)&&!Number.isFinite(t)};
  }
  function scaleState(){return scaleAssessment(reference.value,indicated.value,scaleError.value,limit.value)}
- function resetRoutineExtras(){fillScaleDetails();access.value='available';priorityChoice.value='A definir';statusChoice.value='auto';reference.value='';indicated.value='';unit.value='kg';limit.value='';scaleError.value='';$('routineOutcome').textContent='';$('routineErrorResult').textContent='';$('routineFollowup').hidden=true;}
+ function resetRoutineExtras(){scalePrefill.textContent='';fillScaleDetails();access.value='available';priorityChoice.value='A definir';statusChoice.value='auto';reference.value='';indicated.value='';unit.value='kg';limit.value='';scaleError.value='';$('routineOutcome').textContent='';$('routineErrorResult').textContent='';$('routineFollowup').hidden=true;}
 
  const normalizeTag=s=>String(s||'').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g,' ');
  const observationPrefix='Observação: ';
@@ -257,7 +313,7 @@
    const saved=checklistValues(),savedProfile=saved[0]?.profile;legacyRoutineLabels=restore&&saved.length?saved.map(x=>x.label).filter(Boolean):null;
    profileSelect.value=routineProfiles[savedProfile]?savedProfile:inferRoutineProfile($('equipment').value);resetRoutineExtras();if(restore){const m=saved[0]||{};access.value=m.access||'available';priorityChoice.value=m.priorityChoice||$('priority').value||'A definir';statusChoice.value=m.statusChoice||$('status').value||'auto';reference.value=m.reference||'';indicated.value=m.indicated||'';unit.value=m.unit||'kg';limit.value=m.limit||'';scaleError.value=m.errorPercent||'';fillScaleDetails(m.calibration||{});if(typeof m.observation==='string')routineObservation.value=m.observation;}
    drawRoutine();refreshEquipmentChoice();void loadRoutineCatalog();
-   if(!restore&&$('tag').value)updateRoutineFields();else if(restore){$('routineOutcome').textContent='Situação registrada: '+$('status').value;$('routineFollowup').hidden=!saved.some(x=>x.value==='Não conforme')&&!scaleState().outside;}
+   if(!restore&&$('tag').value){fillScaleFromTag();updateRoutineFields();}else if(restore){$('routineOutcome').textContent='Situação registrada: '+$('status').value;$('routineFollowup').hidden=!saved.some(x=>x.value==='Não conforme')&&!scaleState().outside;}
   }else if(!restore&&typeField.value==='Rotina'){
    typeField.value='';$('checklistData').value='';renderChecklist();
    $('problem').value=routineObservation.value;
@@ -270,9 +326,9 @@
   const row=routineCatalog.find(r=>r.tag===routineSelect.value);if(!row)return;
   if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento? As marcações e observações serão reiniciadas. Revise as fotos antes de salvar.')){refreshEquipmentChoice();return;}
   const changed=normalizeTag($('tag').value)!==normalizeTag(row.tag);if(changed){$('checklistData').value='';routineObservation.value='';resetRoutineExtras();legacyRoutineLabels=null;profileSelect.value=inferRoutineProfile(row.equipment);}
-  $('tag').value=row.tag;$('area').value=row.area||$('reportArea').value.trim();$('equipment').value=row.equipment||'';inheritedArea=row.area?'':$('area').value;routineManual=false;drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
+  $('tag').value=row.tag;$('area').value=row.area||$('reportArea').value.trim();$('equipment').value=row.equipment||'';inheritedArea=row.area?'':$('area').value;routineManual=false;fillScaleFromTag();drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
  };
- profileSelect.onchange=()=>{if(checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Trocar o tipo de equipamento e reiniciar as marcações?')){profileSelect.value=checklistValues()[0]?.profile||'Geral';return;}legacyRoutineLabels=null;$('checklistData').value='';scaleError.value='';reference.value='';indicated.value='';limit.value='';fillScaleDetails();drawRoutine();updateRoutineFields();save();};
+ profileSelect.onchange=()=>{if(checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Trocar o tipo de equipamento e reiniciar as marcações?')){profileSelect.value=checklistValues()[0]?.profile||'Geral';return;}legacyRoutineLabels=null;$('checklistData').value='';scaleError.value='';reference.value='';indicated.value='';limit.value='';fillScaleDetails();fillScaleFromTag();drawRoutine();updateRoutineFields();save();};
  for(const el of [scaleError,reference,indicated,unit,limit,priorityChoice,statusChoice,...Object.values(scaleFields).map(id=>$(id))])el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{updateRoutineFields();save()});
  access.onchange=()=>{if(access.value==='blocked'&&checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Registrar inspeção não realizada e limpar as marcações deste ponto?')){access.value='available';return;}if(access.value==='blocked'){$('checklistData').value='';fillScaleDetails();reference.value='';indicated.value='';scaleError.value='';limit.value='';}drawRoutine();updateRoutineFields();save();};
  $('routineFollowup').onclick=()=>{followupRequested=true;form.requestSubmit();followupRequested=false;};
@@ -292,7 +348,8 @@
  $('routineOtherEquipment').onclick=()=>{routineManual=!routineManual;showRoutineUI();if(routineManual)$('tag').focus();};
  routineObservation.oninput=()=>{updateRoutineFields();save();};
  for(const id of ['tag','area','equipment'])$(id).addEventListener('input',()=>{if(routine){refreshEquipmentChoice();updateRoutineFields();}});
- $('equipment').addEventListener('change',()=>{if(routine&&!checklistValues().some(x=>x.value!=='Não verificado')){legacyRoutineLabels=null;profileSelect.value=inferRoutineProfile($('equipment').value);$('checklistData').value='';scaleError.value='';drawRoutine();updateRoutineFields();save();}});
+ $('tag').addEventListener('change',()=>{if(routine&&editing===null){fillScaleFromTag();updateRoutineFields();save();}});
+ $('equipment').addEventListener('change',()=>{if(routine&&!checklistValues().some(x=>x.value!=='Não verificado')){legacyRoutineLabels=null;profileSelect.value=inferRoutineProfile($('equipment').value);$('checklistData').value='';scaleError.value='';fillScaleFromTag();drawRoutine();updateRoutineFields();save();}});
  document.addEventListener('equipment-saved',()=>{if(routine)void loadRoutineCatalog();});
  document.addEventListener('vistoria-history-refreshed',()=>{if(routine&&!routineCatalog.length)void loadRoutineCatalog();});
  style.textContent+='\n#form [hidden]{display:none!important}#form #routinePanel{margin:12px 0;display:grid;gap:10px}#form .routine-check{border:1px solid #ddd4e5;border-radius:10px;padding:10px;margin:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}#form .routine-check legend{font-size:13px;font-weight:700;padding:0 5px}#form .routine-check label{display:flex;align-items:center;gap:5px;font-size:12px;min-height:40px}#form .routine-check input{width:18px;height:18px;margin:0;accent-color:#351463}#form[data-inspection-mode="routine"]>.fields{display:none!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields{display:grid!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>*{display:none!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#tag),#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#area),#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#equipment){display:block!important}#form[data-inspection-mode="routine"]>.wide:has(#inspectionType),#form[data-inspection-mode="routine"]>.completion{display:none!important}';
