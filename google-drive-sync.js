@@ -471,6 +471,27 @@
     const r=await fetch('/api/team-reports'+(id?'?id='+encodeURIComponent(id)+(history?'&history=1':version!==null?'&version='+encodeURIComponent(version):'')+(part!==null?'&part='+part+'&revision='+encodeURIComponent(downloadRevision):'')+(stateOnly==='trash-details'?'&trash-details=1':stateOnly?'&state=1':''):(trash==='state'?'?trash-state=1':trash?'?trash=1':'')),{method,cache:'no-store',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
     const d=await r.json().catch(()=>({error:'Servidor da equipe indisponível (HTTP '+r.status+').'}));if(!r.ok||d.error)throw Object.assign(Error(d.error||'Falha na vistoria compartilhada'),{status:r.status});if(d.segmented){if(!Number.isInteger(d.total)||d.total<1||d.total>16)throw Error('Quantidade de partes inválida');const chunks=[];let length=0;for(let i=0;i<d.total;i++){const p=await reportRequest('GET',id,null,false,false,version,i,d.revision);if(p.part!==i||p.total!==d.total||p.revision!==d.revision)throw Error('Download inconsistente');const chunk=Uint8Array.from(atob(p.payload),c=>c.charCodeAt(0));chunks.push(chunk);length+=chunk.length;}const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return {...d,document:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))};}return d;
   }
+  // Alertas por ID de vistoria, somente após confirmação do servidor.
+  const noticeMemory=new Map();
+  function noticeKey(account){return 'vistoria-new-notices:v1:'+account;}
+  function noticeIds(account){try{const raw=localStorage.getItem(noticeKey(account));if(raw!==null)return new Set(JSON.parse(raw));}catch{}return noticeMemory.get(account)||null;}
+  function saveNoticeIds(account,ids){noticeMemory.set(account,ids);try{localStorage.setItem(noticeKey(account),JSON.stringify([...ids]));}catch{}}
+  function seedNoticeIds(account,remote,baseline){if(noticeIds(account)!==null)return;saveNoticeIds(account,new Set([...remote.map(x=>x.report_id),...Object.keys(baseline),...(sharedTrashAccount===account?sharedTrashIndex.map(x=>x.report_id):[])]));}
+  function newReportNotice(account,id,doc,direction){
+    const ids=noticeIds(account)||new Set();if(ids.has(id))return;ids.add(id);saveNoticeIds(account,ids);
+    const tags=[...new Set((doc?.records||[]).map(p=>p.tag).filter(Boolean))].slice(0,3);
+    const detail=[tags.join(' · ')||doc?.meta?.title||'Vistoria',doc?.meta?.author].filter(Boolean).join(' — ');
+    const title=direction==='sent'?'Nova vistoria enviada à equipe':'Nova vistoria sincronizada';
+    const host=$('gdrive-new-notice-feed');
+    if(host){
+      const row=document.createElement('div');row.style.cssText='display:flex;gap:12px;align-items:center;justify-content:space-between;border:1px solid #93c5fd;border-radius:8px;background:#eff6ff;color:#1e3a8a;padding:10px;margin:6px 0;pointer-events:auto;';
+      const msg=document.createElement('span');msg.textContent=title+' · '+detail;
+      const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='secondary';dismiss.textContent='×';dismiss.setAttribute('aria-label','Dispensar notificação');dismiss.onclick=()=>row.remove();row.append(msg,dismiss);host.prepend(row);
+      while(host.children.length>5)host.lastElementChild.remove();setTimeout(()=>row.remove(),12000);
+    }else if(typeof notify==='function')notify(title+' · '+detail);
+    // Sem dados industriais na tela bloqueada.
+    if('Notification' in window&&Notification.permission==='granted'&&'serviceWorker' in navigator)void navigator.serviceWorker.getRegistration().then(reg=>reg?.showNotification(title,{body:'Abra o Vistoria Técnica para consultar.',tag:'vistoria-new-'+id,renotify:false})).catch(()=>{});
+  }
   let teamRunning=false;
   // Um salvamento ocorrido durante a sincronização não pode perder seu envio.
   const TEAM_SYNC_INTERVAL=5000;
@@ -813,6 +834,7 @@
       if(accessToken!==runToken||!validToken())return;
       const key='vistoria-team-baseline:'+member.google_subject;
       const baseline=JSON.parse(localStorage.getItem(key)||'{}');
+      seedNoticeIds(member.google_subject,remote,baseline);
       // A fila também roda com o aplicativo aberto; o service worker só roda após fechar as janelas.
       if(receiveOnly!==true&&window.VistoriaBackground?.run){
         try{
@@ -961,7 +983,8 @@
          if(archive)teamRecovered++;
         baseline[item.report_id]={revision:d.revision,hash:remoteHash};
         localStorage.setItem(key,JSON.stringify(baseline));teamReceived++;
-        if(typeof rememberTeamSnapshot==='function')await rememberTeamSnapshot(member.google_subject,item.report_id,d.revision,d.originalDocument||d.document);
+        if(!row&&!previous&&!marker&&!legacyRestore&&receiveOnly!==true&&accessToken===runToken&&queueMember?.google_subject===member.google_subject)newReportNotice(member.google_subject,item.report_id,d.document,'received');
+         if(typeof rememberTeamSnapshot==='function')await rememberTeamSnapshot(member.google_subject,item.report_id,d.revision,d.originalDocument||d.document);
         markTeamRenewed(item.report_id,d.revision);
         if(typeof refreshHistory==='function')await refreshHistory();
         }catch(e){failed(item.report_id,e);}
@@ -981,6 +1004,7 @@
             rememberTeamIds([{report_id:item.id}]);remoteIdsForTrash.add(item.id);
             baseline[item.id]={revision:d.revision,hash:await digest(item.document)};
             localStorage.setItem(key,JSON.stringify(baseline));teamSent++;
+            if(accessToken===runToken&&queueMember?.google_subject===member.google_subject)newReportNotice(member.google_subject,item.id,item.document,'sent');
           }catch(e){failed(item.id,e);}
         }
       }
@@ -1310,7 +1334,7 @@
       const d=await reportRequest('POST',item.id,{document:item.document,revision:existing?.revision||0});
       rememberTeamIds([{report_id:item.id}]);
       baseline[item.id]={revision:d.revision,hash:await digest(item.document)};
-      localStorage.setItem(key,JSON.stringify(baseline));await showTeam();
+      localStorage.setItem(key,JSON.stringify(baseline));if(!existing)newReportNotice(member.google_subject,item.id,item.document,'sent');await showTeam();
     });
   }
   let teamViewGeneration=0,adminPanelOpen=false;
@@ -1387,6 +1411,10 @@
     team.className='cloud-team-panel';
      team.innerHTML='<div class="cloud-section-head"><div><span class="cloud-overline">TRABALHO COMPARTILHADO</span><h3>Minha equipe</h3><p>Compartilhe e acompanhe vistorias com segurança.</p></div><button type="button" class="secondary" id="gdrive-team-refresh">Atualizar</button><button type="button" id="gdrive-team-local-sync" aria-label="Sincronizar vistorias locais com a equipe">Sincronizar com a equipe</button></div><p id="gdrive-team-status" class="cloud-team-status" role="status" aria-live="polite"></p><p id="gdrive-team-sync-result" class="cloud-team-status" role="status" aria-live="polite"></p><details class="cloud-disclosure cloud-local-queue"><summary>Alterações locais aguardando sincronização</summary><div id="gdrive-queue" role="status" aria-live="polite"></div></details><div id="gdrive-team-users"></div>';
     panel.append(team);
+    const noticeFeed=document.createElement('div');noticeFeed.id='gdrive-new-notice-feed';noticeFeed.setAttribute('role','log');noticeFeed.setAttribute('aria-live','polite');noticeFeed.style.cssText='position:fixed;top:12px;right:12px;left:auto;width:min(390px,calc(100vw - 24px));max-height:75vh;overflow:auto;z-index:1000;pointer-events:none;';document.body.append(noticeFeed);
+    const noticeButton=document.createElement('button');noticeButton.type='button';noticeButton.className='secondary';
+    function noticeButtonState(){noticeButton.disabled=!('Notification' in window)||Notification.permission==='granted';noticeButton.textContent=!('Notification' in window)?'Notificações do sistema indisponíveis':Notification.permission==='granted'?'Notificações do celular ativadas':'Ativar notificações do celular';}noticeButtonState();
+    noticeButton.onclick=async()=>{try{const result=await Notification.requestPermission();noticeButtonState();if(result!=='granted')notify('Permita notificações nas configurações do navegador. Os avisos dentro do aplicativo continuam ativos.');}catch{notify('Notificações do sistema indisponíveis.');}};team.querySelector('.cloud-section-head').after(noticeButton);
     $('gdrive-team-refresh').onclick=async()=>{await syncTeam();await showTeam();};
     $('gdrive-team-local-sync').onclick=async()=>{const button=$('gdrive-team-local-sync'),status=$('gdrive-team-sync-result');if(teamRunning||historyBusy||busy)return notify('Aguarde a operação atual.');if(!validToken())return notify('Conecte sua conta Google antes de sincronizar com a equipe.');if(!navigator.onLine)return notify('Sem internet. As vistorias locais permanecem salvas.');if(!confirm('Enviar as vistorias locais ainda não compartilhadas para a equipe aprovada? As vistorias abertas serão preservadas e poderão ser enviadas após fechar a edição.'))return;button.disabled=true;try{await persistCurrent();const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Sua conta precisa estar aprovada na equipe.');localStorage.setItem('vistoria-team-auto:'+member.google_subject,'1');status.textContent='Sincronizando vistorias locais com a equipe…';await syncTeam();await showTeam();}catch(e){status.textContent='Não foi possível sincronizar: '+e.message;}finally{button.disabled=false;}};
     $('gdrive-client-id').value=localStorage.getItem(CLIENT_KEY)||'176075378816-q3bad015gckijtjocifmod48al6m1e8q.apps.googleusercontent.com';
