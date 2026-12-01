@@ -196,7 +196,14 @@ test('assistente identifica campo essencial pendente e limpa alerta após corre�
 test('assistente limpa erros de ponto anterior ao carregar outro ponto',()=>{
  const source=readFileSync('form-wizard.js','utf8');
  assert.doesNotThrow(()=>new vm.Script(source));
- assert.match(source,/fill=function\(\)\{const result=oldFill\.apply\(this,arguments\);form\.querySelectorAll\('\[aria-invalid="true"\]'\)\.forEach\(el=>el\.removeAttribute\('aria-invalid'\)\)/);
+ const fillBody=source.slice(source.indexOf('fill=function(){const result=oldFill'),source.indexOf(" document.getElementById('savedPointPicker')?.addEventListener",source.indexOf('fill=function(){const result=oldFill')));
+ assert.match(fillBody,/oldFill\.apply\(this,arguments\)/);
+ assert.match(fillBody,/form\.querySelectorAll\('\[aria-invalid="true"\]'\)\.forEach\(el=>el\.removeAttribute\('aria-invalid'\)\)/);
+ assert.match(fillBody,/switchInspectionMode\(typeField\.value==='Rotina',\{restore:true\}\)/);
+ const calls=[],errors=[{removeAttribute:k=>calls.push(k)},{removeAttribute:k=>calls.push(k)}];
+ const ctx={oldFill:()=>42,inheritedArea:'',editing:null,$:()=>({value:'Área'}),applyReportArea:()=>{},switchInspectionMode:()=>{},typeField:{value:'Rotina'},form:{querySelectorAll:()=>errors},expanded:[],revealFilledOptions:()=>{},setStep:()=>{},setReportExpanded:()=>{}};
+ vm.createContext(ctx);vm.runInContext(fillBody,ctx);
+ assert.equal(ctx.fill(),42);assert.deepEqual(calls,['aria-invalid','aria-invalid']);
 });
 
 
@@ -260,12 +267,23 @@ test('modo campo mantém botões do visualizador de fotos legíveis e com toque 
  assert.match(css,/\.photo-viewer \.actions button\{white-space:normal\}/);
 });
 
-test('pastas e arrastar preservam a identidade e impedem exclusão de área ocupada',()=>{
+test('pastas e arrastar preservam a identidade e exclusão encaminha vistorias para a lixeira',()=>{
  const h=readFileSync('history.js','utf8'),css=readFileSync('layout.css','utf8');
  assert.doesNotThrow(()=>new vm.Script(h));
  assert.match(h,/async function vistoriaMoveArea\(id,destination\)/);
  assert.ok(h.includes('vistoriaMoveArea(id,target)'));
- assert.ok(h.includes("if(historyItems.some(r=>vistoriaAreaKey(vistoriaReportArea(r.document))===key))throw Error"));
+ const selector=h.slice(h.indexOf('function vistoriaFolderDeleteSelection'),h.indexOf('async function vistoriaDeleteFolder'));
+ const ctx={vistoriaAreaKey:v=>v.toLowerCase(),vistoriaReportArea:d=>d.meta.reportArea,vistoriaTechnicalTag:v=>v.toUpperCase()};
+ vm.createContext(ctx);vm.runInContext(selector,ctx);
+ const rows=[{id:'A',document:{meta:{reportArea:'Moagem'},records:[{tag:'RET04'}]}},{id:'B',document:{meta:{reportArea:'Moagem'},records:[{tag:'BL01'}]}},{id:'C',document:{meta:{reportArea:'Britagem'},records:[{tag:'RET04'}]}}];
+ assert.deepEqual(Array.from(ctx.vistoriaFolderDeleteSelection(rows,'moagem','RET04'),r=>r.id),['A']);
+ assert.deepEqual(Array.from(ctx.vistoriaFolderDeleteSelection(rows,'moagem'),r=>r.id),['A','B']);
+ const deletion=h.slice(h.indexOf('async function vistoriaDeleteFolder'),h.indexOf('async function vistoriaMoveArea'));
+ assert.match(deletion,/if\(!confirm\(/);
+ assert.match(deletion,/VistoriaTeamTrash\.move\(row\.id\)/);
+ assert.match(deletion,/VistoriaLocalTrash\.move\(row\.id,\{confirmed:true\}\)/);
+ assert.match(deletion,/!tag&&!remaining\.length&&!failed\.length/);
+ assert.doesNotMatch(deletion,/\.delete\(row\.id\)/);
  assert.ok(h.includes("store.put({...latest,updated:new Date().toISOString(),document:next})"));
  for(const name of ['data-review-report','data-open-report','data-finalize-report','data-move-report-area','data-duplicate-report','data-remove-report'])assert.ok(h.includes(name));
  assert.ok(h.includes('class="report-more"'));
@@ -296,17 +314,18 @@ test('Mais opções mantém estado por ID e não recria a lista em sincronizaç�
  assert.match(source,/vistoriaReplaceHistoryMarkup\(host,markup\)/);
 });
 
-test('áreas locais iniciam recolhidas e somente a escolha explícita abre a pasta',()=>{
+test('áreas locais iniciam recolhidas, abrem na busca e preservam escolha explícita',()=>{
  const source=readFileSync('history.js','utf8');
  assert.match(source,/vistoriaAreaOpen\.get\(key\)===true\?'open':''/);
- assert.doesNotMatch(source,/query\|\|vistoriaAreaOpen/);
+ assert.match(source,/query\|\|vistoriaAreaOpen\.get\(key\)===true\?'open':''/);
  assert.match(source,/vistoriaAreaOpen\.set\(d\.dataset\.areaGroup,d\.open\)/);
- const expression=source.match(/vistoriaAreaOpen\.get\(key\)===true\?'open':''/)[0];
- const evaluate=new Function('vistoriaAreaOpen','key','return '+expression);
+ const expression=source.match(/query\|\|vistoriaAreaOpen\.get\(key\)===true\?'open':''/)[0];
+ const evaluate=new Function('vistoriaAreaOpen','key','query=""','return '+expression);
  const state=new Map();
  assert.equal(evaluate(state,'britagem'),'');
  state.set('britagem',true);assert.equal(evaluate(state,'britagem'),'open');
  assert.equal(evaluate(state,'moagem'),'');
+ assert.equal(evaluate(state,'moagem','RET04'),'open');
  state.set('britagem',false);assert.equal(evaluate(state,'britagem'),'');
 });
 
