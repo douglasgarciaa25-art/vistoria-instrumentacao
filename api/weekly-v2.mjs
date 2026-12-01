@@ -21,7 +21,8 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
    if(req.method==='GET'){
     const [plans,logs]=await Promise.all([pageAll(db,'vistoria_weekly_plans?week=eq.'+eq(week)+'&order=scheduled.asc.nullslast,id.asc'),pageAll(db,'vistoria_weekly_logs?week=eq.'+eq(week)+(admin?'':'&actor_subject=eq.'+eq(member.google_subject))+'&order=date.desc,id.asc')]);
     const refList=k=>Array.isArray(source?.[k])?source[k].filter(v=>typeof v==='string').slice(0,1000):[];
-    return reply(200,{plans,logs,member:{name:tech,admin,shift:team?.[0]||'',specialty:team?.[1]||''},sheetReference:{updated_at:sheetRef?.updated_at||null,areas:refList('areas'),tags:refList('tags'),orders:refList('orders'),descriptions:refList('descriptions')}});
+    let original=null;try{const row=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'))?.[0],p=row?.original_payload;if(p){const all=Array.isArray(p.logs)?p.logs:[],visible=all.filter(l=>admin||normalized(l.technician)===normalized(tech));const previous=C.addDays(week,-7);original={updated_at:row.original_updated_at,plan:Array.isArray(p.plan)?p.plan:[],logs:visible.filter(l=>l.date>=week&&l.date<C.addDays(week,7)),previous:visible.filter(l=>l.date>=previous&&l.date<week),teams:Array.isArray(p.teams)?p.teams:[],vacations:admin&&Array.isArray(p.vacations)?p.vacations:[],cycles:Array.isArray(p.cycles)?p.cycles:[]};}}catch{/* mantém apontamento em caso de falha da referência */}
+    return reply(200,{plans,logs,original,member:{name:tech,admin,shift:team?.[0]||'',specialty:team?.[1]||''},sheetReference:{updated_at:sheetRef?.updated_at||null,areas:refList('areas'),tags:refList('tags'),orders:refList('orders'),descriptions:refList('descriptions')}});
    }
    if(req.method!=='POST')return reply(405,{error:'Método inválido'});
    const b=req.body||{};
