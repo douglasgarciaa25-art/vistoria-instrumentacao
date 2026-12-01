@@ -7,11 +7,34 @@
  $('status').addEventListener('change',()=>{if($('status').value==='Corrigido'){completion.open=true;if(!$('completionDate').value)$('completionDate').value=today();if(!$('completionBy').value)$('completionBy').value=$('author').value;save()}});
  const submit=$('form').onsubmit;$('form').onsubmit=e=>{if($('status').value==='Corrigido'&&(!$('completionDate').value||!$('completionWork').value.trim())){e.preventDefault();completion.open=true;notify('Informe a data e o serviço realizado para concluir a pendência.');$('completionWork').focus();return}submit(e)};
  completionKeys.forEach(k=>$(k).addEventListener('input',save));
- const catalog=document.createElement('details');catalog.className='card';catalog.innerHTML='<summary>Cadastro de equipamentos</summary><p class="muted">Cadastre a TAG para preencher área e equipamento na próxima inspeção. A lista fica neste aparelho e acompanha novas cópias na nuvem.</p><div class="fields"><label>TAG<input id="catalogTag" placeholder="Ex.: MC4510 CT01"></label><label>Área<input id="catalogArea" placeholder="Ex.: Flotação"></label><label>Equipamento<input id="catalogEquipment" placeholder="Ex.: Sensor de nível"></label></div><div class="actions"><button type="button" id="catalogSave">Salvar equipamento</button><button type="button" id="catalogUseCurrent" class="secondary">Usar dados do ponto aberto</button></div><label>Buscar cadastro<input type="search" id="catalogSearch" placeholder="TAG, área ou equipamento"></label><p id="catalogConflict" class="muted" role="status"></p><div id="catalogList"></div>';$('historyPanel').after(catalog);
+ const catalog=document.createElement('details');catalog.className='card';catalog.innerHTML='<summary>Cadastro de equipamentos</summary><p class="muted">Novas TAGs são cadastradas automaticamente quando um ponto é salvo ou sincronizado. Use o cadastro para preencher área e equipamento na próxima inspeção.</p><div class="fields"><label>TAG<input id="catalogTag" placeholder="Ex.: MC4510 CT01"></label><label>Área<input id="catalogArea" placeholder="Ex.: Flotação"></label><label>Equipamento<input id="catalogEquipment" placeholder="Ex.: Sensor de nível"></label></div><div class="actions"><button type="button" id="catalogSave">Salvar equipamento</button><button type="button" id="catalogUseCurrent" class="secondary">Usar dados do ponto aberto</button></div><label>Buscar cadastro<input type="search" id="catalogSearch" placeholder="TAG, área ou equipamento"></label><p id="catalogConflict" class="muted" role="status"></p><div id="catalogList"></div>';$('historyPanel').after(catalog);
  const datalist=document.createElement('datalist');datalist.id='equipmentOptions';$('tag').setAttribute('list',datalist.id);$('tag').after(datalist);
  const fillButton=document.createElement('button');fillButton.type='button';fillButton.className='secondary tag-fill';fillButton.textContent='Preencher pelo cadastro';$('tag').closest('label').after(fillButton);
  let equipment=[],catalogLoaded=false;const normalize=s=>String(s||'').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g,' ');
- async function readCatalog(){if(!historyReady)return;equipment=await requestResult(db.transaction('draft').objectStore('draft').get('equipmentCatalog'))||[];catalogLoaded=true;drawCatalog()}
+ // Reaproveita apenas pontos efetivamente gravados, inclusive os recebidos pela nuvem.
+ // A transação de leitura e escrita evita que duas abas cadastrem a mesma TAG.
+ function mergeSavedEquipment(existing,reports){
+  const byTag=new Map();
+  for(const row of existing||[]){const key=normalize(row?.tag);if(key&&!byTag.has(key))byTag.set(key,row)}
+  for(const report of reports||[])for(const point of report.document?.records||[]){
+   const tag=normalize(point.tag),area=String(point.area||report.document?.meta?.reportArea||'').trim(),name=String(point.equipment||'').trim();
+   if(!tag||!area)continue;
+   const old=byTag.get(tag);
+   if(!old)byTag.set(tag,{tag,area,equipment:name});
+   else if(!old.equipment&&name)byTag.set(tag,{...old,equipment:name});
+  }
+  return [...byTag.values()];
+ }
+ async function readCatalog(){
+  if(!historyReady)return;
+  const t=db.transaction(['draft','reports'],'readwrite'),store=t.objectStore('draft'),done=transactionDone(t);
+  const [previous,reports]=await Promise.all([requestResult(store.get('equipmentCatalog')),requestResult(t.objectStore('reports').getAll())]);
+  const next=mergeSavedEquipment(previous,[...reports].sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||''))));
+  const changed=JSON.stringify(previous||[])!==JSON.stringify(next);
+  if(changed)store.put(next,'equipmentCatalog');
+  await done;equipment=next;catalogLoaded=true;drawCatalog();
+  if(changed)document.dispatchEvent(new CustomEvent('equipment-saved'));
+ }
  async function writeCatalog(){const t=db.transaction('draft','readwrite');t.objectStore('draft').put(equipment,'equipmentCatalog');await transactionDone(t);drawCatalog();document.dispatchEvent(new CustomEvent('equipment-saved'))}
  function drawCatalog(){datalist.innerHTML=equipment.map(r=>'<option value="'+esc(r.tag)+'">'+esc(r.area+' · '+r.equipment)+'</option>').join('');const q=normalize($('catalogSearch').value);$('catalogList').innerHTML=equipment.filter(r=>normalize(r.tag+' '+r.area+' '+r.equipment).includes(q)).map(r=>'<div class="entry"><h3>'+esc(r.tag)+'</h3><p>'+esc(r.area+' · '+r.equipment)+'</p><button type="button" class="secondary" data-edit-equipment="'+esc(r.tag)+'">Editar cadastro</button></div>').join('')||'<p class="muted">Nenhum equipamento cadastrado.</p>'}
  $('catalogSave').onclick=()=>guarded(async()=>{await readCatalog();const row={tag:normalize($('catalogTag').value),area:$('catalogArea').value.trim(),equipment:$('catalogEquipment').value.trim()};if(!row.tag||!row.area||!row.equipment)return notify('Preencha TAG, área e equipamento.');const index=equipment.findIndex(r=>normalize(r.tag)===row.tag);if(index>=0&&!confirm('Atualizar o cadastro desta TAG? Os relatórios anteriores serão preservados.'))return;if(index>=0)equipment[index]=row;else equipment.push(row);await writeCatalog();notify('Equipamento cadastrado.')});
@@ -32,5 +55,5 @@
  $('copySummary').onclick=async()=>{if(!$('summaryText').value)return notify('Gere o resumo primeiro.');try{await navigator.clipboard.writeText($('summaryText').value);notify('Texto copiado. Compartilhe com a liderança.')}catch{$('summaryText').focus();$('summaryText').select();notify('Selecione e copie o texto acima.')}};
  $('shareSummary').onclick=async()=>{if(!$('summaryText').value)return notify('Gere o resumo primeiro.');if(!navigator.share)return $('copySummary').click();try{await navigator.share({title:'Resumo executivo de vistoria',text:$('summaryText').value})}catch(e){if(e.name!=='AbortError')notify('Não foi possível compartilhar. Use Copiar texto.')}};
  // Local catalog initialization follows the existing database readiness event.
- document.addEventListener('vistoria-saved',()=>{if(!catalogLoaded)readCatalog().catch(()=>notify('Não foi possível carregar o cadastro.'))});if(historyReady)readCatalog().catch(()=>{});
+ document.addEventListener('vistoria-history-refreshed',()=>{readCatalog().catch(()=>notify('Não foi possível atualizar o cadastro de TAGs.'))});if(historyReady)readCatalog().catch(()=>{});
 })();
