@@ -41,10 +41,12 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
      if(b.action==='direct-bind'){
       if(!admin)return reply(403,{error:'Confirmação reservada ao administrador'});
       if(b.confirm!==true||b.signature!==signature)return reply(409,{error:'A programação mudou. Atualize antes de confirmar a semana.'});
+      const waiting=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&state=eq.pending&order=id.asc');if(waiting.length&&(!binding||binding.week!==week||binding.signature!==signature))return reply(409,{error:'Existem apontamentos aguardando sincronização. Confira antes de trocar a semana.'});
       await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});return reply(200,{ok:true});
      }
      if(!binding||binding.week!==week||binding.signature!==signature)return reply(409,{error:'O administrador precisa confirmar a semana da programação atual.'});
      if(!uuid(String(b.id||''))||typeof b.planned!=='boolean')return reply(400,{error:'Lançamento inválido'});
+     const existingJob=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(existingJob)return reply(200,{ok:true,state:existingJob.state});
      const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),name=C.directTechnician(tech,g?.techs||[]);
      if(!name)return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
      let target;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
