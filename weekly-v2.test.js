@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import './weekly-v2-core.js';
+import {makeHandler} from './api/weekly-v2.mjs';
+const C=globalThis.VistoriaWeeklyCore,w='2026-11-30';
+test('semana ISO e planilha: cabeçalhos reais, vírgula decimal e dia programado',()=>{const [p]=C.parsePlan('Ordem\tTxtDesc.Oper.\tProgramação\tLoc.instalação\tHH\n900001\tTeste\tTERÇA\tFL05-MC4500\t2,5',w);assert.equal(p.planned_minutes,150);assert.equal(p.scheduled,'2026-12-01');assert.equal(p.area,'MC4500');assert.equal(C.monday('2026-12-06'),w);});
+test('importação não aceita HH negativos, datas fora da semana ou duplicidade',()=>{for(const line of ['1;x;SEGUNDA;A;-2','1;x;2026-12-07;A;2','1;x;SEGUNDA;A;2\n1;x;SEGUNDA;A;2'])assert.throws(()=>C.parsePlan('OS;Descrição;Programação;TAG;HH\n'+line,w))});
+test('HH noturno, pausas e limite',()=>{assert.equal(C.duration('19:00','07:00',30).minutes,690);assert.throws(()=>C.duration('07:00','21:00',0));assert.throws(()=>C.duration('07:00','08:00',60));});
+test('métricas não duplicam planejado com dois técnicos',()=>{const m=C.metrics([{id:'1',planned_minutes:120}],[{plan_id:'1',minutes:60,status:'Concluída'},{plan_id:'1',minutes:60,status:'Concluída'},{minutes:30}]);assert.deepEqual([m.planned,m.programmed,m.emergency,m.done],[120,120,30,1])});
+async function invoke(handler,method,body={}){const out={};await handler({method,body,query:{week:w},headers:{}},{setHeader(){},status(s){out.status=s;return this},json(b){out.body=b;return this}});return out}
+const tech={google_subject:'testsubject',email:'test@example.invalid',technician_name:'Edriel',role:'technician'};
+test('acesso não aprovado e importação por técnico são bloqueados',async()=>{assert.equal((await invoke(makeHandler({auth:async()=>null}), 'GET')).status,403);assert.equal((await invoke(makeHandler({auth:async()=>tech}), 'POST',{week:w,action:'import',csv:'x'})).status,403)});
+test('apontamento usa identidade autenticada e minutos calculados, não os dados forjados pelo cliente',async()=>{let payload;const db=async(path,opts)=>{if(path.startsWith('rpc/')){payload=JSON.parse(opts.body).p;return {id:payload.id}};throw Error('unexpected')};const r=await invoke(makeHandler({auth:async()=>tech,db}), 'POST',{action:'log',week:w,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',date:w,os:'1',description:'Teste',tag:'FL05-MC4500',shift:'D',specialty:'Instrumentista',start:'19:00',end:'07:00',pause:30,status:'Concluída',technician:'Outra pessoa',minutes:999});assert.equal(r.status,200);assert.equal(payload.technician,'Edriel');assert.equal(payload.shift,'A');assert.equal(payload.specialty,'Eletricista');assert.equal(payload.end_min-payload.start_min-payload.pause_minutes,690);assert.equal(payload.minutes,undefined)});
