@@ -18,6 +18,59 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
    const source=sheetRef?.payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'?sheetRef.payload:null, candidate=(source?.roster||{})[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
+   // Direct spreadsheet workflow, deliberately isolated from the old turn-control model.
+   if(req.method==='GET'||['direct-bind','direct-log'].includes(req.body?.action)){
+    let direct=null;try{
+     const rows=await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'), p=rows?.[0]?.original_payload;
+     if(p?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'){
+      const groups=p.groups||[], bindings=await pageAll(db,'vistoria_weekly_direct_binding?order=unit.asc'), jobs=await pageAll(db,'vistoria_weekly_direct_jobs?week=eq.'+eq(week)+(admin?'':'&actor=eq.'+eq(member.google_subject))+'&order=created_at.desc,id.asc');
+      direct={groups,bindings,jobs,updated_at:rows[0].original_updated_at};
+     }
+    }catch(e){if(req.method==='POST')return reply(503,{error:'Referência direta indisponível. Nenhum lançamento efetuado.'});}
+    if(req.method==='GET'){
+     if(req.query?.direct==='1'||direct){
+      if(!direct)return reply(200,{direct:null,member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
+      const safeGroups=direct.groups.map(g=>({...g,technicians:undefined,own_tech:C.directTechnician(tech,g.techs),items:g.items.map(x=>({...x,technicians:admin?x.technicians:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name),total_minutes:admin?x.total_minutes:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name).reduce((n,t)=>n+Number(t.minutes||0),0)}))}));
+      return reply(200,{direct:{...direct,groups:safeGroups,bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail}))},member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
+     }
+    }else{
+     if(!direct)return reply(503,{error:'Planilha correta indisponível'});
+     const b=req.body,unit=b.unit;if(!['BV','DW'].includes(unit))return reply(400,{error:'Selecione BV ou DW'});
+     const signature=C.directSignature(direct.groups,unit);if(!signature)return reply(409,{error:'Programação da área indisponível'});
+     const binding=direct.bindings.find(x=>x.unit===unit);
+     if(b.action==='direct-bind'){
+      if(!admin)return reply(403,{error:'Confirmação reservada ao administrador'});
+      if(b.confirm!==true||b.signature!==signature)return reply(409,{error:'A programação mudou. Atualize antes de confirmar a semana.'});
+      await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});return reply(200,{ok:true});
+     }
+     if(!binding||binding.week!==week||binding.signature!==signature)return reply(409,{error:'O administrador precisa confirmar a semana da programação atual.'});
+     if(!uuid(String(b.id||''))||typeof b.planned!=='boolean')return reply(400,{error:'Lançamento inválido'});
+     const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),name=C.directTechnician(tech,g?.techs||[]);
+     if(!name)return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
+     let target;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
+     if(b.new_corrective===true&&!b.planned){
+      const os=clean(b.os,40),description=clean(b.description),tag=clean(b.tag,100),day=clean(b.day,20);
+      if(!/^[A-Za-z0-9.-]{1,40}$/.test(os)||!description||!tag||!C.directDay(week,day))return reply(400,{error:'Informe OS, descrição, TAG e dia da corretiva'});
+      target={os,description,tag,day,new_corrective:true};
+      if(g.items.some(x=>C.directRowKey(x)===C.directRowKey(target)))return reply(409,{error:'Esta corretiva já existe. Selecione a linha cadastrada.'});
+     }else{
+      if(matched.length!==1)return reply(409,{error:'OS ambígua ou alterada na planilha. Atualize a lista.'});
+      const x=matched[0],slot=x.technicians.find(t=>t.name===name);if(!slot||slot.start||slot.end)return reply(409,{error:'Já existem horários nesta coluna. Edite pela planilha para preservar os valores.'});
+      target={os:x.os,description:x.description,tag:x.tag,day:x.day,row:x.row};
+     }
+     const date=C.directDay(week,target.day);if(!date)return reply(400,{error:'Dia da atividade inválido'});
+     let d;try{d=C.duration(b.start,b.end,0);}catch(e){return reply(400,{error:e.message})}
+     // Check hours already recorded in this unit, including across midnight. BV/DW may be duplicate views.
+     const base=Date.parse(date+'T00:00:00Z')/60000, a=base+d.start_min,z=base+d.end_min;
+     const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){const t=item.technicians.find(v=>C.directTechnician(tech,group.techs)===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(t.start.slice(0,5),t.end.slice(0,5),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes]);}catch{}}
+     const pending=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&week=eq.'+eq(week)+'&actor=eq.'+eq(member.google_subject)+'&state=eq.pending&order=id.asc');
+     if(pending.some(j=>j.id===b.id))return reply(200,{ok:true,state:'pending'});
+     for(const j of pending){const day=C.directDay(week,j.target.day);if(day){const epoch=Date.parse(day+'T00:00:00Z')/60000;ranges.push([epoch+j.start_min,epoch+j.end_min,day,j.end_min-j.start_min]);}}
+     if(ranges.some(x=>x[0]<z&&a<x[1])||ranges.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0)+d.minutes>720)return reply(409,{error:'Horário sobreposto ou limite de 12 HH ultrapassado.'});
+     await db('vistoria_weekly_direct_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,week,planned:b.planned,actor:member.google_subject,technician:name,target,start_min:d.start_min,end_min:d.end_min,executed:b.planned&&b.executed===true,signature})});
+     return reply(200,{ok:true,state:'pending'});
+    }
+   }
    if(req.method==='GET'){
     const previousWeek=C.addDays(week,-7), visibility=admin?'':'&actor_subject=eq.'+eq(member.google_subject);
     const [plans,logs,previousLogs]=await Promise.all([pageAll(db,'vistoria_weekly_plans?week=eq.'+eq(week)+'&order=scheduled.asc.nullslast,id.asc'),pageAll(db,'vistoria_weekly_logs?week=eq.'+eq(week)+(admin?'':'&actor_subject=eq.'+eq(member.google_subject))+'&order=date.desc,id.asc'),pageAll(db,'vistoria_weekly_logs?week=eq.'+eq(previousWeek)+visibility+'&order=date.desc,id.asc')]);
