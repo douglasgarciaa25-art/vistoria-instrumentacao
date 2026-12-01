@@ -118,6 +118,7 @@
  "Instrumento / transmissor":["TAG e identificação","Fixação, suporte e alinhamento","Limpeza da haste ou elemento sensor","Integridade dos conduletes e prensa-cabos","Cabos e conexões","Alimentação (quando verificada)","Indicação local (quando verificada)","Sinal no supervisório e coerência com o processo (quando verificados)","Faixa de medição (quando conferida)","Vazamentos aparentes"],
  "Painel / CLP":["Identificação e sinalização","Limpeza externa","Limpeza interna (somente com acesso autorizado)","Organização dos cabos e canaletas (quando acessíveis)","Portas, fechaduras e vedação","Prensa-cabos e entradas","Aterramento visível","Ventilação (quando verificada)","Comunicação e alarmes (quando consultados)"],
  "Balança integradora":["TAG e identificação","Limpeza e acúmulo de material na estrutura e roletes","Células de carga, suportes e interferências mecânicas","Sensor de velocidade, roda dentada e alinhamento","Cabos e caixa de junção","Integrador, display e teclado","Indicação de vazão e velocidade (quando verificada)","Comunicação e coerência com o CLP (quando verificadas)","Zero (somente se verificado)","Span ou calibração (somente se executados)"],
+ "Balança dinâmica":["TAG e identificação","Limpeza e integridade da estrutura de pesagem","Células de carga, suportes e interferências mecânicas","Sensor de velocidade e alinhamento (quando aplicável)","Cabos e caixa de junção","Indicador e comunicação (quando verificados)","Indicação em movimento (quando verificada)","Zero (somente se verificado)","Aferição dinâmica (somente se executada)"],
  "Balança estática":["TAG e identificação","Limpeza e integridade da plataforma","Células de carga e apoios","Cabos e caixa de junção","Indicador, display e teclado","Indicação de peso (quando verificada)","Zero (somente se verificado)","Calibração (somente se executada)"],
  "Válvula / posicionador":["TAG e identificação","Fixação e integridade do conjunto","Alimentação pneumática (quando aplicável e verificada)","Mangueiras e conexões","Vazamentos aparentes","Acúmulo de material e obstruções","Posicionador e indicação de posição","Movimentação (somente se testada)"],
  'Analisador de pH':['Identificação e integridade','Alimentação e display (quando verificados)','Limpeza e conservação do eletrodo','Cabos e conexões','Indicação local e no supervisório (quando verificadas)','Calibração (somente se executada)'],
@@ -128,7 +129,7 @@
  };
  function inferRoutineProfile(name){
   const s=String(name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-  if(/balanca|pesagem|ramsey|microcont|magcom/.test(s))return /estatica|plataforma|rodoviaria/.test(s)?'Balança estática':'Balança integradora';
+  if(/balanca|pesagem|ramsey|microcont|magcom/.test(s))return /estatica|plataforma|rodoviaria/.test(s)?'Balança estática':/dinamica/.test(s)?'Balança dinâmica':'Balança integradora';
   if(/\bph\b|eletrodo|phmetro/.test(s))return 'Analisador de pH';
   if(/painel|clp|plc|remota|quadro/.test(s))return 'Painel / CLP';
   if(/valvula|posicionador|atuador/.test(s))return 'Válvula / posicionador';
@@ -143,13 +144,21 @@
  const typeField=$('inspectionType');
  const routineOption=document.createElement('option');routineOption.value='Rotina';routineOption.textContent='Rotina';typeField.append(routineOption);
  const routinePanel=document.createElement('section');routinePanel.id='routinePanel';routinePanel.hidden=true;
- routinePanel.innerHTML='<h3>Vistoria de rotina</h3><p class="muted">Selecione o equipamento e marque somente o que foi verificado.</p><label>Equipamento cadastrado<select id="routineEquipment"><option value="">Selecionar equipamento</option></select></label><p id="routineEquipmentInfo" class="muted"></p><button type="button" class="secondary" id="routineOtherEquipment">TAG não cadastrada / editar identificação</button><label>Tipo de equipamento<select id="routineProfile"></select></label><label>Disponibilidade do equipamento<select id="routineAccess"><option value="available">Disponível para inspeção</option><option value="blocked">Indisponível / inspeção não realizada</option></select></label><div id="routineChecklist"></div><div id="routineScaleFields" hidden><h3>Dados da calibração / aferição</h3><label>Nome da balança (opcional)<input id="scaleName" maxlength="60" placeholder="Ex.: RET04, BL01"></label><label>Integrador / indicador<input id="scaleModel" maxlength="80" placeholder="Ex.: Magcon M3000, Alfa 3103C"></label><label>Atividade<select id="scaleActivity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><div id="scaleConstants"><label>Constante de zero antes<input id="scaleZeroBefore" inputmode="decimal" placeholder="Ex.: 20144"></label><label>Constante de zero após<input id="scaleZeroAfter" inputmode="decimal" placeholder="Ex.: 20099"></label><label>Constante de escala antes<input id="scaleSpanBefore" inputmode="decimal" placeholder="Ex.: 3850"></label><label>Constante de escala após<input id="scaleSpanAfter" inputmode="decimal" placeholder="Ex.: 3854"></label><p class="muted">Digite constantes sem separador de milhar. Não preencha valores que não foram verificados.</p></div><div id="scaleStaticZero" hidden><label>Indicação sem carga antes do zero (opcional)<input id="scaleInitialZero" inputmode="decimal" placeholder="Ex.: -0,3"></label><label>Indicação sem carga após o zero / verificação<input id="scaleFinalZero" inputmode="decimal" placeholder="Ex.: 0,0"></label></div><label>Valor padrão (opcional)<input id="routineReference" inputmode="decimal" placeholder="Ex.: 17,976"></label><label>Valor indicado (mesma unidade)<input id="routineIndicated" inputmode="decimal" placeholder="Ex.: 17,984"></label><label>Unidade<select id="routineUnit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — manual ou calculado<input id="routineScaleError" inputmode="decimal" placeholder="Ex.: -0,0259"></label><label>Limite de aceitação ± % (opcional)<input id="routineLimit" inputmode="decimal" placeholder="Conforme critério técnico"></label><p id="routineErrorResult" class="muted"></p><p class="muted">Informe o erro somente se medido. A conformidade deve ser marcada conforme o critério técnico aplicável.</p></div><label>Prioridade<select id="routinePriority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="routineStatus"><option value="auto">Automática pelo checklist</option><option value="Pendente">Pendente</option><option value="Em acompanhamento">Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option value="Corrigido">Corrigido (registro anterior)</option></select></label><label>Observação (opcional)<textarea id="routineObservation" rows="3" placeholder="Registre qualquer anormalidade ou informação complementar."></textarea></label><p class="muted">Itens não verificados não serão considerados conformes. Anormalidades ficam pendentes para tratamento.</p><p id="routineOutcome" role="status" class="muted"></p><button id="routineFollowup" type="button" class="secondary" hidden>Salvar rotina e abrir pendência corretiva</button>';
+ routinePanel.innerHTML='<h3>Vistoria de rotina</h3><p class="muted">Selecione o equipamento e marque somente o que foi verificado.</p><label>Buscar TAG, área ou equipamento<input id="routineTagSearch" type="search" placeholder="Digite para filtrar o cadastro"></label><label>Equipamento cadastrado<select id="routineEquipment"><option value="">Selecionar equipamento</option></select></label><p id="routineEquipmentInfo" class="muted"></p><button type="button" class="secondary" id="routineOtherEquipment">Cadastrar nova TAG / editar identificação</button><div id="routineInlineIdentification" hidden></div><p class="muted">Uma nova TAG será cadastrada ao salvar a vistoria com TAG e área.</p><label>Tipo de equipamento<select id="routineProfile"></select></label><label>Disponibilidade do equipamento<select id="routineAccess"><option value="available">Disponível para inspeção</option><option value="blocked">Indisponível / inspeção não realizada</option></select></label><div id="routineChecklist"></div><div id="routineScaleFields" hidden><h3>Dados da calibração / aferição</h3><label>Nome da balança (opcional)<input id="scaleName" maxlength="60" placeholder="Ex.: RET04, BL01"></label><label>Integrador / indicador<input id="scaleModel" maxlength="80" placeholder="Ex.: Magcon M3000, Alfa 3103C"></label><label>Atividade<select id="scaleActivity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><div id="scaleConstants"><label>Constante de zero antes<input id="scaleZeroBefore" inputmode="decimal" placeholder="Ex.: 20144"></label><label>Constante de zero após<input id="scaleZeroAfter" inputmode="decimal" placeholder="Ex.: 20099"></label><label>Constante de escala antes<input id="scaleSpanBefore" inputmode="decimal" placeholder="Ex.: 3850"></label><label>Constante de escala após<input id="scaleSpanAfter" inputmode="decimal" placeholder="Ex.: 3854"></label><p class="muted">Digite constantes sem separador de milhar. Não preencha valores que não foram verificados.</p></div><div id="scaleStaticZero" hidden><label>Indicação sem carga antes do zero (opcional)<input id="scaleInitialZero" inputmode="decimal" placeholder="Ex.: -0,3"></label><label>Indicação sem carga após o zero / verificação<input id="scaleFinalZero" inputmode="decimal" placeholder="Ex.: 0,0"></label></div><label>Valor padrão (opcional)<input id="routineReference" inputmode="decimal" placeholder="Ex.: 17,976"></label><label>Valor indicado (mesma unidade)<input id="routineIndicated" inputmode="decimal" placeholder="Ex.: 17,984"></label><label>Unidade<select id="routineUnit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — manual ou calculado<input id="routineScaleError" inputmode="decimal" placeholder="Ex.: -0,0259"></label><label>Limite de aceitação ± % (opcional)<input id="routineLimit" inputmode="decimal" placeholder="Conforme critério técnico"></label><p id="routineErrorResult" class="muted"></p><p class="muted">Informe o erro somente se medido. A conformidade deve ser marcada conforme o critério técnico aplicável.</p></div><label>Prioridade<select id="routinePriority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="routineStatus"><option value="auto">Automática pelo checklist</option><option value="Pendente">Pendente</option><option value="Em acompanhamento">Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option value="Corrigido">Corrigido (registro anterior)</option></select></label><label>Observação (opcional)<textarea id="routineObservation" rows="3" placeholder="Registre qualquer anormalidade ou informação complementar."></textarea></label><p class="muted">Itens não verificados não serão considerados conformes. Anormalidades ficam pendentes para tratamento.</p><p id="routineOutcome" role="status" class="muted"></p><button id="routineFollowup" type="button" class="secondary" hidden>Salvar rotina e abrir pendência corretiva</button>';
  modeBar.before(routinePanel);
  const typeBar=document.createElement('div');typeBar.className='wizard-mode-bar';
  typeBar.innerHTML='<button type="button" class="secondary" id="routineMode">Vistoria de rotina</button><button type="button" class="secondary" id="correctiveMode">Vistoria corretiva</button>';
  routinePanel.before(typeBar);
  const routineSelect=$('routineEquipment'),routineObservation=$('routineObservation'),routineInfo=$('routineEquipmentInfo');
  const profileSelect=$('routineProfile'),scaleError=$('routineScaleError');for(const profile of Object.keys(routineProfiles))profileSelect.append(new Option(profile,profile));
+ const routineTagSearch=$('routineTagSearch'),inlineIdentification=$('routineInlineIdentification');
+ const identityLabels=['tag','area','equipment'].map(id=>$(id).closest('label'));
+ const identityAnchors=identityLabels.map(label=>{const anchor=document.createComment('Identificação original');label.before(anchor);return anchor;});
+ function syncRoutineIdentification(){
+  if(routine){for(const label of identityLabels)if(label.parentElement!==inlineIdentification)inlineIdentification.append(label);inlineIdentification.hidden=!routineManual;}
+  else {identityLabels.forEach((label,i)=>{if(label.parentElement===inlineIdentification)identityAnchors[i].after(label);});inlineIdentification.hidden=true;}
+ }
+ routineTagSearch.addEventListener('input',refreshEquipmentChoice);
  const access=$('routineAccess'),priorityChoice=$('routinePriority'),statusChoice=$('routineStatus'),reference=$('routineReference'),indicated=$('routineIndicated'),unit=$('routineUnit'),limit=$('routineLimit');
  let routine=false,routineManual=false,routineCatalog=[],catalogRequest=0,legacyRoutineLabels=null,followupRequested=false;
  const scaleFields={name:'scaleName',model:'scaleModel',activity:'scaleActivity',zeroBefore:'scaleZeroBefore',zeroAfter:'scaleZeroAfter',spanBefore:'scaleSpanBefore',spanAfter:'scaleSpanAfter',initialZero:'scaleInitialZero',finalZero:'scaleFinalZero'};
@@ -185,7 +194,7 @@
   put($('scaleModel'),past.find(r=>r.m.calibration.model)?.m.calibration.model);
   const standard=past.find(r=>Number.isFinite(decimal(r.m.reference))&&decimal(r.m.reference)>0&&[...unit.options].some(o=>o.value===r.m.unit));
   if(standard&&!reference.value&&!indicated.value&&!scaleError.value&&!limit.value){unit.value=standard.m.unit;put(reference,standard.m.reference);}
-  scalePrefill.textContent=latest?'Dados anteriores da TAG ('+(latest.date||'data não registrada')+'). Confira o padrão e a unidade em campo. Leituras, erro e resultados atuais não são copiados.':'Identificação preenchida pela TAG. Não há histórico estruturado compatível para os demais campos.';
+  scalePrefill.textContent=latest?'Último registro compatível: '+(latest.date||'data não registrada')+'. Zero final: '+(latest.m.calibration.zeroAfter||'não informado')+' · Escala final: '+(latest.m.calibration.spanAfter||'não informada')+'. Dados históricos são apenas referência; confirme em campo.':'Identificação preenchida pela TAG. Não há histórico estruturado compatível para os demais campos.';
  }
  scaleHistoryButton.onclick=()=>{
   if(editing!==null)return notify('O ponto salvo não será preenchido automaticamente.');
@@ -247,7 +256,8 @@
   if(!routine)return;
   const isScale=profileSelect.value.startsWith('Balança'),assessment=isScale&&access.value!=='blocked'?scaleState():{};
   const values=routineValues(),result=routineResult(values,routineObservation.value,access.value,priorityChoice.value,statusChoice.value,assessment);
-  if(isScale&&access.value!=='blocked'){
+  $('routineErrorResult').dataset.result='';
+   if(isScale&&access.value!=='blocked'){
    const d=readScaleDetails(),isStatic=profileSelect.value==='Balança estática';
    if(d.name)result.problem+='\nBalança: '+d.name;
    if(d.model)result.problem+='\nIndicador / integrador: '+d.model;
@@ -265,7 +275,8 @@
    if(assessment.outside)result.problem+='\nErro fora do critério informado.';
    $('routineErrorResult').textContent=Number.isFinite(assessment.error)?'Erro: '+assessment.error.toFixed(6).replace(/\.?0+$/,'').replace('.',',')+' %'+(assessment.outside?' — fora do limite informado':assessment.unassessed?' — critério não informado':' — dentro do limite informado'):'Informe valores válidos ou o erro medido.';
   }
-  $('checklistData').value=JSON.stringify(values);
+  if(isScale&&access.value!=='blocked')$('routineErrorResult').dataset.result=assessment.outside?'outside':assessment.unassessed?'unknown':Number.isFinite(assessment.error)&&assessment.valid?'inside':'unknown';
+   $('checklistData').value=JSON.stringify(values);
   for(const key of ['condition','status','priority','problem'])$(key).value=result[key];
   if(!$('tag').value.trim()&&!routineObservation.value.trim()&&access.value==='available'&&!values.some(x=>x.value!=='Não verificado')&&!reference.value.trim()&&!indicated.value.trim()&&!scaleError.value.trim())$('problem').value='';
   $('routineOutcome').textContent='Situação registrada: '+(result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
@@ -273,7 +284,9 @@
  }
  function refreshEquipmentChoice(){
   const tag=normalizeTag($('tag').value);
-  routineSelect.replaceChildren(new Option('Selecionar equipamento',''),...routineCatalog.map(r=>new Option(r.tag+' — '+r.area+(r.equipment?' · '+r.equipment:''),r.tag)));
+  const query=normalizeTag(routineTagSearch.value);
+   const matches=routineCatalog.filter(r=>normalizeTag(r.tag)===tag||normalizeTag([r.tag,r.area,r.equipment].join(' ')).includes(query));
+   routineSelect.replaceChildren(new Option('Selecionar equipamento',''),...matches.map(r=>new Option(r.tag+' — '+r.area+(r.equipment?' · '+r.equipment:''),r.tag)));
   routineSelect.value=routineCatalog.find(r=>normalizeTag(r.tag)===tag)?.tag||'';
   routineInfo.textContent=[$('tag').value,$('area').value,$('equipment').value].filter(Boolean).join(' · ');
  }
@@ -295,6 +308,7 @@
   }));
  }
  function showRoutineUI(){
+  syncRoutineIdentification();
   form.dataset.inspectionMode=routine?'routine':'corrective';$('problem').required=!routine;
   form.dataset.routineManual=String(routineManual);
   routinePanel.hidden=!routine;modeBar.hidden=routine;
@@ -367,7 +381,20 @@
  document.addEventListener('equipment-saved',()=>{if(routine)void loadRoutineCatalog();});
  document.addEventListener('vistoria-history-refreshed',()=>{if(routine&&!routineCatalog.length)void loadRoutineCatalog();});
  style.textContent+='\n#form [hidden]{display:none!important}#form #routinePanel{margin:12px 0;display:grid;gap:10px}#form .routine-check{border:1px solid #ddd4e5;border-radius:10px;padding:10px;margin:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}#form .routine-check legend{font-size:13px;font-weight:700;padding:0 5px}#form .routine-check label{display:flex;align-items:center;gap:5px;font-size:12px;min-height:40px}#form .routine-check input{width:18px;height:18px;margin:0;accent-color:#351463}#form[data-inspection-mode="routine"]>.fields{display:none!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields{display:grid!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>*{display:none!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#tag),#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#area),#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#equipment){display:block!important}#form[data-inspection-mode="routine"]>.wide:has(#inspectionType),#form[data-inspection-mode="routine"]>.completion{display:none!important}';
- let quickMode=true;
+ style.textContent+=` 
+#form #routineInlineIdentification:not([hidden]){display:grid;gap:10px;padding:12px;border:1px solid #ddd4e5;border-radius:12px}
+#form #routinePanel #scaleConstants,#form #routinePanel #scaleStaticZero{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#form #routinePanel #scaleConstants>p,#form #routinePanel #scaleConstants>button{grid-column:1/-1}
+#form #routinePanel #routineScaleFields{display:grid;gap:12px;padding:14px;border:1px solid #ddd4e5;border-radius:12px}
+#form #routinePanel .routine-check label{min-height:48px;border:1px solid #e1d9e8;border-radius:9px;padding:8px;cursor:pointer}
+#form #routinePanel .routine-check label:has(input:checked){background:#ede6f5;border-color:#75539c;font-weight:700}
+#form #routinePanel .routine-check label:has(input[value="Conforme"]:checked){background:#e5f3e9;border-color:#36804b;color:#205d31}
+#form #routinePanel .routine-check label:has(input[value="Não conforme"]:checked){background:#fae8e8;border-color:#b83c3c;color:#902323}
+#form #routineErrorResult[data-result="inside"]{color:#205d31;background:#e5f3e9;padding:10px;border-radius:8px;font-weight:700}
+#form #routineErrorResult[data-result="outside"]{color:#902323;background:#fae8e8;padding:10px;border-radius:8px;font-weight:700}
+#form #routineErrorResult[data-result="unknown"]{color:#694d19;background:#fff2d5;padding:10px;border-radius:8px}
+`;
+  let quickMode=true;
  try{quickMode=localStorage.getItem('vistoria.formMode')!=='guided'}catch{}
  function changeMode(quick){
   quickMode=quick;
@@ -484,6 +511,7 @@
   if(document.getElementById('status')?.value==='Corrigido')expanded[3]=true;
  }
  function render(){
+  syncRoutineIdentification();
   if(routine){showRoutineUI();return;}
   form.dataset.inspectionMode='corrective';$('problem').required=true;routinePanel.hidden=true;modeBar.hidden=false;$('routineMode').setAttribute('aria-pressed','false');$('correctiveMode').setAttribute('aria-pressed','true');
   form.dataset.fillMode=quickMode?'quick':'guided';
