@@ -14,8 +14,8 @@
   }
   return moveLocal(id);
  }
- async function moveLocal(id){
-  if(!await ask('Mover esta vistoria e suas fotos para a lixeira somente deste aparelho? Você poderá restaurá-la.'))return;
+ async function moveLocal(id,{confirmed=false}={}){
+  if(!confirmed&&!await ask('Mover esta vistoria e suas fotos para a lixeira somente deste aparelho? Você poderá restaurá-la.'))return;
   await guarded(async()=>{
    clearTimeout(saveTimer);saveTimer=null;
    const old=await requestResult(db.transaction('reports').objectStore('reports').get(id));
