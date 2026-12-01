@@ -6,7 +6,7 @@ async function runBridge(tools){
  const quote=v=>"'"+String(v).replace(/'/g,"''")+"'",json=v=>v===null?'null::jsonb':quote(JSON.stringify(v))+'::jsonb';
  const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(str(v));
  const summary={fromSheet:0,toSheet:0,linked:0,conflicts:[],references:0};
- async function sql(query){const r=await tools.mcp__Supabase__execute_sql({project_id,query});const outer=typeof r.text==='string'?JSON.parse(r.text):r;let x=outer.result;if(Array.isArray(x))return x;if(typeof x==='string'){const m=x.match(/<untrusted-data-[^>]+>\s*([\s\S]*?)\s*<\/untrusted-data-[^>]+>/);if(m)return JSON.parse(m[1]);}throw Error('Resposta SQL inesperada');}
+ async function sql(query){const r=await tools.mcp__Supabase__execute_sql({project_id,query});const outer=typeof r.text==='string'?JSON.parse(r.text):r;let x=outer.result;if(Array.isArray(x))return x;if(typeof x==='string'){const m=x.match(/(?:^|\n)<untrusted-data-[^>\n]+>\r?\n([\s\S]*?)\r?\n<\/untrusted-data-[^>\n]+>/);if(m)return JSON.parse(m[1]);}throw Error('Resposta SQL inesperada');}
  async function read(name,range){const r=await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range});if(!Array.isArray(r.result?.values))return [];return r.result.values;}
  const padded=(row,n)=>Array.from({length:n},(_,i)=>str(row?.[i]));
  function date(v){let s=str(v);if(/^\d{2}\/\d{2}\/\d{4}$/.test(s))s=s.split('/').reverse().join('-');if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||!Number.isFinite(Date.parse(s+'T00:00:00Z'))||new Date(s+'T00:00:00Z').toISOString().slice(0,10)!==s)throw Error('Data inválida: use AAAA-MM-DD');return s;}
