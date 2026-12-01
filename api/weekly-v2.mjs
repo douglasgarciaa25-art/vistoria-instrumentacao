@@ -59,7 +59,9 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
       const original=historic.map(C.originalLog).filter(h=>normalized(h.technician)===normalized(tech));
       const collision=original.some(h=>C.overlaps(h,payload));
       if(collision)return reply(409,{error:'Já existe apontamento nesse horário na planilha original. Confira o histórico consolidado antes de registrar novamente.'});
-      const used=original.filter(h=>h.date===payload.date&&h.shift===payload.shift).reduce((n,h)=>n+h.minutes,0);
+      const existing=await pageAll(db,'vistoria_weekly_logs?actor_subject=eq.'+eq(member.google_subject)+'&date=eq.'+eq(payload.date)+'&order=id.asc');
+      const unique=C.consolidate(existing.filter(l=>l.id!==payload.id),historic.filter(h=>normalized(h.technician)===normalized(tech)&&h.date===payload.date));
+      const used=unique.rows.reduce((n,h)=>n+Number(h.minutes||0),0);
       if(used+d.minutes>720)return reply(409,{error:'O HH existente na planilha mais este lançamento ultrapassa 12 horas no plantão.'});
     }
     try{const saved=await db('rpc/vistoria_weekly_insert_log',{method:'POST',body:JSON.stringify({p:payload})});return reply(200,{ok:true,log:saved})}
