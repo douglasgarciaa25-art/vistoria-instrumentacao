@@ -40,8 +40,8 @@ test('Configurações e administração estão disponíveis em painéis recolhí
 });
 
 test('Backup, instalação, fotos e dados permanecem ligados à mesma interface',()=>{
- assert.match(layout,/extras\.append\(extrasTitle,backup,install\)/);
- assert.match(layout,/storage\.append\(cloud,extras\)/);
+ assert.match(layout,/extras\.append\(extrasTitle,backup\)/);
+ assert.match(layout,/storage\.append\(cloud,extras,install\)/);
  assert.match(cloud,/button\(sharePanel,'Compartilhar vistoria local selecionada'/);
  assert.match(cloud,/await putReport\(/);
  assert.match(cloud,/downloadVerifiedClosures/);
