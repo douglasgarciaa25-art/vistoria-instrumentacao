@@ -13,12 +13,15 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
   res.setHeader('Cache-Control','no-store');const reply=(s,b)=>res.status(s).json(b);
   try{
    const member=await auth(req);if(!member)return reply(403,{error:'Entre com sua conta Google aprovada.'});
-   const admin=member.role==='admin',tech=clean(member.technician_name,120)||clean(member.email,120),team=roster[normalized(tech)];
+   const admin=member.role==='admin',tech=clean(member.technician_name,120)||clean(member.email,120);
+   let sheetRef=null;try{sheetRef=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=payload,updated_at&limit=1'))?.[0]||null;}catch{/* mantém funcionamento se a planilha estiver indisponível */}
+   const source=sheetRef?.payload, candidate=(source?.roster||roster)[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
    if(req.method==='GET'){
     const [plans,logs]=await Promise.all([pageAll(db,'vistoria_weekly_plans?week=eq.'+eq(week)+'&order=scheduled.asc.nullslast,id.asc'),pageAll(db,'vistoria_weekly_logs?week=eq.'+eq(week)+(admin?'':'&actor_subject=eq.'+eq(member.google_subject))+'&order=date.desc,id.asc')]);
-    return reply(200,{plans,logs,member:{name:tech,admin,shift:team?.[0]||'',specialty:team?.[1]||''}});
+    const refList=k=>Array.isArray(source?.[k])?source[k].filter(v=>typeof v==='string').slice(0,1000):[];
+    return reply(200,{plans,logs,member:{name:tech,admin,shift:team?.[0]||'',specialty:team?.[1]||''},sheetReference:{updated_at:sheetRef?.updated_at||null,areas:refList('areas'),tags:refList('tags'),orders:refList('orders'),descriptions:refList('descriptions')}});
    }
    if(req.method!=='POST')return reply(405,{error:'Método inválido'});
    const b=req.body||{};
