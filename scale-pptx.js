@@ -128,7 +128,7 @@ async function buildPresentation(template,meta,points,kind){
 }
 const scaleFields=document.getElementById('routineScaleFields');if(!scaleFields||!window.VistoriaScaleChecklist)return;
 const section=document.createElement('details');section.className='routine-presentation';section.open=true;
-section.innerHTML='<summary><b>Gerar apresentação gerencial (PowerPoint)</b></summary><p class="muted">Modelo CMOC, 7 slides, português e chinês. Preencha os dados acima e vincule as fotos abaixo. O arquivo é gerado no aparelho.</p><p id="scaleTemplateState" class="muted"></p><button type="button" class="secondary" id="scalePhotoJump">Adicionar fotos da câmera ou galeria</button><div id="scalePhotoRoles"></div><label id="scaleSecondWrap" hidden>Segunda balança estática já salva nesta vistoria (opcional)<select id="scaleSecond"></select></label><button type="button" id="scalePowerPoint">Gerar PowerPoint (.pptx)</button><p id="scalePowerPointState" role="status" class="muted"></p>';
+section.innerHTML='<summary><b>Gerar apresentação gerencial (PowerPoint)</b></summary><p class="muted">Modelo CMOC, 7 slides, português e chinês. Preencha os dados acima e vincule as fotos abaixo. O arquivo é gerado no aparelho.</p><p id="scaleTemplateState" class="muted"></p><button type="button" class="secondary" id="scalePhotoJump">Adicionar fotos da câmera, Google Fotos ou galeria</button><div id="scalePhotoRoles"></div><label id="scaleSecondWrap" hidden>Segunda balança estática já salva nesta vistoria (opcional)<select id="scaleSecond"></select></label><button type="button" id="scalePowerPoint">Gerar PowerPoint (.pptx)</button><p id="scalePowerPointState" role="status" class="muted"></p>';
 scaleFields.append(section);
 const currentKind=()=>$('routineProfile').value==='Balança estática'?'static':'integrator';
 const templateCache=new Map();
@@ -149,13 +149,40 @@ async function refreshTemplateState(){
 }
 function refreshRoles(){
  const kind=currentKind(),host=$('scalePhotoRoles');host.replaceChildren();
- if(!photos.length){const p=document.createElement('p');p.className='muted';p.textContent='Adicione evidências na seção de fotos. Nenhuma foto será inventada.';host.append(p);}
+ if(!photos.length){const p=document.createElement('p');p.className='muted';p.textContent='Selecione uma foto do Google Fotos / galeria em cada campo ou use as evidências já adicionadas.';host.append(p);}
  for(const role of [...new Set(slots[kind].map(s=>s[1]))]){
   const label=document.createElement('label'),select=document.createElement('select');label.textContent=role+' — foto';select.append(new Option('Sem foto vinculada',''));
   for(const [i,p] of photos.entries())select.append(new Option('Foto '+(i+1)+(p.caption?' — '+p.caption.slice(0,80):''),String(i)));
   const found=photos.findIndex(p=>isRole(p,role));select.value=found<0?'':String(found);
   select.onchange=()=>{const choice=select.value;for(const p of photos)if(isRole(p,role))p.caption=p.caption.slice(marker(role).length).trim();if(choice!==''&&photos[Number(choice)]){const p=photos[Number(choice)];p.caption=marker(role)+' '+String(p.caption||'').replace(/^\[Calibração: [^\]]+\]\s*/,'');}thumbs();save();};
   label.append(select);host.append(label);
+  const picker=document.createElement('input');picker.type='file';picker.accept='image/*';picker.hidden=true;
+  const pick=document.createElement('button');pick.type='button';pick.className='secondary';pick.textContent='Vincular do Google Fotos / galeria';pick.setAttribute('aria-label','Vincular do Google Fotos ou galeria: '+role);
+  pick.style.cssText='width:100%;margin:6px 0 14px;min-height:44px';
+  let context;
+  const samePoint=()=>context&&context.photos===photos&&context.report===activeReportId&&context.editing===editing&&context.tag===$('tag').value&&context.kind===currentKind();
+  pick.onclick=()=>{
+   if(busy)return notify('Aguarde a importação da foto anterior.');
+   if(photos.length>=8)return notify('Limite de 8 fotos por registro. Remova uma foto ou vincule uma já adicionada.');
+   context={photos,report:activeReportId,editing,tag:$('tag').value,kind:currentKind()};
+   picker.value='';picker.click();
+  };
+  picker.onchange=async()=>{
+   const file=picker.files?.[0];picker.value='';if(!file)return;
+   if(!samePoint())return notify('O ponto mudou. Selecione a foto novamente.');
+   if(busy)return notify('Aguarde a importação da foto anterior e tente novamente.');
+   busy++;$('submit').disabled=true;pick.disabled=true;
+   try{
+    const photo=await compress(file);
+    if(!samePoint())throw Error('O ponto mudou. Selecione a foto novamente.');
+    if(photos.length>=8)throw Error('Limite de 8 fotos por registro.');
+    for(const p of photos)if(isRole(p,role))p.caption=p.caption.slice(marker(role).length).trim();
+    photo.caption=marker(role);photos.push(photo);thumbs();save();
+    notify('Foto vinculada: '+role+'.');
+   }catch(e){notify(e.message||'Não foi possível importar a foto.');}
+   finally{busy--;$('submit').disabled=busy>0;pick.disabled=false;}
+  };
+  host.append(pick,picker);
  }
  const select=$('scaleSecond'),old=select.value;select.replaceChildren(new Option('Somente a balança atual',''));
  $('scaleSecondWrap').hidden=kind!=='static';
