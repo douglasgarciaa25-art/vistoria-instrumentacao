@@ -1330,6 +1330,7 @@
       if(existing&&!confirm('Publicar nova revisão da vistoria selecionada?'))return;
       const key='vistoria-team-baseline:'+member.google_subject;
       const baseline=JSON.parse(localStorage.getItem(key)||'{}');
+      seedNoticeIds(member.google_subject,remote,baseline);
       if(existing&&baseline[item.id]?.revision!==existing.revision)throw Error('Existe uma revisão remota diferente. Sincronize e compare os campos antes de publicar.');
       const d=await reportRequest('POST',item.id,{document:item.document,revision:existing?.revision||0});
       rememberTeamIds([{report_id:item.id}]);
