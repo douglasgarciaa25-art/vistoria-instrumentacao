@@ -128,13 +128,25 @@ async function buildPresentation(template,meta,points,kind){
 }
 const scaleFields=document.getElementById('routineScaleFields');if(!scaleFields||!window.VistoriaScaleChecklist)return;
 const section=document.createElement('details');section.className='routine-presentation';section.open=true;
-section.innerHTML='<summary><b>Gerar apresentação gerencial (PowerPoint)</b></summary><p class="muted">Modelo CMOC, 7 slides, português e chinês. Preencha os dados acima e vincule as fotos abaixo. O arquivo é gerado no aparelho.</p><label>Modelo de apresentação (configurar uma vez)<input id="scaleTemplateFile" type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"></label><p id="scaleTemplateState" class="muted"></p><button type="button" class="secondary" id="scalePhotoJump">Adicionar fotos da câmera ou galeria</button><div id="scalePhotoRoles"></div><label id="scaleSecondWrap" hidden>Segunda balança estática já salva nesta vistoria (opcional)<select id="scaleSecond"></select></label><button type="button" id="scalePowerPoint">Gerar PowerPoint (.pptx)</button><p id="scalePowerPointState" role="status" class="muted"></p>';
+section.innerHTML='<summary><b>Gerar apresentação gerencial (PowerPoint)</b></summary><p class="muted">Modelo CMOC, 7 slides, português e chinês. Preencha os dados acima e vincule as fotos abaixo. O arquivo é gerado no aparelho.</p><p id="scaleTemplateState" class="muted"></p><button type="button" class="secondary" id="scalePhotoJump">Adicionar fotos da câmera ou galeria</button><div id="scalePhotoRoles"></div><label id="scaleSecondWrap" hidden>Segunda balança estática já salva nesta vistoria (opcional)<select id="scaleSecond"></select></label><button type="button" id="scalePowerPoint">Gerar PowerPoint (.pptx)</button><p id="scalePowerPointState" role="status" class="muted"></p>';
 scaleFields.append(section);
 const currentKind=()=>$('routineProfile').value==='Balança estática'?'static':'integrator';
 const templateCache=new Map();
-const key=kind=>'scale-pptx-template:'+kind;
-async function getTemplate(kind){if(templateCache.has(kind))return templateCache.get(kind);if(!historyReady)return null;const v=await requestResult(db.transaction('draft').objectStore('draft').get(key(kind)));if(v instanceof Blob){templateCache.set(kind,v);return v;}return null}
-async function refreshTemplateState(){const kind=currentKind();try{const template=await getTemplate(kind);if(kind!==currentKind())return;$('scaleTemplateState').textContent=template?'Modelo '+(kind==='static'?'estática':'integradora')+' configurado neste aparelho.':'Importe o modelo '+(kind==='static'?'de aferição estática':'de calibração integradora')+' preparado para o aplicativo.';}catch{$('scaleTemplateState').textContent='Não foi possível consultar o modelo local.'}}
+async function getTemplate(kind){
+ if(templateCache.has(kind))return templateCache.get(kind);
+ const encoded=window.VistoriaScaleTemplates?.[kind];
+ if(!encoded)throw Error('Modelo CMOC indisponível. Atualize o aplicativo com internet.');
+ const binary=atob(encoded),bytes=new Uint8Array(binary.length);
+ for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+ const blob=new Blob([bytes],{type:MIME});
+ validateTemplate(await unzip(await blob.arrayBuffer()),kind);
+ templateCache.set(kind,blob);return blob;
+}
+async function refreshTemplateState(){
+ const kind=currentKind(),state=$('scaleTemplateState');
+ try{await getTemplate(kind);if(kind===currentKind())state.textContent='Modelo CMOC '+(kind==='static'?'de aferição estática':'de calibração integradora')+' selecionado automaticamente.';}
+ catch(e){if(kind===currentKind())state.textContent=e.message;}
+}
 function refreshRoles(){
  const kind=currentKind(),host=$('scalePhotoRoles');host.replaceChildren();
  if(!photos.length){const p=document.createElement('p');p.className='muted';p.textContent='Adicione evidências na seção de fotos. Nenhuma foto será inventada.';host.append(p);}
@@ -159,21 +171,17 @@ $('entries').addEventListener('click',event=>{if(event.target.closest('[data-edi
 $('routineMode').addEventListener('click',()=>{refreshRoles();void refreshTemplateState()});
 $('routineEquipment').addEventListener('change',()=>{refreshRoles();void refreshTemplateState()});
 $('savedPointPicker')?.addEventListener('vistoria-saved-point-opened',()=>{refreshRoles();void refreshTemplateState()});
-$('scaleTemplateFile').onchange=async()=>{
- const file=$('scaleTemplateFile').files?.[0],kind=currentKind();if(!file)return;
- try{validateTemplate(await unzip(await file.arrayBuffer()),kind);if(!historyReady)throw Error('Armazenamento local indisponível.');const tx=db.transaction('draft','readwrite');tx.objectStore('draft').put(file.slice(0,file.size,MIME),key(kind));await transactionDone(tx);templateCache.set(kind,file);notify('Modelo PowerPoint configurado.');}catch(e){notify(e.message)}finally{$('scaleTemplateFile').value='';void refreshTemplateState();}
-};
 $('scalePowerPoint').onclick=async()=>{
  const button=$('scalePowerPoint'),status=$('scalePowerPointState');button.disabled=true;
  try{
   const current=window.VistoriaScaleChecklist.current(),p=pointInfo(current.point,current.meta),kind=p.stat?'static':'integrator',points=[p];
   if(p.stat&&$('scaleSecond').value!==''){const other=records[Number($('scaleSecond').value)];if(!other||other.tag===p.tag||Number($('scaleSecond').value)===current.editing)throw Error('Selecione outra balança válida.');const q=pointInfo(other,current.meta);if(!q.stat)throw Error('A segunda balança deve ser estática.');points.push(q);}
-  const template=await getTemplate(kind);if(!template)throw Error('Importe o modelo CMOC correspondente antes de gerar.');
+  const template=await getTemplate(kind);if(!template)throw Error('Modelo CMOC indisponível. Atualize o aplicativo.');
   status.textContent='Preparando apresentação...';
   const result=await buildPresentation(template,current.meta,points,kind),filename=('Calibracao-'+points.map(x=>x.name).join('-')+'-'+current.meta.date).replace(/[^a-zA-Z0-9À-ÿ._-]/g,'_').slice(0,150)+'.pptx';
   const url=URL.createObjectURL(result),a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
   status.textContent='PowerPoint gerado com os dados do checklist. Confira as evidências antes de enviar.';save();
  }catch(e){status.textContent=e.message;notify(e.message)}finally{button.disabled=false;}
 };
-refreshRoles();document.addEventListener('vistoria-history-refreshed',()=>{void refreshTemplateState();});
+refreshRoles();void refreshTemplateState();document.addEventListener('vistoria-history-refreshed',()=>{void refreshTemplateState();});
 })();
