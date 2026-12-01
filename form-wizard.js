@@ -111,6 +111,97 @@
  modeBar.innerHTML='<button type="button" class="secondary" id="wizardQuickMode">Preenchimento rápido</button><button type="button" class="secondary" id="wizardGuidedMode">Preenchimento guiado</button>';
  wizard.before(modeBar);
  style.textContent+='\n#form .wizard-mode-bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}#form .wizard-mode-bar button{flex:1;min-height:44px}#form .wizard-mode-bar button[aria-pressed="true"]{background:#351463;color:white}#form .wizard-box[hidden],#form .wizard-footer[hidden]{display:none!important}';
+
+ // Rotina: aproveita os campos persistidos e o checklist já exportado nos relatórios.
+ const routineChecks=['Identificação e TAG','Fixação e integridade física','Limpeza e conservação','Cabos, conexões e proteção (quando aplicável)','Indicação ou sinal de operação (somente se verificado)','Vazamentos ou danos aparentes (quando aplicável)'];
+ inspectionLists.Rotina=routineChecks;
+ const typeField=$('inspectionType');
+ const routineOption=document.createElement('option');routineOption.value='Rotina';routineOption.textContent='Rotina';typeField.append(routineOption);
+ const routinePanel=document.createElement('section');routinePanel.id='routinePanel';routinePanel.hidden=true;
+ routinePanel.innerHTML='<h3>Vistoria de rotina</h3><p class="muted">Selecione o equipamento e marque somente o que foi verificado.</p><label>Equipamento cadastrado<select id="routineEquipment"><option value="">Selecionar equipamento</option></select></label><p id="routineEquipmentInfo" class="muted"></p><button type="button" class="secondary" id="routineOtherEquipment">TAG não cadastrada / editar identificação</button><div id="routineChecklist"></div><label>Observação (opcional)<textarea id="routineObservation" rows="3" placeholder="Registre qualquer anormalidade ou informação complementar."></textarea></label><p class="muted">Itens não verificados não serão considerados conformes. Anormalidades ficam pendentes para tratamento.</p>';
+ modeBar.before(routinePanel);
+ const typeBar=document.createElement('div');typeBar.className='wizard-mode-bar';
+ typeBar.innerHTML='<button type="button" class="secondary" id="routineMode">Vistoria de rotina</button><button type="button" class="secondary" id="correctiveMode">Vistoria corretiva</button>';
+ routinePanel.before(typeBar);
+ const routineSelect=$('routineEquipment'),routineObservation=$('routineObservation'),routineInfo=$('routineEquipmentInfo');
+ let routine=false,routineManual=false,routineCatalog=[],catalogRequest=0;
+ const normalizeTag=s=>String(s||'').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g,' ');
+ const observationPrefix='Observação: ';
+ function routineValues(){return routineChecks.map(label=>({type:'Rotina',label,value:checklistValues().find(v=>v.label===label)?.value||'Não verificado'}))}
+ function routineResult(values,observation){
+  const abnormal=values.some(x=>x.value==='Não conforme');
+  const incomplete=values.some(x=>x.value==='Não verificado')||!values.some(x=>x.value==='Conforme'||x.value==='Não conforme');
+  return {condition:abnormal?'Necessita correção':incomplete?'Requer avaliação':'Em boas condições',status:abnormal||incomplete?'Pendente':'Sem pendência',priority:abnormal||incomplete?'A definir':'Não se aplica',problem:(abnormal?'Rotina: anormalidade identificada.':incomplete?'Rotina: verificação incompleta.':'Rotina: itens aplicáveis verificados e conformes.')+(observation.trim()?'\n'+observationPrefix+observation.trim():'')};
+ }
+ function updateRoutineFields(){
+  if(!routine)return;
+  const values=routineValues(),result=routineResult(values,routineObservation.value);
+  $('checklistData').value=JSON.stringify(values);
+  for(const [key,value] of Object.entries(result))$(key).value=value;
+ }
+ function refreshEquipmentChoice(){
+  const tag=normalizeTag($('tag').value);
+  routineSelect.replaceChildren(new Option('Selecionar equipamento',''),...routineCatalog.map(r=>new Option(r.tag+' — '+r.area+(r.equipment?' · '+r.equipment:''),r.tag)));
+  routineSelect.value=routineCatalog.find(r=>normalizeTag(r.tag)===tag)?.tag||'';
+  routineInfo.textContent=[$('tag').value,$('area').value,$('equipment').value].filter(Boolean).join(' · ');
+ }
+ async function loadRoutineCatalog(){
+  if(!historyReady||!window.exportEquipmentCatalog)return;
+  const request=++catalogRequest;
+  try{const result=await window.exportEquipmentCatalog();if(request!==catalogRequest)return;routineCatalog=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));refreshEquipmentChoice();}catch{routineInfo.textContent='Cadastro indisponível. Use a identificação manual.';}
+ }
+ function drawRoutine(){
+  const values=routineValues();
+  $('routineChecklist').replaceChildren(...values.map((item,i)=>{
+   const group=document.createElement('fieldset');group.className='routine-check';
+   const legend=document.createElement('legend');legend.textContent=item.label;group.append(legend);
+   for(const v of ['Conforme','Não conforme','Não se aplica','Não verificado']){
+    const label=document.createElement('label');const input=document.createElement('input');input.type='radio';input.name='routine-check-'+i;input.value=v;input.checked=item.value===v;
+    input.onchange=()=>{if(!input.checked)return;const next=routineValues();next[i].value=v;$('checklistData').value=JSON.stringify(next);updateRoutineFields();save();};
+    label.append(input,document.createTextNode(v));group.append(label);
+   }return group;
+  }));
+ }
+ function showRoutineUI(){
+  form.dataset.inspectionMode=routine?'routine':'corrective';$('problem').required=!routine;
+  form.dataset.routineManual=String(routineManual);
+  routinePanel.hidden=!routine;modeBar.hidden=routine;
+  $('routineMode').setAttribute('aria-pressed',String(routine));
+  $('correctiveMode').setAttribute('aria-pressed',String(!routine));
+  if(routine){wizard.hidden=true;footer.hidden=true;more.hidden=true;for(const node of group.keys())node.dataset.wizardHidden='false';for(const h of quickHeadings)h.hidden=true;}
+ }
+ function switchInspectionMode(next,{restore=false}={}){
+  if(!restore&&next===routine)return;
+  if(!restore&&editing!==null&&routine!==next&&!confirm('Alterar o tipo deste ponto? Revise as informações antes de salvar.'))return;
+  if(!restore&&next&&!routine&&($('problem').value.trim()||checklistValues().some(x=>x.value!=='Não verificado'))&&!confirm('Trocar para rotina? O checklist será substituído; o texto atual será mantido como observação.'))return;
+  const oldProblem=$('problem').value;
+  routine=next;routineManual=false;
+  if(routine){
+   typeField.value='Rotina';
+   routineObservation.value=restore?(oldProblem.split('\n'+observationPrefix).slice(1).join('\n'+observationPrefix)):oldProblem;
+   if(!restore)$('checklistData').value='';
+   if(!$('tag').value)routineObservation.value=restore?routineObservation.value:'';
+   drawRoutine();refreshEquipmentChoice();void loadRoutineCatalog();
+   if(!restore&&$('tag').value)updateRoutineFields();
+  }else if(!restore&&typeField.value==='Rotina'){
+   typeField.value='';$('checklistData').value='';renderChecklist();
+   $('problem').value=routineObservation.value;
+  }
+  render();showRoutineUI();if(!restore)save();
+ }
+ $('routineMode').onclick=()=>switchInspectionMode(true);
+ $('correctiveMode').onclick=()=>switchInspectionMode(false);
+ routineSelect.onchange=()=>{
+  const row=routineCatalog.find(r=>r.tag===routineSelect.value);if(!row)return;
+  if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento neste ponto?')){refreshEquipmentChoice();return;}
+  $('tag').value=row.tag;$('area').value=row.area;$('equipment').value=row.equipment||'';routineManual=false;updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
+ };
+ $('routineOtherEquipment').onclick=()=>{routineManual=!routineManual;showRoutineUI();if(routineManual)$('tag').focus();};
+ routineObservation.oninput=()=>{updateRoutineFields();save();};
+ for(const id of ['tag','area','equipment'])$(id).addEventListener('input',()=>{if(routine){refreshEquipmentChoice();updateRoutineFields();}});
+ document.addEventListener('equipment-saved',()=>{if(routine)void loadRoutineCatalog();});
+ document.addEventListener('vistoria-history-refreshed',()=>{if(routine&&!routineCatalog.length)void loadRoutineCatalog();});
+ style.textContent+='\n#form [hidden]{display:none!important}#form #routinePanel{margin:12px 0;display:grid;gap:10px}#form .routine-check{border:1px solid #ddd4e5;border-radius:10px;padding:10px;margin:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}#form .routine-check legend{font-size:13px;font-weight:700;padding:0 5px}#form .routine-check label{display:flex;align-items:center;gap:5px;font-size:12px;min-height:40px}#form .routine-check input{width:18px;height:18px;margin:0;accent-color:#351463}#form[data-inspection-mode="routine"]>.fields{display:none!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields{display:grid!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>*{display:none!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#tag),#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#area),#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#equipment){display:block!important}#form[data-inspection-mode="routine"]>.wide:has(#inspectionType),#form[data-inspection-mode="routine"]>.completion{display:none!important}';
  let quickMode=true;
  try{quickMode=localStorage.getItem('vistoria.formMode')!=='guided'}catch{}
  function changeMode(quick){
@@ -228,6 +319,8 @@
   if(document.getElementById('status')?.value==='Corrigido')expanded[3]=true;
  }
  function render(){
+  if(routine){showRoutineUI();return;}
+  form.dataset.inspectionMode='corrective';$('problem').required=true;routinePanel.hidden=true;modeBar.hidden=false;$('routineMode').setAttribute('aria-pressed','false');$('correctiveMode').setAttribute('aria-pressed','true');
   form.dataset.fillMode=quickMode?'quick':'guided';
   if(editor)editor.dataset.fillMode=form.dataset.fillMode;
   for(const heading of quickHeadings)heading.hidden=!quickMode;
@@ -319,6 +412,11 @@
  next.addEventListener('click',()=>{if(validate(current))setStep(current+1,true)});
  more.addEventListener('click',()=>{expanded[current]=!expanded[current];render()});
  form.addEventListener('submit',event=>{
+  if(routine){
+   if(!$('tag').value.trim()||!$('area').value.trim()){event.preventDefault();event.stopImmediatePropagation();routineManual=true;showRoutineUI();notify('Selecione um equipamento cadastrado ou informe TAG e área.');return;}
+   if(!routineValues().some(x=>x.value!=='Não verificado')){event.preventDefault();event.stopImmediatePropagation();notify('Marque pelo menos um item da rotina antes de salvar.');return;}
+   updateRoutineFields();return;
+  }
   if(!quickMode&&current<steps.length-1){
    event.preventDefault();event.stopImmediatePropagation();
    if(validate(current))setStep(current+1,true);
@@ -345,6 +443,7 @@
    setReportExpanded(true);
    return;
   }
+  if(routine){routineManual=true;showRoutineUI();return;}
   const first=[...form.elements].find(el=>el.willValidate&&el.validity&&!el.validity.valid);
   if(event.target!==first)return;
   const holder=[...group.keys()].find(node=>node.contains(event.target));
@@ -357,16 +456,16 @@
   render();
  });
  const oldReset=reset;
- reset=function(){const result=oldReset.apply(this,arguments);expanded.fill(false);form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));setStep(0);return result};
+ reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);routine=false;routineObservation.value='';routineManual=false;expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));setStep(0);return result};
  const oldFill=fill;
- fill=function(){const result=oldFill.apply(this,arguments);form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
+ fill=function(){const result=oldFill.apply(this,arguments);switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
  document.getElementById('savedPointPicker')?.addEventListener('change',()=>{
-  revealFilledOptions();setStep(0);
+  switchInspectionMode(typeField.value==='Rotina',{restore:true});revealFilledOptions();setStep(0);
  });
  document.getElementById('entries')?.addEventListener('click',event=>{
   if(event.target.closest('[data-edit],[data-duplicate-item]')){
    queueMicrotask(()=>{
-    expanded.fill(false);
+    switchInspectionMode(typeField.value==='Rotina',{restore:true});expanded.fill(false);
     revealFilledOptions();
     setStep(0);
    });
