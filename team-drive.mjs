@@ -98,3 +98,9 @@ export async function weeklyGoogleRequest(suffix='',options={}){
  if(!response.ok)throw Error('Google Planilhas: '+response.status);
  return response.json();
 }
+
+export async function weeklyGoogleCanEdit(){
+ const id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
+ const r=await drive(API+'/'+encodeURIComponent(id)+'?fields=id,mimeType,trashed,capabilities(canEdit)');
+ const d=await r.json();return d.id===id&&!d.trashed&&d.mimeType==='application/vnd.google-apps.spreadsheet'&&d.capabilities?.canEdit===true;
+}
