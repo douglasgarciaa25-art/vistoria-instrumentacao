@@ -38,7 +38,8 @@ test('painel recolhível é responsivo e atualizado também offline',()=>{
  assert.match(sw,/'\/google-drive-sync\.js'/);
 });
 test('pastas e menus da nuvem iniciam fechados e preservam estado na atualização',()=>{
- assert.match(cloud,/d\.open=disclosureState\.areas\.get\(key\)===true/);
+ assert.match(cloud,/d\.open=!!q\|\|disclosureState\.areas\.get\(key\)===true/);
+ assert.match(cloud,/folder\.open=!!q\|\|disclosureState\.tags\.get\(folder\.dataset\.cloudTag\)===true/);
  assert.match(cloud,/menu\.open=disclosureState\.menus\.get\(item\.report_id\)===true/);
  assert.match(cloud,/captureCloudReportDisclosures\(target\);const box=/);
  assert.match(cloud,/listDisclosure\.open=disclosureState\.list/);
@@ -47,9 +48,9 @@ test('pastas e menus da nuvem iniciam fechados e preservam estado na atualizaç�
  const helpers=new Function(snippet+';return {cloudDisclosureState,captureCloudReportDisclosures};')();
  const a=helpers.cloudDisclosureState('A');
  assert.equal(a.list,false);assert.equal(a.areas.get('britagem')===true,false);
- const section={dataset:{disclosureSubject:'A'},querySelector:()=>({open:true}),querySelectorAll:selector=>selector.includes('data-cloud-area')?[{dataset:{cloudArea:'britagem'},open:true},{dataset:{cloudArea:'moagem'},open:false}]:[{dataset:{reportId:'r1'},querySelector:()=>({open:true})}]};
+ const section={dataset:{disclosureSubject:'A'},querySelector:()=>({open:true}),querySelectorAll:selector=>selector.includes('data-cloud-area')?[{dataset:{cloudArea:'britagem'},open:true},{dataset:{cloudArea:'moagem'},open:false}]:selector.includes('data-cloud-tag')?[{dataset:{cloudTag:'britagem/RET04'},open:true}]:[{dataset:{reportId:'r1'},querySelector:()=>({open:true})}]};
  helpers.captureCloudReportDisclosures({querySelector:()=>section});
- assert.equal(a.list,true);assert.equal(a.areas.get('britagem'),true);assert.equal(a.areas.get('moagem'),false);assert.equal(a.menus.get('r1'),true);
+ assert.equal(a.list,true);assert.equal(a.areas.get('britagem'),true);assert.equal(a.areas.get('moagem'),false);assert.equal(a.menus.get('r1'),true);assert.equal(a.tags.get('britagem/RET04'),true);
  assert.equal(helpers.cloudDisclosureState('B').areas.get('britagem')===true,false);
 });
 
