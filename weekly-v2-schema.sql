@@ -44,7 +44,7 @@ begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p->>'actor_subject',0));
  select * into existing from public.vistoria_weekly_logs where id=(p->>'id')::uuid;
  if found then
-   if existing.actor_subject<>p->>'actor_subject' then raise exception 'ID indisponível'; end if;
+   if existing.actor_subject<>p->>'actor_subject' or existing.week<>(p->>'week')::date or existing.date<>(p->>'date')::date or existing.start_min<>(p->>'start_min')::integer or existing.end_min<>(p->>'end_min')::integer or existing.pause_minutes<>(p->>'pause_minutes')::integer or existing.plan_id is distinct from nullif(p->>'plan_id','')::uuid or existing.os<>p->>'os' or existing.description<>p->>'description' or existing.status<>p->>'status' or existing.notes<>p->>'notes' or existing.area<>p->>'area' or existing.tag<>p->>'tag' or existing.shift<>p->>'shift' or existing.specialty<>p->>'specialty' or existing.impact<>p->>'impact' or existing.report_id is distinct from nullif(p->>'report_id','') then raise exception 'ID já utilizado em outro lançamento'; end if;
    return existing;
  end if;
  d:=(p->>'date')::date; a:=(p->>'start_min')::integer; b:=(p->>'end_min')::integer;
