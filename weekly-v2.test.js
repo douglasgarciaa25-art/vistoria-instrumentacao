@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
 import './weekly-v2-core.js';
 import {makeHandler} from './api/weekly-v2.mjs';
 const C=globalThis.VistoriaWeeklyCore,w='2026-11-30';
@@ -201,3 +203,30 @@ test('alerta de HH compara total da equipe com planejado e não confunde falta d
 
 test('seleção de técnico: somente administrador pode lançar para outro profissional',()=>{assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Roger',false),null);assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Roger',true),'Roger');assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Douglas',false),'Douglas');assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Urias',true),null);});
 test('revalidação de exclusão preserva identidade e horários anteriores',()=>{const x={os:'1',description:'Teste',day:'SEGUNDA',tag:'TAG',technicians:[{name:'Roger',start:'08:00',end:'10:00'}]};const b={technician:'Roger',unit:'BV',planned:true,reset:true,row_key:C.directRowKey(x),previous_start:'08:00',previous_end:'10:00'};const fresh={current_week:w,signatures:{BV:'nova'},groups:[{unit:'BV',planned:true,own_tech:'Douglas',techs:['Roger','Douglas'],items:[x]}]};assert.equal(C.rebaseDirectSubmission(b,fresh,w,'Roger').signature,'nova');x.technicians[0].end='11:00';assert.throws(()=>C.rebaseDirectSubmission(b,fresh,w,'Roger'));});
+
+test('vistoria opcional usa a OS selecionada ou corretiva nova, apenas após confirmação',()=>{
+ const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ assert.match(ui,/id="wdOpenVistoria" type="button" class="secondary" hidden/);
+ assert.match(ui,/btn\.hidden=!weeklyVistoriaOffer\|\|state!=='synced'/);
+ assert.match(ui,/b\.new_corrective\?\{os:b\.os,tag:b\.tag,description:b\.description\}/);
+ assert.match(ui,/os:directSelected\?\.os,tag:directSelected\?\.tag,description:directSelected\?\.description/);
+ assert.match(ui,/!reset&&!b\.edit&&mode==='live'/);
+ assert.match(ui,/weeklyVistoriaOffer\?\.id===j\.id\)updateWeeklyVistoriaOffer\(j\.state\)/);
+});
+test('criação a partir do apontamento preserva a vistoria anterior e preenche apenas os dados previstos',async()=>{
+ const src=readFileSync(new URL('./history.js',import.meta.url),'utf8');
+ const fn=src.slice(src.indexOf('async function createVistoriaFromWeekly('),src.indexOf("$('newReport').onclick=createNew"));
+ const calls=[],fields=Object.fromEntries(['workOrder','pointWorkOrder','tag','objective'].map(id=>[id,{value:'anterior',dispatchEvent(){}}]));
+ let fail=false;
+ const ctx={notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
+ vm.runInNewContext(fn,ctx);
+ fail=true;
+ assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição'}),false);
+ assert.equal(fields.tag.value,'anterior');
+ assert.ok(!calls.includes('blank'));
+ fail=false;calls.length=0;
+ assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição'}),true);
+ assert.deepEqual(calls.slice(0,5),['persist','blank','render','persist','open']);
+ assert.deepEqual(Object.values(fields).map(f=>f.value),['123','123','TAG-A','Descrição']);
+ assert.equal(await ctx.createVistoriaFromWeekly({os:'123'}),false);
+});
