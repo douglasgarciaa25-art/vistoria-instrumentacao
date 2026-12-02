@@ -461,6 +461,8 @@
     stopTeamLive();
     const token=accessToken;
     const disconnectingSubject=queueMember?.google_subject;
+    if(disconnectingSubject)localStorage.removeItem('vistoria-push-active:'+disconnectingSubject);
+    if('serviceWorker' in navigator)void navigator.serviceWorker.getRegistration().then(async reg=>{const sub=await reg?.pushManager?.getSubscription();if(!sub)return;const subscription=sub.toJSON();await sub.unsubscribe();if(token)await fetch('/api/team-push',{method:'DELETE',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({subscription}),cache:'no-store'});}).catch(()=>{});
     queueMember=null;++queueGeneration;$('gdrive-queue')?.replaceChildren();clearSharedTrashIndex();
     sessionGeneration++;sessionNeedsConsent=false;sessionRetryAt=0;sessionIndicator(false);
     localStorage.removeItem(CONNECTED_KEY);
@@ -509,7 +511,7 @@
       while(host.children.length>5)host.lastElementChild.remove();setTimeout(()=>row.remove(),12000);
     }else if(typeof notify==='function')notify(title+' · '+detail);
     // Sem dados industriais na tela bloqueada.
-    if('Notification' in window&&Notification.permission==='granted'&&'serviceWorker' in navigator)void navigator.serviceWorker.getRegistration().then(reg=>reg?.showNotification(title,{body:'Abra o Vistoria Técnica para consultar.',tag:'vistoria-new-'+id,renotify:false})).catch(()=>{});
+    if(!localStorage.getItem('vistoria-push-active:'+account)&&'Notification' in window&&Notification.permission==='granted'&&'serviceWorker' in navigator)void navigator.serviceWorker.getRegistration().then(reg=>reg?.showNotification(title,{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-icon-192.png',badge:'/vistoria-icon-192.png',tag:'vistoria-new-'+id,renotify:false})).catch(()=>{});
   }
   let teamRunning=false;
   // Um salvamento ocorrido durante a sincronização não pode perder seu envio.
@@ -1450,8 +1452,28 @@
     panel.append(team);
     const noticeFeed=document.createElement('div');noticeFeed.id='gdrive-new-notice-feed';noticeFeed.setAttribute('role','log');noticeFeed.setAttribute('aria-live','polite');noticeFeed.style.cssText='position:fixed;top:12px;right:12px;left:auto;width:min(390px,calc(100vw - 24px));max-height:75vh;overflow:auto;z-index:1000;pointer-events:none;';document.body.append(noticeFeed);
     const noticeButton=document.createElement('button');noticeButton.type='button';noticeButton.className='secondary';
-    function noticeButtonState(){noticeButton.disabled=!('Notification' in window)||Notification.permission==='granted';noticeButton.textContent=!('Notification' in window)?'Notificações do sistema indisponíveis':Notification.permission==='granted'?'Notificações do celular ativadas':'Ativar notificações do celular';}noticeButtonState();
-    noticeButton.onclick=async()=>{try{const result=await Notification.requestPermission();noticeButtonState();if(result!=='granted')notify('Permita notificações nas configurações do navegador. Os avisos dentro do aplicativo continuam ativos.');}catch{notify('Notificações do sistema indisponíveis.');}};team.querySelector('.cloud-section-head').after(noticeButton);
+    const testNotice=document.createElement('button');testNotice.type='button';testNotice.className='secondary';testNotice.textContent='Testar notificação';
+    const noticeState=document.createElement('p');noticeState.className='muted';noticeState.setAttribute('role','status');
+    const pushSupported=()=>('Notification' in window)&&('serviceWorker' in navigator)&&('PushManager' in window);
+    async function pushRequest(method='GET',body=null){
+      assertReady();const r=await fetch('/api/team-push',{method,cache:'no-store',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+      const data=await r.json();if(!r.ok)throw Error(data.error||'Notificações indisponíveis');return data;
+    }
+    function noticeButtonState(){noticeButton.disabled=!pushSupported();noticeButton.textContent=pushSupported()?'Ativar notificações em segundo plano':'Notificações do sistema indisponíveis';testNotice.disabled=!pushSupported();}
+    noticeButtonState();
+    noticeButton.onclick=async()=>{noticeButton.disabled=true;try{
+      if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')throw Error('Permita notificações nas configurações do celular.');
+      const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Conta ainda não aprovada.');
+      const {publicKey}=await pushRequest(),reg=await navigator.serviceWorker.ready;
+      let sub=await reg.pushManager.getSubscription();
+      const key=Uint8Array.from(atob(publicKey.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(publicKey.length/4)*4,'=')),c=>c.charCodeAt(0));
+      if(sub&&sub.options?.applicationServerKey){const existing=new Uint8Array(sub.options.applicationServerKey);if(existing.length!==key.length||existing.some((v,i)=>v!==key[i])){await sub.unsubscribe();sub=null;}}
+      if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+      await pushRequest('POST',{subscription:sub.toJSON()});localStorage.setItem('vistoria-push-active:'+member.google_subject,'1');
+      noticeState.textContent='Notificações em segundo plano ativadas neste aparelho.';notify(noticeState.textContent);
+    }catch(e){noticeState.textContent=e.message||'Não foi possível ativar.';notify(noticeState.textContent);}finally{noticeButtonState();}};
+    testNotice.onclick=async()=>{testNotice.disabled=true;try{const sub=await(await navigator.serviceWorker.ready).pushManager.getSubscription();if(!sub)throw Error('Ative as notificações primeiro.');await pushRequest('POST',{action:'test',subscription:sub.toJSON()});noticeState.textContent='Teste aceito pelo servidor. Confira a central de notificações.';}catch(e){noticeState.textContent=e.message||'Falha no teste.';}finally{noticeButtonState();}};
+    team.querySelector('.cloud-section-head').after(noticeButton,testNotice,noticeState);
     $('gdrive-team-refresh').onclick=async()=>{await syncTeam();await showTeam();};
     $('gdrive-team-local-sync').onclick=async()=>{const button=$('gdrive-team-local-sync'),status=$('gdrive-team-sync-result');if(teamRunning||historyBusy||busy)return notify('Aguarde a operação atual.');if(!validToken())return notify('Conecte sua conta Google antes de sincronizar com a equipe.');if(!navigator.onLine)return notify('Sem internet. As vistorias locais permanecem salvas.');if(!confirm('Enviar as vistorias locais ainda não compartilhadas para a equipe aprovada? As vistorias abertas serão preservadas e poderão ser enviadas após fechar a edição.'))return;button.disabled=true;try{await persistCurrent();const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Sua conta precisa estar aprovada na equipe.');localStorage.setItem('vistoria-team-auto:'+member.google_subject,'1');status.textContent='Sincronizando vistorias locais com a equipe…';await syncTeam();await showTeam();}catch(e){status.textContent='Não foi possível sincronizar: '+e.message;}finally{button.disabled=false;}};
     $('gdrive-client-id').value=localStorage.getItem(CLIENT_KEY)||'176075378816-q3bad015gckijtjocifmod48al6m1e8q.apps.googleusercontent.com';
@@ -1485,7 +1507,32 @@
     setInterval(()=>{if(document.visibilityState==='visible'&&validToken()&&navigator.onLine!==false){void connectTeamLive();if(!teamRunning&&teamSyncTimer===null&&(!teamLive?.isReady()||Date.now()-lastTeamPoll>=30000)){lastTeamPoll=Date.now();void syncTeam();}}else stopTeamLive();},TEAM_SYNC_INTERVAL);
     void connectTeamLive();
     document.addEventListener('vistoria-saved',()=>{if(validToken())scheduleTeamSync(500);if('serviceWorker' in navigator)navigator.serviceWorker.ready.then(reg=>reg.sync?.register('vistoria-resume')).catch(()=>{});});
-    navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type==='VISTORIA_RESUME')resume();});
+    // Link de notificação só abre após confirmar acesso e existência no servidor.
+    function notificationTarget(id){
+      if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(id))return;
+      const host=$('gdrive-new-notice-feed');if(!host)return;
+      const existing=Array.from(host.children).find(el=>el.dataset.notificationReport===id);if(existing)return;
+      const row=document.createElement('div');row.dataset.notificationReport=id;row.style.cssText='background:#eff6ff;color:#1e3a8a;border:1px solid #93c5fd;border-radius:8px;padding:12px;margin:6px 0;pointer-events:auto;';
+      const label=document.createElement('p');label.textContent='Nova vistoria recebida. Abra para consultar.';
+      const open=document.createElement('button');open.type='button';open.textContent='Abrir vistoria';
+      const close=document.createElement('button');close.type='button';close.className='secondary';close.textContent='Dispensar';close.onclick=()=>row.remove();
+      open.onclick=async()=>{open.disabled=true;try{
+        await ensureGoogleSession();const token=accessToken;const {member}=await teamRequest();
+        if(member?.status!=='approved')throw Error('Acesso à equipe não aprovado.');
+        const state=await teamState(id);if(state.report_id!==id||state.deleted_at||state.purged_at)throw Error('Vistoria indisponível.');
+        if(teamRunning)throw Error('Sincronização em andamento. Toque novamente após concluir.');
+        await syncTeam(true);
+        if(!validToken()||accessToken!==token||queueMember?.google_subject!==member.google_subject)throw Error('Conta alterada.');
+        const local=(await reports()).find(r=>r.id===id);
+        if(!local)throw Error('Vistoria ainda não recebida. Tente novamente.');
+        if(historyBusy||busy||!historyReady)throw Error('Conclua a operação atual antes de abrir.');
+        if(activeReportId&&activeReportId!==id&&!confirm('Salvar a edição atual antes de abrir a nova vistoria?'))return;
+        await guarded(async()=>{await persistCurrent();if(!validToken()||accessToken!==token||queueMember?.google_subject!==member.google_subject)throw Error('Conta alterada.');const current=await idbReq(db.transaction('reports').objectStore('reports').get(id));if(!current)throw Error('Vistoria indisponível.');reset();activeReportId=id;fill(current.document);await persistCurrent();document.dispatchEvent(new CustomEvent('vistoria-review-opened',{detail:{reportId:id}}));document.querySelector('[data-view="review"]')?.click();row.remove();});
+      }catch(e){label.textContent=e.message||'Não foi possível abrir a vistoria.';}finally{open.disabled=false;}};
+      row.append(label,open,close);host.prepend(row);
+    }
+    navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type==='VISTORIA_RESUME')resume();if(event.data?.type==='VISTORIA_NOTIFICATION_OPEN')notificationTarget(event.data.reportId);});
+    const notified=new URLSearchParams(location.search).get('vistoria');if(notified){notificationTarget(notified);const url=new URL(location.href);url.searchParams.delete('vistoria');history.replaceState(history.state,'',url.href);}
     if(typeof window.download==='function') {
       const original=window.download;
       window.download=function(blob,name){const result=original.apply(this,arguments);if(/\.pdf$/i.test(String(name)))void savePdf(blob,name);return result;};

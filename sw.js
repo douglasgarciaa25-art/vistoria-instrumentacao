@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v167-status-pastas';
+const CACHE='vistoria-shell-v169-web-push';
 importScripts('/background-sync.js');
 const FILES=['/weekly-v2-core.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -37,4 +37,36 @@ self.addEventListener('sync',event=>{if(event.tag==='vistoria-resume')event.wait
 
 self.addEventListener('sync',event=>{if(event.tag==='vistoria-background')event.waitUntil((async()=>{const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});if(windows.length)throw Error('Aguardar fechamento das janelas');await self.VistoriaBackground.run();})());});
 
-self.addEventListener('notificationclick',event=>{if(!event.notification.tag?.startsWith('vistoria-new-'))return;event.notification.close();event.waitUntil((async()=>{const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});for(const client of windows){if(new URL(client.url).origin===self.location.origin&&'focus' in client)return client.focus();}return self.clients.openWindow('/');})());});
+// Push de novas vistorias: uma notificação por ID, sem dados industriais na tela bloqueada.
+self.addEventListener('push',event=>{
+ event.waitUntil((async()=>{
+  let payload;try{payload=event.data?.json();}catch{return;}
+  if(!payload||!['vistoria-created','vistoria-push-test'].includes(payload.kind))return;
+  const test=payload.kind==='vistoria-push-test';
+  const id=String(payload.reportId||'');
+  if(!test&&!/^[a-zA-Z0-9_-]{1,100}$/.test(id))return;
+  await self.registration.showNotification(test?'Vistoria Técnica • Teste':'Nova vistoria na equipe',{
+   body:test?'Notificação de teste recebida.':'Uma nova vistoria foi compartilhada. Toque para consultar.',
+   icon:'/vistoria-icon-192.png',badge:'/vistoria-icon-192.png',
+   tag:test?'vistoria-push-test':'vistoria-new-'+id,renotify:false,
+   data:{reportId:test?null:id}
+  });
+ })());
+});
+self.addEventListener('notificationclick',event=>{
+ const tag=event.notification.tag||'';
+ if(!tag.startsWith('vistoria-new-')&&tag!=='vistoria-push-test')return;
+ event.notification.close();
+ event.waitUntil((async()=>{
+  const id=event.notification.data?.reportId||tag.slice('vistoria-new-'.length);
+  const target=tag!=='vistoria-push-test'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id)?'/?vistoria='+encodeURIComponent(id):'/';
+  const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+  for(const client of windows){
+   if(new URL(client.url).origin!==self.location.origin||!('focus' in client))continue;
+   // Não navegar sobre uma edição aberta: avisar a janela e manter o rascunho.
+   client.postMessage({type:'VISTORIA_NOTIFICATION_OPEN',reportId:tag==='vistoria-push-test'?null:id});
+   return client.focus();
+  }
+  return self.clients.openWindow(target);
+ })());
+});
