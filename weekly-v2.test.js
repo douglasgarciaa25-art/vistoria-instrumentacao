@@ -107,3 +107,51 @@ test('layout compacto: preenchimento principal sem gestão ou históricos, foco 
  assert.match(source,/\.wd-filling>:not\(#wdForm\)\{display:none!important\}/);
  const ids=[...html.matchAll(/id="([^"]+)"/g)].map(x=>x[1]);assert.equal(ids.length,new Set(ids).size);
 });
+
+import {areaName,validArea,validTeam,buildAreaRequests,planAreaMutation,changeWeeklyArea,syncWeeklyArea} from './weekly-area-server.mjs';
+import {discoverAreaTabs,areaSpecs} from './weekly-fast-sync.mjs';
+test('novas áreas usam par de abas vazio, com equipe própria e fórmulas de HH',()=>{
+ const req=buildAreaRequests('METALURGIA',['Técnico A','Técnico B'],[999001,999002]);
+ assert.equal(req[0].addSheet.properties.title,'Programadas Instrumentação METALURGIA');
+ assert.equal(req[1].addSheet.properties.title,'Corretivas Instrumentação METALURGIA');
+ assert.ok(req.every(r=>!r.deleteSheet&&!r.duplicateSheet&&!r.copyPaste));
+ const names=req.filter(r=>r.updateCells?.start?.rowIndex===1&&r.updateCells.start.columnIndex===0);
+ assert.equal(names.length,2);
+ for(const r of names){const h=r.updateCells.rows[0].values.map(v=>v.userEnteredValue.stringValue);assert.ok(h.includes('Técnico A'));assert.ok(h.includes('Técnico B'));assert.ok(h.includes('Total'));}
+ assert.ok(req.some(r=>r.repeatCell?.cell?.userEnteredValue?.formulaValue?.startsWith('=SUM(')));
+ assert.equal(areaName('  lixiviação '),'LIXIVIACAO');assert.equal(validArea('BV'),false);assert.equal(validTeam(['José','Jose']),false);
+ assert.throws(()=>buildAreaRequests('DW',['Teste'],[1,2]));
+});
+test('renomeação e arquivamento preservam IDs, dados e abas originais',()=>{
+ const sheets=[...buildAreaRequests('METALURGIA',['Técnico A'],[999001,999002]).slice(0,2).map(r=>({properties:r.addSheet.properties})),{properties:{sheetId:0,title:'Programadas Instrumentação BV',gridProperties:{rowCount:2003,columnCount:40}}}];
+ assert.deepEqual(areaSpecs(sheets).METALURGIA.true,[999001,'Programadas Instrumentação METALURGIA']);
+ const rename=planAreaMutation(sheets,'rename','METALURGIA','METAL',[],[999001,999002]);assert.equal(rename.length,2);assert.ok(rename.every(r=>r.updateSheetProperties.fields==='title'));
+ const archive=planAreaMutation(sheets,'archive','METALURGIA','',[],[999001,999002]);assert.ok(archive.every(r=>r.updateSheetProperties.fields==='hidden'&&r.updateSheetProperties.properties.hidden));
+ assert.throws(()=>planAreaMutation(sheets,'archive','BV','',[],[]));
+ assert.throws(()=>planAreaMutation(sheets,'create','METALURGIA','',['Teste'],[123,124]));
+ assert.equal(discoverAreaTabs(sheets.slice(0,1)).length,0);
+});
+test('área nova aceita equipe inicial, somente administrador e sem marcar sincronização prematura',async()=>{
+ const source='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+ const body={id,operation:'create',unit:'METALURGIA',technicians:['Técnico A','Técnico B']};
+ let saved,seq=999000;
+ const db=async(path,opt)=>{if(path.startsWith('vistoria_weekly_area_jobs?'))return [];if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{original_payload:{source_id:source,groups:[]}}];if(path==='vistoria_weekly_area_jobs'){saved=JSON.parse(opt.body);return null;}throw Error('unexpected '+path);};
+ const deny=await changeWeeklyArea(body,{role:'technician'},{db});assert.equal(deny.code,403);
+ const ok=await changeWeeklyArea(body,{role:'admin',google_subject:'admin'},{db,makeId:()=>++seq,run:async()=>({state:'pending'})});
+ assert.equal(ok.code,200);assert.equal(ok.body.state,'pending');assert.deepEqual(saved.technicians,body.technicians);assert.deepEqual(saved.sheet_ids,[999001,999002]);
+});
+test('trabalhador confirma as duas abas e a referência, reexecução não duplica',async()=>{
+ const source='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',sheet_ids=[999001,999002];
+ let job={id,operation:'create',unit:'METALURGIA',new_unit:'',technicians:['Técnico A'],sheet_ids},sheets=[],writes=0,finished=0,groups=[];
+ const db=async(path,opt)=>{if(opt?.method==='PATCH'){finished++;return [{id}];}if(path.startsWith('vistoria_weekly_area_jobs?'))return [job];if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{original_payload:{source_id:source,groups}}];throw Error('unexpected '+path);};
+ const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{spreadsheetId:source,sheets}}),mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes++;sheets=requests.filter(r=>r.addSheet).map(r=>({properties:r.addSheet.properties}));return {result:{}};}};
+ const refresh=async()=>{groups=[true,false].map((planned,i)=>({unit:'METALURGIA',planned,sheet_id:sheet_ids[i],read_only:false}));};
+ assert.equal((await syncWeeklyArea(tools,db,refresh,id)).state,'synced');assert.equal(writes,1);assert.equal(finished,1);
+ assert.equal((await syncWeeklyArea(tools,db,refresh,id)).state,'synced');assert.equal(writes,1);
+ await assert.rejects(()=>syncWeeklyArea(tools,db,async()=>{groups=[];},id),/não foram confirmadas/);
+});
+test('novas áreas aceitam alterações de equipe em ambos os pares',()=>{
+ const groups=[true,false].map((planned,i)=>({unit:'METALURGIA',planned,sheet_id:999001+i,techs:['Técnico A'],items:[]}));
+ const targets=pairedRosterTargets(groups,'METALURGIA',true,'add','','Técnico B');
+ assert.equal(targets.length,2);assert.deepEqual(targets.map(t=>t.sheet_id),[999001,999002]);assert.ok(targets.every(t=>t.operation==='add'));
+});
