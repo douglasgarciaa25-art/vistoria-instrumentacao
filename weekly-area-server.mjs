@@ -26,11 +26,10 @@ export function validTeam(names){
 // The schedule and staffing targets are explicit inputs; never manufacture real HH.
 export function buildAreaRequests(unit,names,ids){
  if(!validArea(unit)||!validTeam(names)||!Array.isArray(ids)||ids.length!==2||ids.some(x=>!Number.isInteger(x)||x<1||x>2147483647)||ids[0]===ids[1])throw Error('Área, equipe ou identificadores inválidos.');
- const requests=[];
+ const requests=[true,false].map((planned,index)=>{const first=planned?6:5,total=first+names.length*3,day=total+1+names.length;return {addSheet:{properties:{sheetId:ids[index],title:nameFor(unit,planned),gridProperties:{rowCount:planned?1000:500,columnCount:Math.max(35,day+names.length+5),frozenRowCount:2,frozenColumnCount:2}}}};});
  for(const [index,planned] of [true,false].entries()){
   const id=ids[index],rows=planned?1000:500,first=planned?6:5,total=first+names.length*3,base=total+1,day=base+names.length,cols=Math.max(35,day+names.length+5);
-  const title=nameFor(unit,planned),end=rows;
-  requests.push({addSheet:{properties:{sheetId:id,title,gridProperties:{rowCount:rows,columnCount:cols,frozenRowCount:2,frozenColumnCount:2}}}});
+  const end=rows;
   const header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação',planned?'HH Estimado':'HH',...(planned?['Executadas']:[]),...names.flatMap(n=>[n,'Término','HH']),'Total'];
   requests.push(write(id,1,0,header.map(text)),repeat(rg(id,1,2,0,total+1),{userEnteredFormat:{backgroundColor:{red:.20,green:.08,blue:.38},textFormat:{bold:true,foregroundColor:{red:1,green:1,blue:1}},wrapStrategy:'WRAP'}},'userEnteredFormat'));
   const val=(c,values)=>({setDataValidation:{range:rg(id,2,end,c,c+1),rule:{condition:{type:'ONE_OF_LIST',values:values.map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:true}}});
