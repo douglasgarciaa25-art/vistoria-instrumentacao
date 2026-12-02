@@ -201,7 +201,7 @@ test('revalidação automática preserva ID, horários e identidade exata da OS'
 
 test('alerta de HH compara total da equipe com planejado e não confunde falta de referência com zero',()=>{assert.deepEqual(C.plannedVariance(480,600),{planned:480,actual:600,difference:120,state:'excess'});assert.equal(C.plannedVariance(480,360).state,'short');assert.equal(C.plannedVariance(480,480).state,'match');assert.equal(C.plannedVariance(null,60),null);assert.equal(C.plannedVariance(480,null),null);assert.equal(C.plannedVariance(0,60).difference,60);});
 
-test('seleção de técnico: somente administrador pode lançar para outro profissional',()=>{assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Roger',false),null);assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Roger',true),'Roger');assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Douglas',false),'Douglas');assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Urias',true),null);});
+test('seleção de técnico: autorização de HH independente do papel de administrador',()=>{assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Roger',false),null);assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Roger',true),'Roger');assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Douglas',false),'Douglas');assert.equal(C.chooseDirectTechnician('Douglas',['Douglas','Roger'],'Urias',true),null);});
 test('revalidação de exclusão preserva identidade e horários anteriores',()=>{const x={os:'1',description:'Teste',day:'SEGUNDA',tag:'TAG',technicians:[{name:'Roger',start:'08:00',end:'10:00'}]};const b={technician:'Roger',unit:'BV',planned:true,reset:true,row_key:C.directRowKey(x),previous_start:'08:00',previous_end:'10:00'};const fresh={current_week:w,signatures:{BV:'nova'},groups:[{unit:'BV',planned:true,own_tech:'Douglas',techs:['Roger','Douglas'],items:[x]}]};assert.equal(C.rebaseDirectSubmission(b,fresh,w,'Roger').signature,'nova');x.technicians[0].end='11:00';assert.throws(()=>C.rebaseDirectSubmission(b,fresh,w,'Roger'));});
 
 test('vistoria opcional usa a OS selecionada ou corretiva nova, apenas após confirmação',()=>{
@@ -229,4 +229,26 @@ test('criação a partir do apontamento preserva a vistoria anterior e preenche 
  assert.deepEqual(calls.slice(0,5),['persist','blank','render','persist','open']);
  assert.deepEqual(Object.values(fields).map(f=>f.value),['123','123','TAG-A','Descrição']);
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123'}),false);
+});
+
+test('membro aprovado recebe horários dos profissionais ativos de BV/DW, sem acesso administrativo adicional',async()=>{
+ const group={unit:'BV',planned:true,techs:['Edriel','Roger','[INATIVO] Ex'],manager:{private:true},items:[{os:'1',description:'Teste',tag:'TAG',day:'SEGUNDA',planned_minutes:120,total_minutes:60,technicians:[{name:'Edriel',minutes:0},{name:'Roger',start:'08:00',end:'09:00',minutes:60},{name:'[INATIVO] Ex',minutes:0}]}]};
+ const db=async p=>p.includes('select=original_payload')?[{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:[group]}}]:[];
+ const r=await invoke(makeHandler({auth:async()=>tech,db}),'GET');
+ assert.equal(r.status,200);assert.equal(r.body.member.admin,false);
+ assert.deepEqual(r.body.direct.groups[0].items[0].technicians.map(t=>t.name),['Edriel','Roger']);
+ assert.equal(r.body.direct.groups[0].manager,undefined);
+ assert.equal(r.body.direct.groups[0].items[0].total_minutes,0);
+ assert.equal(r.body.direct.groups[0].items[0].team_total_minutes,60);
+});
+test('lançamento delegado mantém ator autenticado e rejeita nome inexistente ou inativo',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
+ const week=currentProgrammingWeek(),group={unit:'BV',planned:true,techs:['Edriel','Roger','[INATIVO] Ex'],items:[{os:'1',description:'Teste',tag:'TAG',day:'SEGUNDA',planned_minutes:120,technicians:[{name:'Edriel',start:'',end:''},{name:'Roger',start:'',end:''}]}]};
+ const signature=C.directSignature([group],'BV');let job;
+ const db=async(p,o)=>{if(p.includes('select=original_payload'))return [{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:[group]}}];if(p.startsWith('vistoria_weekly_direct_binding?'))return [{unit:'BV',week,signature}];if(p==='vistoria_weekly_direct_jobs'&&o?.method==='POST'){job=JSON.parse(o.body);return [];}return [];};
+ const handler=makeHandler({auth:async()=>tech,db,hoursSync:async()=>({state:'synced'})});
+ const b={action:'direct-log',week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit:'BV',planned:true,signature,row_key:C.directRowKey(group.items[0]),start:'08:00',end:'09:00',technician:'Roger'};
+ const r=await invoke(handler,'POST',b);assert.equal(r.status,200);assert.equal(job.actor,'testsubject');assert.equal(job.technician,'Roger');
+ assert.equal((await invoke(handler,'POST',{...b,technician:'Inexistente'})).status,403);
+ assert.equal((await invoke(handler,'POST',{...b,technician:'[INATIVO] Ex'})).status,403);
 });
