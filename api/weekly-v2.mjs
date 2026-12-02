@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import '../weekly-v2-core.js';
+import fastSyncHandler from './weekly-fast-sync.mjs';
 const C=globalThis.VistoriaWeeklyCore;
 const roster={'edriel':['A','Eletricista'],'lawander':['A','Instrumentista'],'cristiano':['B','Eletricista'],'aley':['B','Instrumentista'],'jhonatas':['C','Eletricista'],'romulo':['C','Instrumentista'],'elies':['D','Eletricista'],'joao lucas':['D','Instrumentista']};
 const clean=(v,n=500)=>String(v??'').trim().slice(0,n);
@@ -127,4 +128,6 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
   }catch(e){console.warn('[Apontamento]',e.message);return reply(503,{error:'Módulo semanal indisponível. Nenhum dado foi confirmado.'})}
  };
 }
-export default makeHandler();
+const weeklyHandler=makeHandler();
+export default async function handler(req,res){if(req.query?.fast==='1')return fastSyncHandler(req,res);return weeklyHandler(req,res);}
+
