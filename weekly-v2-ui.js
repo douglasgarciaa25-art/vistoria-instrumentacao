@@ -158,7 +158,7 @@
   const body={action:'roster-change',unit:g.unit,planned:g.planned,operation,old_name,new_name,expected_techs:g.techs},fp=JSON.stringify([week(),body]);
   if(fp!==wdTeamFingerprint){wdTeamFingerprint=fp;wdTeamPendingId=crypto.randomUUID();}body.id=wdTeamPendingId;
   directBusy=true;$('wdTeamSave').disabled=true;$('wdTeamStatus').textContent='Enviando alteração…';
-  try{const result=await api('POST',body);wdTeamPendingId=null;wdTeamFingerprint='';$('wdTeamNew').value='';await load();$('wdTeam').open=true;$('wdTeamStatus').textContent=result.state==='synced'?'Alteração sincronizada.':'Solicitação registrada. Acompanhe a confirmação da planilha aqui.';}catch(e){$('wdTeamStatus').textContent=e.message;}finally{directBusy=false;$('wdTeamSave').disabled=(direct?.rosterBusy||[]).includes(g.unit);}
+  try{const result=await api('POST',body);wdTeamPendingId=null;wdTeamFingerprint='';$('wdTeamNew').value='';await load();$('wdTeam').open=true;$('wdTeamStatus').textContent=result.state==='synced'?'Alteração sincronizada.':result.state==='conflict'?'Alteração rejeitada pela planilha. Confira o motivo abaixo e tente novamente.':'Solicitação registrada. Acompanhe a confirmação da planilha aqui.';}catch(e){$('wdTeamStatus').textContent=e.message;}finally{directBusy=false;const blocked=(direct?.rosterBusy||[]).includes($('wdUnit').value);$('wdTeamSave').disabled=blocked;$('wdBind').disabled=blocked;}
  };
  function renderDirect(){
   wdFormFocus(false);$('wdForm').hidden=true;directSelected=null;directNew=false;directEdit=null;wdShowTab(wdTab);

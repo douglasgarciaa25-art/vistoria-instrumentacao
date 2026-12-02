@@ -122,3 +122,29 @@ test('painéis BV e DW: mantém todos os dez valores originais mesmo com rótulo
   v[7][22]='rótulo incorreto';assert.equal(await nativeManager(tools,'fixture','Programadas Instrumentação '+unit,v,21),null);
  }
 });
+
+
+test('consulta DW de equipe usa máscara válida sem espaços e erro 400 indica etapa',async()=>{
+ const calls=[];const a=rosterAdapter(async(s,o)=>{calls.push([s,o]);return {};});
+ await a.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id:rosterSheetId,include_conditional_format_rules:false});
+ assert.ok(!new URLSearchParams(calls[0][0].slice(1)).get('fields').includes('conditionalFormats'));
+ await a.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id:rosterSheetId,ranges:["'Programadas Instrumentação DW'!M3:N57","'Programadas Instrumentação DW'!F3:F57"]});
+ const q=new URLSearchParams(calls[1][0].slice(1));
+ assert.equal(q.getAll('ranges').length,2);
+ assert.equal(q.get('fields'),'sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,note,dataValidation,effectiveValue))))');
+ const bad=rosterAdapter(async()=>{throw Error('Google Planilhas: 400');});
+ await assert.rejects(bad.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id:rosterSheetId,ranges:["'Corretivas Instrumentação DW'!O3:P57"]}),/400 · leitura de células/);
+});
+test('botão de confirmar semana volta a ficar disponível após operação da equipe',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ assert.ok(source.includes("finally{directBusy=false;const blocked=(direct?.rosterBusy||[]).includes($('wdUnit').value);$('wdTeamSave').disabled=blocked;$('wdBind').disabled=blocked;}"));
+});
+test('rejeição 400 atômica finaliza como conflito, falha após escrita preserva fila',async()=>{
+ const bad=rosterFixture();bad.tools.mcp__Google_Drive__batch_update_spreadsheet=async()=>{throw Error('Google Planilhas: 400 · gravação em lote');};
+ const r=await syncWeeklyRoster(bad.tools,bad.refresh,bad.db,rosterTestId);
+ assert.equal(r.rosterConflicts.length,1);assert.deepEqual(bad.states,['conflict']);
+ const written=rosterFixture();
+ await assert.rejects(syncWeeklyRoster(written.tools,async()=>{throw Error('Google Planilhas: 400');},written.db,rosterTestId));
+ assert.deepEqual(written.states,[]);
+});
