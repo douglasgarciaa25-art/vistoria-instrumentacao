@@ -1,3 +1,4 @@
+import {drainHoursPush} from '../vistoria-push-server.mjs';
 import {teamDb,approvedMember} from '../team-auth.mjs';
 import {weeklyGoogleCanEdit} from '../team-drive.mjs';
 import {runWeeklyFastSync,googleAdapter,refreshInstrumentation} from '../weekly-fast-sync.mjs';
@@ -30,6 +31,7 @@ export function createHandler({db=teamDb,canEdit=weeklyGoogleCanEdit,run=runWeek
  const stats=await run({readOnly:lease.mode!=='active',deadline:started+20000});
  const roster=lease.mode==='active'&&Date.now()-started<25000?await retryRoster(db):{rosterSynced:0,rosterConflicts:[]};
  await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:lease.mode==='probe'?'probe_ok':'ok',p_detail:JSON.stringify({synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false,rosterSynced:roster.rosterSynced,rosterConflicts:roster.rosterConflicts.length})})});
+ if(lease.mode==='active'&&Date.now()-started<40000){try{await drainHoursPush(null,{db});}catch{}}
  return res.status(200).json({ok:true,synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false,rosterSynced:roster.rosterSynced,rosterConflicts:roster.rosterConflicts.length});
  }catch(e){if(lease?.lease){const msg=String(e?.message||'Falha').slice(0,150);try{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:'error',p_detail:msg})})}catch{}}
  return res.status(503).json({error:'Sincronização não concluída. Confira acesso e status.'});}

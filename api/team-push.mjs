@@ -1,12 +1,14 @@
 import {approvedMember,teamDb} from '../team-auth.mjs';
-import {config,validateSubscription,endpointHash,sendNotification,drainPush} from '../vistoria-push-server.mjs';
+import {config,validateSubscription,endpointHash,sendNotification,drainPush,drainHoursPush} from '../vistoria-push-server.mjs';
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  const reply=(s,data)=>res.status(s).json(data);
  try{
   if(req.query?.retry==='1'){
    if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)return reply(403,{error:'Acesso não aprovado'});
-   return reply(200,await drainPush());
+   const [reports,hours]=await Promise.allSettled([drainPush(),drainHoursPush()]);
+   if(reports.status==='rejected'&&hours.status==='rejected')return reply(503,{error:'Filas de notificação indisponíveis'});
+   return reply(200,{...(reports.status==='fulfilled'?reports.value:{}),hours:hours.status==='fulfilled'?hours.value:{error:'Fila HH indisponível'}});
   }
   const m=await approvedMember(req);if(!m)return reply(403,{error:'Acesso não aprovado'});
   const vapid=config();

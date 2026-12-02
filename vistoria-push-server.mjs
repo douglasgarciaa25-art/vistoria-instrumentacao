@@ -41,3 +41,22 @@ export async function drainPush(reportId=null,{db=teamDb,send=sendNotification,v
  }));
  return {configured:true,sent:result.filter(r=>r.status==='fulfilled'&&r.value===true).length};
 }
+
+export async function drainHoursPush(jobId=null,{db=teamDb,send=sendNotification,vapid=config()}={}){
+ if(!vapid)return {sent:0,configured:false};
+ const rows=await db('rpc/vistoria_claim_hours_push',{method:'POST',body:JSON.stringify({p_job_id:jobId})});
+ const result=await Promise.allSettled((rows||[]).map(async r=>{
+  const e=encodeURIComponent;
+  const scope='vistoria_hours_push_outbox?job_id=eq.'+e(r.job_id)+'&endpoint_hash=eq.'+e(r.endpoint_hash)+'&attempts=eq.'+r.attempts;
+  const members=await db('vistoria_members?google_subject=eq.'+e(r.owner_subject)+'&status=eq.approved&select=google_subject');
+  if(!members?.length)return false;
+  const subScope='vistoria_push_subscriptions?endpoint_hash=eq.'+e(r.endpoint_hash)+'&owner_subject=eq.'+e(r.owner_subject);
+  const active=await db(subScope+'&select=subscription');
+  if(!active?.length)return false;
+  try{await send(active[0].subscription,{kind:'hours-confirmed',jobId:r.job_id},{vapid});}
+  catch(error){if([404,410].includes(error?.statusCode))await db(subScope,{method:'DELETE'});return false;}
+  await db(scope,{method:'PATCH',body:JSON.stringify({sent_at:new Date().toISOString()})});
+  return true;
+ }));
+ return {configured:true,sent:result.filter(r=>r.status==='fulfilled'&&r.value===true).length};
+}
