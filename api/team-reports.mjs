@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {drainPush} from '../vistoria-push-server.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import {pointChanges} from '../point-audit-core.mjs';
 import {applyReportDelta,canonicalReport} from '../team-merge.mjs';
@@ -142,6 +143,8 @@ export default async function handler(req,res){
  const revision=await teamDb(old&&old.owner_subject!==m.google_subject&&m.role!=='admin'?'rpc/vistoria_commit_collaborative_report':'rpc/vistoria_commit_report',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_owner_subject:old?.owner_subject||m.google_subject,p_expected_revision:old?.revision||0,p_drive_file_id:file,p_events:events})});
  if(!Number.isSafeInteger(revision)||revision<1)return reply(409,{error:'Revisão alterada durante o envio'});
  if(req.body?.action==='upload-finish'){try{await teamDb('vistoria_upload_parts?owner_subject=eq.'+encodeURIComponent(m.google_subject)+'&report_id=eq.'+encodeURIComponent(id)+'&upload_id=eq.'+encodeURIComponent(req.body.upload_id),{method:'DELETE'});}catch{}}
+ // Apenas a criação confirmada dispara o outbox; falhas de push não desfazem o registro.
+ if(!old&&revision===1){try{await drainPush(id);}catch{}}
  return reply(200,deltaReceipt?{revision,hash:deltaReceipt}:{revision});
  }catch{return reply(503,{error:'Não foi possível concluir a operação da equipe'});}
 }

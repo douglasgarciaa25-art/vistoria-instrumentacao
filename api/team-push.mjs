@@ -1,0 +1,32 @@
+import {approvedMember,teamDb} from '../team-auth.mjs';
+import {config,validateSubscription,endpointHash,sendNotification,drainPush} from '../vistoria-push-server.mjs';
+export default async function handler(req,res){
+ res.setHeader('Cache-Control','no-store');
+ const reply=(s,data)=>res.status(s).json(data);
+ try{
+  if(req.query?.retry==='1'){
+   if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)return reply(403,{error:'Acesso não aprovado'});
+   return reply(200,await drainPush());
+  }
+  const m=await approvedMember(req);if(!m)return reply(403,{error:'Acesso não aprovado'});
+  const vapid=config();
+  if(!vapid)return reply(503,{error:'Notificações em segundo plano ainda indisponíveis'});
+  if(req.method==='GET')return reply(200,{publicKey:vapid.publicKey});
+  if(!['POST','DELETE'].includes(req.method))return reply(405,{error:'Método inválido'});
+  let sub;try{sub=validateSubscription(req.body?.subscription)}catch{return reply(400,{error:'Inscrição de notificação inválida'})}
+  const hash=endpointHash(sub),scope='vistoria_push_subscriptions?endpoint_hash=eq.'+hash+'&owner_subject=eq.'+encodeURIComponent(m.google_subject);
+  if(req.method==='DELETE'){await teamDb(scope,{method:'DELETE'});return reply(200,{ok:true});}
+  if(req.body?.action==='test'){
+   const rows=await teamDb(scope+'&select=subscription,last_test');
+   if(!rows?.length)return reply(404,{error:'Ative as notificações deste aparelho primeiro'});
+   const now=new Date(),cutoff=new Date(+now-60000).toISOString();
+   const claim=await teamDb(scope+'&or=(last_test.is.null,last_test.lt.'+encodeURIComponent(cutoff)+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({last_test:now.toISOString()})});
+   if(!claim?.length)return reply(429,{error:'Aguarde um minuto entre testes'});
+   await sendNotification(rows[0].subscription,{kind:'vistoria-push-test'},{vapid});
+   return reply(200,{ok:true});
+  }
+  // A inscrição fica vinculada à conta que realizou a autorização explícita.
+  await teamDb('vistoria_push_subscriptions?on_conflict=endpoint_hash',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({endpoint_hash:hash,owner_subject:m.google_subject,subscription:sub,updated_at:new Date().toISOString()})});
+  return reply(200,{ok:true});
+ }catch{return reply(503,{error:'Não foi possível concluir a notificação'});}
+}
