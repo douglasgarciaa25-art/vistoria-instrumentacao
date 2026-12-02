@@ -10,4 +10,45 @@ test('métricas não duplicam planejado com dois técnicos',()=>{const m=C.metri
 async function invoke(handler,method,body={}){const out={};await handler({method,body,query:{week:w},headers:{}},{setHeader(){},status(s){out.status=s;return this},json(b){out.body=b;return this}});return out}
 const tech={google_subject:'testsubject',email:'test@example.invalid',technician_name:'Edriel',role:'technician'};
 test('acesso não aprovado e importação por técnico são bloqueados',async()=>{assert.equal((await invoke(makeHandler({auth:async()=>null}), 'GET')).status,403);assert.equal((await invoke(makeHandler({auth:async()=>tech}), 'POST',{week:w,action:'import',csv:'x'})).status,403)});
-test('apontamento usa identidade autenticada e minutos calculados, não os dados forjados pelo cliente',async()=>{let payload;const db=async(path,opts)=>{if(path.startsWith('rpc/')){payload=JSON.parse(opts.body).p;return {id:payload.id}};throw Error('unexpected')};const r=await invoke(makeHandler({auth:async()=>tech,db}), 'POST',{action:'log',week:w,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',date:w,os:'1',description:'Teste',tag:'FL05-MC4500',shift:'D',specialty:'Instrumentista',start:'19:00',end:'07:00',pause:30,status:'Concluída',technician:'Outra pessoa',minutes:999});assert.equal(r.status,200);assert.equal(payload.technician,'Edriel');assert.equal(payload.shift,'A');assert.equal(payload.specialty,'Eletricista');assert.equal(payload.end_min-payload.start_min-payload.pause_minutes,690);assert.equal(payload.minutes,undefined)});
+test('apontamento usa identidade autenticada e minutos calculados, não os dados forjados pelo cliente',async()=>{let payload;const db=async(path,opts)=>{if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',roster:{edriel:['A','Eletricista']}}}];if(path.startsWith('rpc/')){payload=JSON.parse(opts.body).p;return {id:payload.id}};throw Error('unexpected')};const r=await invoke(makeHandler({auth:async()=>tech,db}), 'POST',{action:'log',week:w,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',date:w,os:'1',description:'Teste',tag:'FL05-MC4500',shift:'D',specialty:'Instrumentista',start:'19:00',end:'07:00',pause:30,status:'Concluída',technician:'Outra pessoa',minutes:999});assert.equal(r.status,200);assert.equal(payload.technician,'Edriel');assert.equal(payload.shift,'A');assert.equal(payload.specialty,'Eletricista');assert.equal(payload.end_min-payload.start_min-payload.pause_minutes,690);assert.equal(payload.minutes,undefined)});
+
+import {runRosterImmediate,rosterAdapter,syncWeeklyRoster,planRosterRemoval} from './weekly-roster-server.mjs';
+const rosterTestId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+const rosterSheetId='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
+const rosterFixture=()=>{
+ let header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executado','Teste A','','','Teste B','','','Total','Teste A','Teste B','Dias'];
+ const job={id:rosterTestId,unit:'BV',planned:true,operation:'remove',old_name:'Teste A',expected_techs:['Teste A','Teste B']};
+ const writes=[],states=[];let refreshed=0;
+ const tools={
+  mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:[{properties:{sheetId:0,title:'Programadas Instrumentação BV',gridProperties:{columnCount:16,rowCount:4}}}]}}),
+  mcp__Google_Drive__get_spreadsheet_range:async({range})=>({result:{values:range==='A2:P2'?[header.slice()]:range==='M3:M4'?[['=SUM(I3;L3)'],['=SUM(I4;L4)']]:[]}}),
+  mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[{properties:{sheetId:0},data:[]}]}}),
+  mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes.push(...requests);header[6]='[INATIVO] Teste A';}
+ };
+ const db=async(path,opts)=>{if(path.startsWith('vistoria_weekly_roster_jobs?state='))return [job];if(path.startsWith('vistoria_weekly_direct_jobs?'))return [];if(opts?.method==='PATCH'){states.push(JSON.parse(opts.body).state);return [{id:job.id}];}throw Error('unexpected');};
+ return {tools,db,job,writes,states,refresh:async()=>{refreshed++},refreshed:()=>refreshed};
+};
+test('remoção imediata arquiva apenas cabeçalho e colunas, preservando HH',async()=>{const f=rosterFixture();const result=await syncWeeklyRoster(f.tools,f.refresh,f.db,rosterTestId);assert.equal(result.rosterSynced,1);assert.deepEqual(f.states,['synced']);assert.equal(f.refreshed(),1);assert.ok(f.writes.some(r=>r.updateDimensionProperties?.properties.hiddenByUser));assert.ok(f.writes.every(r=>r.updateDimensionProperties||r.updateCells?.start.rowIndex===1));});
+test('equipe alterada antes da operação vira conflito sem escrita',async()=>{const f=rosterFixture();f.job.expected_techs=['Outro','Teste A'];const result=await syncWeeklyRoster(f.tools,f.refresh,f.db,rosterTestId);assert.equal(result.rosterConflicts.length,1);assert.equal(f.writes.length,0);assert.deepEqual(f.states,['conflict']);});
+test('lease ausente mantém fila e não acessa Google',async()=>{let google=0;const result=await runRosterImmediate(rosterTestId,{db:async()=>[],canEdit:async()=>{google++;return true;}});assert.equal(result.state,'pending');assert.equal(google,0);});
+test('modo probe verifica acesso sem executar alterações',async()=>{let runs=0,reads=0,finished;const result=await runRosterImmediate(rosterTestId,{db:async(path,opts)=>{if(path.startsWith('rpc/')){finished=JSON.parse(opts.body);return true;}return [{mode:'probe'}]},canEdit:async()=>true,request:async()=>{reads++;return {}},run:async()=>{runs++;throw Error('não pode executar')},leaseId:()=>rosterTestId});assert.equal(result.state,'pending');assert.equal(runs,0);assert.equal(reads,1);assert.equal(finished.p_status,'probe_ok');});
+test('sem autorização central a solicitação permanece pendente',async()=>{let finished;const result=await runRosterImmediate(rosterTestId,{db:async(path,opts)=>{if(path.startsWith('rpc/')){finished=JSON.parse(opts.body);return true;}return [{mode:'active'}]},canEdit:async()=>false,run:async()=>assert.fail('escrita proibida')});assert.equal(result.state,'pending');assert.equal(finished.p_status,'error');});
+test('adapter rejeita fonte e aba fora do escopo, permite leitura de fórmulas',async()=>{let calls=[];const a=rosterAdapter(async(s,o)=>{calls.push([s,o]);return {};});await assert.rejects(a.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id:'outro',requests:[]}));await assert.rejects(a.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id:rosterSheetId,requests:[{updateCells:{start:{sheetId:123},rows:[]}}]}));await a.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id:rosterSheetId,sheet_name:'Programadas Instrumentação BV',range:'M3:M4',value_render_option:'FORMULA'});assert.ok(calls[0][0].endsWith('FORMULA'));});
+
+test('exclusão elimina apenas HH do técnico e reabre OS sem outras horas',()=>{
+ const row=(other=false)=>['9001','Teste','Segunda','TAG',2,'SIM','07:00','08:00','01:00',other?'08:00':'',other?'09:00':'',other?'01:00':'00:00'];
+ const start={formattedValue:'07:00',userEnteredValue:{numberValue:7/24},note:'original'},end={formattedValue:'08:00',userEnteredValue:{numberValue:8/24}};
+ const status={formattedValue:'SIM',userEnteredValue:{stringValue:'SIM'},dataValidation:{condition:{type:'ONE_OF_LIST',values:[{userEnteredValue:'SIM'},{userEnteredValue:'NÃO'}]}}};
+ const p=planRosterRemoval({sheetId:0,first:6,old:0,names:['Teste A','Teste B'],rows:[row(),row(true)],oldCells:[[start,end],[start,end]],statusCells:[[status],[status]],planned:true,jobId:rosterTestId});
+ assert.deepEqual(p.changed,[3,4]);assert.deepEqual(p.reset,[3]);assert.equal(p.requests.length,3);
+ assert.equal(p.requests[0].updateCells.rows[0].values[0].userEnteredValue,undefined);
+ assert.ok(p.requests[0].updateCells.rows[0].values[0].note.includes('original'));
+ assert.equal(p.requests[1].updateCells.rows[0].values[0].userEnteredValue.stringValue,'NÃO');
+ assert.equal(p.requests[2].updateCells.range.startColumnIndex,6);
+});
+test('exclusão rejeita leitura incompleta ou horas protegidas por fórmula',()=>{
+ const input={sheetId:0,first:6,old:0,names:['Teste A'],rows:[['1','Teste','','',1,'SIM','07:00','08:00','01:00']],oldCells:[[]],statusCells:[],planned:true,jobId:rosterTestId};
+ assert.throws(()=>planRosterRemoval(input));
+ input.oldCells=[[{formattedValue:'07:00',userEnteredValue:{formulaValue:'=A1'}},{formattedValue:'08:00',userEnteredValue:{numberValue:8/24}}]];
+ assert.throws(()=>planRosterRemoval(input));
+});

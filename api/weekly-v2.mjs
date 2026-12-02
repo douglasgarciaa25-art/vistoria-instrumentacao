@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import '../weekly-v2-core.js';
 import fastSyncHandler from './weekly-fast-sync.mjs';
+import {runRosterImmediate} from '../weekly-roster-server.mjs';
 const C=globalThis.VistoriaWeeklyCore;
 const roster={'edriel':['A','Eletricista'],'lawander':['A','Instrumentista'],'cristiano':['B','Eletricista'],'aley':['B','Instrumentista'],'jhonatas':['C','Eletricista'],'romulo':['C','Instrumentista'],'elies':['D','Eletricista'],'joao lucas':['D','Instrumentista']};
 const clean=(v,n=500)=>String(v??'').trim().slice(0,n);
@@ -9,7 +10,7 @@ const normalized=v=>clean(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toL
 const eq=v=>encodeURIComponent(String(v));
 const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 async function pageAll(db,path){const out=[];for(let i=0;i<20;i++){const page=await db(path+'&limit=500&offset='+(i*500));if(!Array.isArray(page))throw Error('Resposta inválida');out.push(...page);if(page.length<500)return out;}throw Error('Semana acima do limite de consulta');}
-export function makeHandler({auth=approvedMember,db=teamDb}={}){
+export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate}={}){
  return async function handler(req,res){
   res.setHeader('Cache-Control','no-store');const reply=(s,b)=>res.status(s).json(b);
   try{
@@ -33,7 +34,8 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
     if(operation!=='remove'&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(new_name)||names.some(x=>key(x.replace(/^\[INATIVO\] /,''))===key(new_name))))return reply(400,{error:'Nome inválido ou já existe na equipe/histórico.'});
     if(operation!=='remove'&&names.length>=40)return reply(409,{error:'Limite de colunas atingido.'});
     try{await db('vistoria_weekly_roster_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,planned,week,operation,old_name:operation==='add'?'':old_name,new_name:operation==='remove'?'':new_name,expected_techs:names,actor:member.google_subject})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Há uma alteração de equipe ou apontamento em andamento. Confira os envios.'});throw e;}
-    return reply(200,{ok:true,state:'pending'});
+    const result=await rosterSync(b.id,{db});
+    return reply(200,{ok:true,state:result.state});
    }
    // Direct spreadsheet workflow, deliberately isolated from the old turn-control model.
    if(req.method==='GET'||['direct-bind','direct-log'].includes(req.body?.action)){
