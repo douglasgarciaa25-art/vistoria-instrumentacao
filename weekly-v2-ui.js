@@ -127,7 +127,7 @@
   const block=$('wdNativeManager'),summary=$('wdSummary'),charts=$('wdChart');
   if(!member?.admin){block.hidden=true;summary.hidden=false;charts.hidden=false;return false;}
   block.hidden=false;summary.hidden=true;charts.hidden=true;
-  const m=direct?.groups?.find(g=>g.unit===unit&&g.planned)?.manager;
+  const group=direct?.groups?.find(g=>g.unit===unit&&g.planned);const m=C.activeManager(group?.manager,group?.active_techs||group?.techs);
   if(!m||!Array.isArray(m.metrics)||m.metrics.length!==10){block.innerHTML='<p class="muted">Painel da planilha ainda indisponível. Atualize após a próxima leitura da origem.</p>';return true;}
   const dayTable=(part,title)=>!part?.rows?.length?'':'<h4>'+esc(title)+'</h4><div class="wd-manager-table"><table><thead><tr><th>Dia</th>'+part.names.map(n=>'<th>'+esc(n)+'</th>').join('')+'</tr></thead><tbody>'+part.rows.map(r=>'<tr><th>'+esc(r.day)+'</th>'+r.cells.map(c=>'<td'+(/^#[0-9a-f]{6}$/i.test(c.color||'')?' style="background-color:'+c.color+'"':'')+'>'+esc(c.value||'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   const hh=v=>{const a=String(v||'').match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);if(a)return Number(a[1])*60+Number(a[2])+Number(a[3]||0)/60;const n=Number(String(v||'').replace(',','.'));return Number.isFinite(n)?n*60:0;};
