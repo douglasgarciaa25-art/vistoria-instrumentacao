@@ -75,6 +75,25 @@ export function planRosterRemoval({sheetId,first,old,names,rows,oldCells,statusC
  return {requests,changed,reset};
 }
 
+// One job covers both tabs of a single area; never copy hours or OS between tabs.
+export function pairedRosterTargets(groups,unit,planned,operation,oldName,newName){
+ const key=x=>String(x??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ return [planned,!planned].map(p=>{
+  const g=groups.find(x=>x.unit===unit&&x.planned===p),names=g?.techs;
+  if(!Array.isArray(names)||!names.length||names.some(n=>typeof n!=='string'))throw Error('As duas abas da área precisam estar disponíveis.');
+  const active=names.filter(n=>!n.startsWith('[INATIVO] '));
+  const old=active.find(n=>key(n)===key(oldName)),fresh=active.find(n=>key(n)===key(newName));
+  const archived=names.some(n=>n.startsWith('[INATIVO] ')&&key(n.slice(10))===key(newName));
+  let op=operation;
+  if(operation==='remove'&&!old)op='noop';
+  if(operation==='add'&&fresh)op='noop';
+  if(operation==='replace'&&!old)op=fresh?'noop':'add';
+  if(operation==='replace'&&old&&fresh)throw Error('Novo técnico já ativo na outra aba; revise a substituição.');
+  if(['add','replace'].includes(op)&&(archived||names.length>=40))throw Error('Nome arquivado ou limite atingido na outra aba.');
+  return {planned:p,operation:op,old_name:old||'',new_name:newName||'',expected_techs:names};
+ });
+}
+
 // Restricted to the four original instrumentation tabs. Preserves historical hours in audit notes.
 export async function syncWeeklyRoster(tools,refresh,db,jobId){
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',project_id='qwfsvyqyxpraulmwkfdb';
@@ -88,18 +107,38 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
   let writeAttempted=false;
   try{
    if(!['add','remove','replace'].includes(j.operation))throw Error('Operação inválida');
-   const [id,name]=specs[j.unit]?.[String(j.planned)]||[];if(id===undefined)throw Error('Aba inválida');
    if((await db('vistoria_weekly_direct_jobs?unit=eq.'+encodeURIComponent(j.unit)+'&state=eq.pending&select=id&limit=1')).length)continue;
+   const pair=Array.isArray(j.expected_techs)&&j.expected_techs.length===2&&j.expected_techs.every(t=>t&&typeof t==='object'&&!Array.isArray(t));
+   const targets=pair?j.expected_techs:[{planned:j.planned,operation:j.operation,old_name:j.old_name,new_name:j.new_name,expected_techs:j.expected_techs}];
+   if(pair&&(targets[0].planned!==j.planned||targets[1].planned!==!j.planned||targets[0].operation!==j.operation))throw Error('Escopo de equipe inválido');
+   const plans=[];
+   for(const target of targets){
+    if(typeof target.planned!=='boolean'||!['add','remove','replace','noop'].includes(target.operation)||!Array.isArray(target.expected_techs)||target.expected_techs.some(n=>typeof n!=='string'))throw Error('Aba ou equipe inválida');
+    plans.push(await prepare({...j,...target,id:j.id,unit:j.unit}));
+   }
+   for(const plan of plans)await plan.preflight();
+   const requests=plans.flatMap(p=>p.requests);
+   if(requests.length){writeAttempted=true;await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
+   for(const plan of plans)await plan.verify();
+   await refresh(tools);const removed=plans.reduce((n,p)=>n+p.removed,0),reset=plans.reduce((n,p)=>n+p.reset,0);
+   await finish(j,'synced',j.operation==='remove'?'Equipe removida; '+removed+' apontamentos retirados, '+reset+' OS reabertas; auditoria preservada'+(pair?' · Programadas e Corretivas':''):'Equipe confirmada na planilha; históricos preservados'+(pair?' · Programadas e Corretivas':''));
+   result.rosterSynced++;
+  }catch(e){const msg=String(e.message||e).slice(0,300);if(writeAttempted||/timeout|abort|429|temporarily|5\d\d|rate limit|fetch failed|Google Planilhas: (401|403)|Banco indisponível|Falha no banco|Registro mudou/i.test(msg))throw e;await finish(j,'conflict',msg);result.rosterConflicts.push({unit:j.unit,reason:msg});}
+ }
+ return result;
+ async function prepare(j){
+   const [id,name]=specs[j.unit]?.[String(j.planned)]||[];if(id===undefined)throw Error('Aba inválida');
    const m=await meta(),sheet=m.sheets.find(s=>s.properties.sheetId===id),p=sheet?.properties;if(p?.title!==name)throw Error('Aba original alterada');
    const first=j.planned?6:5,readHeader=async()=>{const r=(await values(name,'A2:'+col(p.gridProperties.columnCount-1+0)+'2'))[0]||[];return r;},h=await readHeader();
    const parse=h=>{const t=h.findIndex((v,i)=>i>=first&&str(v)==='Total');if(t<=first||(t-first)%3)throw Error('Estrutura de HH não reconhecida');return {t,names:Array.from({length:(t-first)/3},(_,i)=>str(h[first+i*3]))}};
    const {t,names}=parse(h),expected=j.expected_techs;if(!Array.isArray(expected)||expected.length<1||expected.length>40)throw Error('Equipe de origem inválida');
+   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+   if(j.operation==='noop'){if(!equal(names,expected))throw Error('Equipe da outra aba mudou. Atualize antes de tentar novamente.');return {requests:[],removed:0,reset:0,preflight:async()=>{if(!equal(parse(await readHeader()).names,expected))throw Error('Equipe da outra aba mudou');},verify:async()=>{if(!equal(parse(await readHeader()).names,expected))throw Error('Equipe da outra aba mudou');}};}
    const old=expected.indexOf(j.old_name),fresh=str(j.new_name),archive='[INATIVO] '+j.old_name;
    if(['remove','replace'].includes(j.operation)&&(old<0||!j.old_name||j.old_name.startsWith('[INATIVO] ')))throw Error('Técnico de origem inválido');
    if(['add','replace'].includes(j.operation)&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(fresh)||expected.some(x=>norm(x.replace(/^\[INATIVO\] /,''))===norm(fresh))))throw Error('Nome inválido ou já existente (inclusive histórico)');
    const desired=expected.slice();if(j.operation!=='add')desired[old]=archive;if(j.operation!=='remove')desired.push(fresh);
-   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-   if(equal(names,desired)){if(j.operation==='remove'){const c=first+old*3,live=await values(name,col(c)+'3:'+col(c+1)+p.gridProperties.rowCount);if(live.some(r=>r.some(v=>str(v))))throw Error('Cadastro já arquivado com horas restantes; revisão necessária');}await refresh(tools);await finish(j,'synced','Equipe confirmada na planilha');result.rosterSynced++;continue;}
+   if(equal(names,desired)){if(j.operation==='remove'){const c=first+old*3,live=await values(name,col(c)+'3:'+col(c+1)+p.gridProperties.rowCount);if(live.some(r=>r.some(v=>str(v))))throw Error('Cadastro já arquivado com horas restantes; revisão necessária');}return {requests:[],removed:0,reset:0,preflight:async()=>{},verify:async()=>{if(!equal(parse(await readHeader()).names,desired))throw Error('Equipe mudou após confirmação');}};}
    if(!equal(names,expected))throw Error('Equipe alterada na planilha. Atualize antes de tentar novamente.');
    const prepared=await values(name,col(t)+'3:'+col(t)+p.gridProperties.rowCount,true);
    const count=prepared.length;if(!count||count>5000||prepared.some((r,i)=>{const f=str(r[0]);if(!f)return true;const cols=expected.map((_,k)=>col(first+2+k*3)+(i+3));return f.replace(/\s/g,'').toUpperCase()!=='=SUM('+cols.join(';')+')';}))throw Error('Fórmulas do Total não seguem o padrão validado; nenhuma alteração realizada.');
@@ -129,16 +168,14 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
     if(j.planned){const day=h.findIndex((v,i)=>i>t&&str(v)==='Dias');if(day<=t+1)throw Error('Matriz de utilização não encontrada');const d=day+3,dayCol=col(d+1),hh=col(t+2);requests.push(insert(d,1),paste(1,7,d-1,d,1,7,d,d+1,'PASTE_FORMAT'),write(1,d,'='+col(t)+'2'),repeat(2,7,d,d+1,'=SUMIF($C$3:$C$'+end+';$'+dayCol+'3;$'+hh+'$3:$'+hh+'$'+end+')'),format(2,7,d,d+1,'TIME','[h]:mm'));const rule=sheet.conditionalFormats?.find(r=>r.gradientRule&&r.ranges?.some(x=>x.startColumnIndex<=day-1&&x.endColumnIndex>day-1&&x.startRowIndex===2));if(rule)requests.push({addConditionalFormatRule:{rule:{ranges:[rg(2,7,d,d+1)],gradientRule:rule.gradientRule},index:0}});}
    }
    // Re-read before committing; reject concurrent edits instead of overwriting them.
-   if(!equal(parse(await readHeader()).names,expected))throw Error('Cabeçalho mudou durante a conferência');
+   const preflight=async()=>{if(!equal(parse(await readHeader()).names,expected))throw Error('Cabeçalho mudou durante a conferência');
    if(removal&&!equal(await readRemoval(),removalInputs))throw Error('Horários ou status mudaram durante a conferência');
-   writeAttempted=true;
-   await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});
+   };
+   const verify=async()=>{
    const m2=await meta(),p2=m2.sheets.find(s=>s.properties.sheetId===id).properties,h2=(await values(name,'A2:'+col(p2.gridProperties.columnCount-1)+'2'))[0]||[],l2=parse(h2);
    if(!equal(l2.names,desired))throw Error('Cabeçalho pós-escrita divergiu; revisar manualmente');
    if(j.operation!=='remove'){const f=(await values(name,col(l2.t)+'3:'+col(l2.t)+'3',true))[0]?.[0];if(!str(f).includes(col(l2.t-1)+'3'))throw Error('Total pós-escrita não inclui novo técnico');}
    if(removal){const check=await readRemoval();for(const row of removal.changed){const pair=check.oldCells[row-3]||[];if(pair.some(c=>c.userEnteredValue&&Object.keys(c.userEnteredValue).length)||!['','0','00:00','0:00','00:00:00','0:00:00'].includes(str(check.rows[row-3]?.[first+old*3+2])))throw Error('Horários ou HH não foram eliminados');}for(const row of removal.reset){if(str(check.statusCells[row-3]?.[0]?.formattedValue).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()!=='NAO')throw Error('Status NÃO não confirmado');}}
-   await refresh(tools);await finish(j,'synced',removal?'Equipe removida; '+removal.changed.length+' apontamentos retirados, '+removal.reset.length+' OS reabertas; auditoria preservada':'Equipe confirmada na planilha; históricos preservados');result.rosterSynced++;
-  }catch(e){const msg=String(e.message||e).slice(0,300);if(writeAttempted||/timeout|abort|429|temporarily|5\d\d|rate limit|fetch failed|Google Planilhas: (401|403)|Banco indisponível|Falha no banco|Registro mudou/i.test(msg))throw e;await finish(j,'conflict',msg);result.rosterConflicts.push({unit:j.unit,reason:msg});}
+   };return {requests,preflight,verify,removed:removal?.changed.length||0,reset:removal?.reset.length||0};
  }
- return result;
 }
