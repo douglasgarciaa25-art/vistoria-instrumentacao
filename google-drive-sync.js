@@ -1373,6 +1373,23 @@
       const adminPanel=document.createElement('details');adminPanel.className='cloud-disclosure cloud-admin-panel';const adminTitle=document.createElement('summary');adminTitle.textContent='Administração de usuários';adminPanel.append(adminTitle);adminPanel.open=adminPanelOpen;adminPanel.addEventListener('toggle',()=>{if(adminPanel.isConnected)adminPanelOpen=adminPanel.open});box.append(adminPanel);const authorize=document.createElement('button');authorize.type='button';authorize.textContent='Autorizar Google Drive da equipe';
       authorize.onclick=async()=>{try{const r=await fetch('/api/team-drive-authorize',{method:'POST',headers:{Authorization:'Bearer '+accessToken}});const d=await r.json();if(!r.ok)throw Error(d.error);location.assign(d.url)}catch(e){status.textContent=e.message}};
       adminPanel.append(authorize);
+      const weeklyAccess=document.createElement('button');weeklyAccess.type='button';weeklyAccess.textContent='Autorizar / verificar planilha de apontamentos';adminPanel.append(weeklyAccess);
+      const weeklyStatus=document.createElement('p');weeklyStatus.setAttribute('role','status');adminPanel.append(weeklyStatus);
+      const checkWeekly=async()=>{const r=await fetch('/api/team-drive-authorize?weekly=1',{method:'POST',cache:'no-store',headers:{Authorization:'Bearer '+accessToken}});const d=await r.json();if(!r.ok)throw Error(d.error||'Verificação indisponível');return d;};
+      weeklyAccess.onclick=async()=>{weeklyAccess.disabled=true;try{
+        const d=await checkWeekly();weeklyStatus.textContent=d.detail;
+        if(d.authorized)return;
+        if(!d.picker){weeklyStatus.textContent+=' Google Picker ainda precisa ser configurado pela administração.';return;}
+        if(!window.gapi){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://apis.google.com/js/api.js';script.onload=resolve;script.onerror=()=>reject(Error('Google Picker indisponível'));document.head.append(script);});}
+        await new Promise((resolve,reject)=>window.gapi.load('picker',{callback:resolve,onerror:()=>reject(Error('Google Picker indisponível')),timeout:10000,ontimeout:()=>reject(Error('Tempo limite do Google Picker'))}));
+        const p=window.google.picker,view=new p.DocsView(p.ViewId.SPREADSHEETS).setMode(p.DocsViewMode.LIST);
+        new p.PickerBuilder().addView(view).setOAuthToken(accessToken).setDeveloperKey(d.picker.developerKey).setAppId(d.picker.appId).setOrigin(location.origin).setTitle('Selecione Apontamento Semanal BV-27/26').setCallback(async response=>{
+          if(response.action!==p.Action.PICKED)return;
+          if(response.docs?.[0]?.id!==d.spreadsheetId){weeklyStatus.textContent='Selecione somente a planilha oficial de apontamentos.';return;}
+          try{const result=await checkWeekly();weeklyStatus.textContent=result.detail;}catch(e){weeklyStatus.textContent=e.message;}
+        }).build().setVisible(true);
+      }catch(e){weeklyStatus.textContent=e.message;}finally{weeklyAccess.disabled=false;}};
+
       const addUser=document.createElement('button');addUser.type='button';addUser.textContent='+ Adicionar usuário';adminPanel.append(addUser);
       const inviteForm=document.createElement('form');inviteForm.hidden=true;inviteForm.className='cloud-member-row';adminPanel.append(inviteForm);
       const emailLabel=document.createElement('label');emailLabel.textContent='E-mail da conta Google';const emailInput=document.createElement('input');emailInput.type='email';emailInput.required=true;emailInput.maxLength=254;emailInput.autocomplete='off';emailInput.placeholder='tecnico@exemplo.com';emailLabel.append(emailInput);inviteForm.append(emailLabel);
