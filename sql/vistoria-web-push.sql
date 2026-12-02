@@ -12,11 +12,11 @@ create table if not exists public.vistoria_push_outbox (
 );
 alter table public.vistoria_push_subscriptions enable row level security;
 alter table public.vistoria_push_outbox enable row level security;
-revoke all on public.vistoria_push_subscriptions,public.vistoria_push_outbox from anon,authenticated;
+revoke all on public.vistoria_push_subscriptions,public.vistoria_push_outbox from public,anon,authenticated;
 grant select,insert,update,delete on public.vistoria_push_subscriptions,public.vistoria_push_outbox to service_role;
 create index if not exists vistoria_push_due_idx on public.vistoria_push_outbox(next_attempt) where sent_at is null;
 create or replace function public.vistoria_enqueue_push() returns trigger
-language plpgsql security definer set search_path = public, pg_temp as $$
+language plpgsql security invoker set search_path = '' as $$
 begin
  if new.deleted_at is null then
   insert into public.vistoria_push_outbox(report_id,endpoint_hash,owner_subject)
@@ -32,11 +32,12 @@ drop trigger if exists vistoria_enqueue_push_new on public.vistoria_report_index
 create trigger vistoria_enqueue_push_new after insert on public.vistoria_report_index for each row execute function public.vistoria_enqueue_push();
 create or replace function public.vistoria_claim_push(p_report_id text default null)
 returns table(report_id text, endpoint_hash text, owner_subject text, attempts integer, subscription jsonb)
-language sql security definer set search_path = public, pg_temp as $$
+language sql security invoker set search_path = '' as $$
  with selected as (
   select o.report_id,o.endpoint_hash from public.vistoria_push_outbox o
   join public.vistoria_push_subscriptions s on s.endpoint_hash=o.endpoint_hash and s.owner_subject=o.owner_subject
   join public.vistoria_members m on m.google_subject::text=o.owner_subject and m.status='approved'
+  join public.vistoria_report_index ri on ri.report_id::text=o.report_id and ri.deleted_at is null and ri.purged_at is null
   where o.sent_at is null and o.attempts<5 and o.next_attempt<=now() and o.created_at>now()-interval '48 hours'
     and (p_report_id is null or o.report_id=p_report_id)
   order by o.created_at limit 25 for update of o skip locked

@@ -36,3 +36,6 @@ test('toque com edição aberta mantém a janela e envia a identificação',asyn
  await f.fire('notificationclick',{notification:{tag:'vistoria-new-qa-2',data:{reportId:'qa-2'},close(){}}});
  assert.equal(focused,1);assert.equal(messages[0].reportId,'qa-2');assert.equal(f.opened.length,0);
 });
+
+ test('push utiliza a função existente e respeita o limite Hobby',()=>{const v=JSON.parse(readFileSync(new URL('./vercel.json',import.meta.url),'utf8'));assert.equal(v.builds.filter(b=>b.use==='@vercel/node').length,12);assert.equal(v.routes.find(r=>r.src==='/api/team-push').dest,'/api/team-events.mjs?push=1');assert.match(readFileSync(new URL('./api/team-events.mjs',import.meta.url),'utf8'),/req\.query\?\.push==='1'/);});
+ test('link de notificação exige sessão e preserva edição',()=>{const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.match(ui,/VISTORIA_NOTIFICATION_OPEN/);assert.match(ui,/notificationTarget\(notified\)/);assert.match(ui,/const state=await teamState\(id\)/);assert.match(ui,/Salvar a edição atual antes de abrir a nova vistoria/);});

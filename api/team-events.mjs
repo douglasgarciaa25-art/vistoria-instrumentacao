@@ -55,4 +55,4 @@ export async function serveTeamEvents(req,res,{authorize=approvedMember,Socket=g
   deadline=setTimeout(finish,limit);
  });
 }
-export default function handler(req,res){return serveTeamEvents(req,res)}
+export default async function handler(req,res){if(req.query?.push==='1'){const {default:push}=await import('./team-push.mjs');return push(req,res);}return serveTeamEvents(req,res)}

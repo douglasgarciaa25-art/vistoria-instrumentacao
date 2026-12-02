@@ -1507,7 +1507,32 @@
     setInterval(()=>{if(document.visibilityState==='visible'&&validToken()&&navigator.onLine!==false){void connectTeamLive();if(!teamRunning&&teamSyncTimer===null&&(!teamLive?.isReady()||Date.now()-lastTeamPoll>=30000)){lastTeamPoll=Date.now();void syncTeam();}}else stopTeamLive();},TEAM_SYNC_INTERVAL);
     void connectTeamLive();
     document.addEventListener('vistoria-saved',()=>{if(validToken())scheduleTeamSync(500);if('serviceWorker' in navigator)navigator.serviceWorker.ready.then(reg=>reg.sync?.register('vistoria-resume')).catch(()=>{});});
-    navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type==='VISTORIA_RESUME')resume();});
+    // Link de notificação só abre após confirmar acesso e existência no servidor.
+    function notificationTarget(id){
+      if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(id))return;
+      const host=$('gdrive-new-notice-feed');if(!host)return;
+      const existing=Array.from(host.children).find(el=>el.dataset.notificationReport===id);if(existing)return;
+      const row=document.createElement('div');row.dataset.notificationReport=id;row.style.cssText='background:#eff6ff;color:#1e3a8a;border:1px solid #93c5fd;border-radius:8px;padding:12px;margin:6px 0;pointer-events:auto;';
+      const label=document.createElement('p');label.textContent='Nova vistoria recebida. Abra para consultar.';
+      const open=document.createElement('button');open.type='button';open.textContent='Abrir vistoria';
+      const close=document.createElement('button');close.type='button';close.className='secondary';close.textContent='Dispensar';close.onclick=()=>row.remove();
+      open.onclick=async()=>{open.disabled=true;try{
+        await ensureGoogleSession();const token=accessToken;const {member}=await teamRequest();
+        if(member?.status!=='approved')throw Error('Acesso à equipe não aprovado.');
+        const state=await teamState(id);if(state.report_id!==id||state.deleted_at||state.purged_at)throw Error('Vistoria indisponível.');
+        if(teamRunning)throw Error('Sincronização em andamento. Toque novamente após concluir.');
+        await syncTeam(true);
+        if(!validToken()||accessToken!==token||queueMember?.google_subject!==member.google_subject)throw Error('Conta alterada.');
+        const local=(await reports()).find(r=>r.id===id);
+        if(!local)throw Error('Vistoria ainda não recebida. Tente novamente.');
+        if(historyBusy||busy||!historyReady)throw Error('Conclua a operação atual antes de abrir.');
+        if(activeReportId&&activeReportId!==id&&!confirm('Salvar a edição atual antes de abrir a nova vistoria?'))return;
+        await guarded(async()=>{await persistCurrent();if(!validToken()||accessToken!==token||queueMember?.google_subject!==member.google_subject)throw Error('Conta alterada.');const current=await idbReq(db.transaction('reports').objectStore('reports').get(id));if(!current)throw Error('Vistoria indisponível.');reset();activeReportId=id;fill(current.document);await persistCurrent();document.dispatchEvent(new CustomEvent('vistoria-review-opened',{detail:{reportId:id}}));document.querySelector('[data-view="review"]')?.click();row.remove();});
+      }catch(e){label.textContent=e.message||'Não foi possível abrir a vistoria.';}finally{open.disabled=false;}};
+      row.append(label,open,close);host.prepend(row);
+    }
+    navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type==='VISTORIA_RESUME')resume();if(event.data?.type==='VISTORIA_NOTIFICATION_OPEN')notificationTarget(event.data.reportId);});
+    const notified=new URLSearchParams(location.search).get('vistoria');if(notified){notificationTarget(notified);const url=new URL(location.href);url.searchParams.delete('vistoria');history.replaceState(history.state,'',url.href);}
     if(typeof window.download==='function') {
       const original=window.download;
       window.download=function(blob,name){const result=original.apply(this,arguments);if(/\.pdf$/i.test(String(name)))void savePdf(blob,name);return result;};

@@ -18,7 +18,7 @@ export function config(env=process.env){
 }
 export async function sendNotification(subscription,payload,{vapid=config(),send=webpush.sendNotification.bind(webpush)}={}){
  if(!vapid)throw Error('Push não configurado');
- return send(validateSubscription(subscription),JSON.stringify(payload),{vapidDetails:vapid,TTL:86400,urgency:'normal',timeout:5000});
+ return send(validateSubscription(subscription),JSON.stringify(payload),{vapidDetails:vapid,TTL:86400,urgency:'normal',timeout:5000,...(payload.reportId?{topic:createHash('sha256').update(payload.reportId).digest('base64url').slice(0,32)}:{})});
 }
 export async function drainPush(reportId=null,{db=teamDb,send=sendNotification,vapid=config()}={}){
  if(!vapid)return {sent:0,configured:false};
