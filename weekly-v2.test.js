@@ -135,7 +135,7 @@ test('consulta DW de equipe usa máscara válida sem espaços e erro 400 indica 
  const bad=rosterAdapter(async()=>{throw Error('Google Planilhas: 400');});
  await assert.rejects(bad.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id:rosterSheetId,ranges:["'Corretivas Instrumentação DW'!O3:P57"]}),/400 · leitura de células/);
 });
-test('botão de confirmar semana volta a ficar disponível após operação da equipe',async()=>{
+test('controle da equipe não exige confirmação manual da semana',async()=>{
  const {readFileSync}=await import('node:fs');
  const source=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
  assert.ok(source.includes("finally{directBusy=false;const blocked=(direct?.rosterBusy||[]).includes($('wdUnit').value);$('wdTeamSave').disabled=blocked;$('wdBind').disabled=blocked;}"));
@@ -187,3 +187,5 @@ test('retomada da equipe pula unidade com apontamento pendente e processa a pró
  let id;const result=await retryPendingRoster(db,async(tools,refresh,d,job)=>{assert.equal(d,db);id=job;return {rosterSynced:1,rosterConflicts:[]};});
  assert.equal(id,'second');assert.equal(result.rosterSynced,1);
 });
+
+test('semana corrente é determinada no horário de Brasília, sem confirmação manual',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');assert.equal(currentProgrammingWeek(new Date('2026-12-07T02:59:59Z')),'2026-11-30');assert.equal(currentProgrammingWeek(new Date('2026-12-07T03:00:00Z')),'2026-12-07');const {readFileSync}=await import('node:fs');const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.ok(ui.includes("$('wdBind').hidden=true;"));assert.ok(ui.includes('signature:direct.signatures[g.unit]'));});
