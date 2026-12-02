@@ -1,10 +1,22 @@
 import {createHmac,randomBytes} from 'node:crypto';
-import {approvedMember} from '../team-auth.mjs';
+import {approvedMember,teamDb} from '../team-auth.mjs';
+import {weeklyGoogleCanEdit,weeklyGoogleRequest} from '../team-drive.mjs';
+const WEEKLY_ID='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
+export async function weeklyFileAccess(member,{db=teamDb,canEdit=weeklyGoogleCanEdit,request=weeklyGoogleRequest,env=process.env}={}){
+ if(member?.role!=='admin')return {code:403,body:{error:'Somente administrador'}};
+ const config=(await db('vistoria_drive_config?id=eq.1&select=owner_subject'))?.[0];
+ if(!config||config.owner_subject!==member.google_subject)return {code:403,body:{error:'Use a conta proprietária da conexão central da equipe.'}};
+ const pickerKey=env.VISTORIA_GOOGLE_PICKER_KEY||'',appId=env.VISTORIA_GOOGLE_PROJECT_NUMBER||'';
+ const base={spreadsheetId:WEEKLY_ID,picker:pickerKey&&/^\d+$/.test(appId)?{developerKey:pickerKey,appId}:null};
+ try{if(!await canEdit())return {code:200,body:{...base,authorized:false,detail:'A conta central não tem permissão de edição.'}};const sheet=await request('?fields=spreadsheetId');if(sheet?.spreadsheetId!==WEEKLY_ID)throw Error('Planilha divergente');return {code:200,body:{...base,authorized:true,detail:'Leitura da planilha e permissão de edição verificadas. Nenhum apontamento alterado.'}};}catch(e){const msg=String(e?.message||'');return {code:200,body:{...base,authorized:false,detail:/404/.test(msg)?'A planilha ainda não foi autorizada para o aplicativo (404).':/403/.test(msg)?'Acesso negado à planilha (403).':'Não foi possível confirmar a conexão central.'}};}
+}
+
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  if(req.method!=='POST')return res.status(405).json({error:'Método inválido'});
  try{
  const member=await approvedMember(req);
+ if(req.query?.weekly==='1'){const result=await weeklyFileAccess(member);return res.status(result.code).json(result.body);}
  const personal=req.query?.personal==='1';
  if(!member||(!personal&&member.role!=='admin'))return res.status(403).json({error:'Somente administrador'});
  const secret=process.env.vistoria_drive_client_secret||process.env.VISTORIA_DRIVE_CLIENT_SECRET;
