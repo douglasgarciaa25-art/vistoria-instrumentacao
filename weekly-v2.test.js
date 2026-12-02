@@ -148,3 +148,18 @@ test('rejeição 400 atômica finaliza como conflito, falha após escrita preser
  await assert.rejects(syncWeeklyRoster(written.tools,async()=>{throw Error('Google Planilhas: 400');},written.db,rosterTestId));
  assert.deepEqual(written.states,[]);
 });
+
+test('erro 400 em leitura combinada da DW repete somente leituras individuais, preservando notas e validações',async()=>{
+ const ranges=["'Programadas Instrumentação DW'!J3:K57","'Programadas Instrumentação DW'!F3:F57"],calls=[];
+ const a=rosterAdapter(async(s,o)=>{
+  const q=new URLSearchParams(s.slice(1)),rs=q.getAll('ranges');calls.push({rs,method:o?.method||'GET'});
+  if(rs.length===2)throw Error('Google Planilhas: 400');
+  const startColumn=rs[0]===ranges[0]?9:5;
+  return {sheets:[{properties:{sheetId:1184093932,title:'Programadas Instrumentação DW'},data:[{startRow:2,startColumn,rowData:[{values:[{note:'auditoria',dataValidation:{condition:{type:'ONE_OF_LIST'}}}]}]}]}]};
+ });
+ const r=await a.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id:rosterSheetId,ranges});
+ assert.deepEqual(calls.map(x=>x.rs),[ranges,[ranges[0]],[ranges[1]]]);
+ assert.ok(calls.every(x=>x.method==='GET'));
+ assert.deepEqual(r.result.sheets[0].data.map(d=>d.startColumn),[9,5]);
+ assert.equal(r.result.sheets[0].data[0].rowData[0].values[0].note,'auditoria');
+});
