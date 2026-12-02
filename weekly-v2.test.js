@@ -12,7 +12,7 @@ const tech={google_subject:'testsubject',email:'test@example.invalid',technician
 test('acesso não aprovado e importação por técnico são bloqueados',async()=>{assert.equal((await invoke(makeHandler({auth:async()=>null}), 'GET')).status,403);assert.equal((await invoke(makeHandler({auth:async()=>tech}), 'POST',{week:w,action:'import',csv:'x'})).status,403)});
 test('apontamento usa identidade autenticada e minutos calculados, não os dados forjados pelo cliente',async()=>{let payload;const db=async(path,opts)=>{if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',roster:{edriel:['A','Eletricista']}}}];if(path.startsWith('rpc/')){payload=JSON.parse(opts.body).p;return {id:payload.id}};throw Error('unexpected')};const r=await invoke(makeHandler({auth:async()=>tech,db}), 'POST',{action:'log',week:w,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',date:w,os:'1',description:'Teste',tag:'FL05-MC4500',shift:'D',specialty:'Instrumentista',start:'19:00',end:'07:00',pause:30,status:'Concluída',technician:'Outra pessoa',minutes:999});assert.equal(r.status,200);assert.equal(payload.technician,'Edriel');assert.equal(payload.shift,'A');assert.equal(payload.specialty,'Eletricista');assert.equal(payload.end_min-payload.start_min-payload.pause_minutes,690);assert.equal(payload.minutes,undefined)});
 
-import {runRosterImmediate,rosterAdapter,syncWeeklyRoster,planRosterRemoval,pairedRosterTargets,planRosterStructure} from './weekly-roster-server.mjs';
+import {runRosterImmediate,rosterAdapter,syncWeeklyRoster,planRosterRemoval,pairedRosterTargets,rosterReconcileTargets,planRosterStructure} from './weekly-roster-server.mjs';
 const rosterTestId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const rosterSheetId='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
 const rosterFixture=()=>{
@@ -162,4 +162,12 @@ test('erro 400 em leitura combinada da DW repete somente leituras individuais, p
  assert.ok(calls.every(x=>x.method==='GET'));
  assert.deepEqual(r.result.sheets[0].data.map(d=>d.startColumn),[9,5]);
  assert.equal(r.result.sheets[0].data[0].rowData[0].values[0].note,'auditoria');
+});
+
+test('reconciliação automática mantém Programadas como referência e corrige apenas Corretivas',()=>{
+ const groups=[{unit:'BV',planned:true,techs:['Roger','Gabriel','Michael']},{unit:'BV',planned:false,techs:['Urias','Roger','Michael','Gabriel']},{unit:'DW',planned:true,techs:['Alenir','Urias','Alexandre']},{unit:'DW',planned:false,techs:['Urias','Alexandre']}];
+ const a=rosterReconcileTargets(groups,'BV');assert.equal(a.operation,'remove');assert.equal(a.old_name,'Urias');assert.equal(a.expected_techs[1].operation,'noop');assert.equal(a.planned,false);
+ const b=rosterReconcileTargets(groups,'DW');assert.equal(b.operation,'add');assert.equal(b.new_name,'Alenir');
+ assert.equal(rosterReconcileTargets([{unit:'BV',planned:true,techs:['Roger','Gabriel']},{unit:'BV',planned:false,techs:['Gabriel','Roger']}],'BV'),null);
+ assert.equal(rosterReconcileTargets([{unit:'BV',planned:true,techs:[]},{unit:'BV',planned:false,techs:['Roger']}],'BV'),null);
 });

@@ -151,6 +151,19 @@ export function planRosterStructure({sheetId,first,old,names,header,formulas,pla
 }
 
 // One job covers both tabs of a single area; never copy hours or OS between tabs.
+// Programadas is the authoritative roster for the area. Reconcile one difference at a time.
+// Never move hours or orders between sheets; use the existing audited roster job.
+export function rosterReconcileTargets(groups,unit){
+ const key=x=>String(x??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const p=groups.find(g=>g.unit===unit&&g.planned===true)?.techs,c=groups.find(g=>g.unit===unit&&g.planned===false)?.techs;
+ if(!Array.isArray(p)||!Array.isArray(c)||!p.length||!c.length||[...p,...c].some(n=>typeof n!=='string'||!key(n)||n.startsWith('[INATIVO] '))||new Set(p.map(key)).size!==p.length||new Set(c.map(key)).size!==c.length)return null;
+ const missing=p.find(n=>!c.some(m=>key(m)===key(n))),extra=c.find(n=>!p.some(m=>key(m)===key(n)));
+ if(!missing&&!extra)return null;
+ const operation=missing?'add':'remove',old_name=missing?'':extra,new_name=missing||'';
+ if(missing&&c.length>=40)return null;
+ return {unit,planned:false,operation,old_name,new_name,expected_techs:[{planned:false,operation,old_name,new_name,expected_techs:c},{planned:true,operation:'noop',old_name:'',new_name:'',expected_techs:p}]};
+}
+
 export function pairedRosterTargets(groups,unit,planned,operation,oldName,newName){
  const key=x=>String(x??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
  return [planned,!planned].map(p=>{
