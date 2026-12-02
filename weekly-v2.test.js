@@ -107,3 +107,18 @@ test('layout compacto: preenchimento principal sem gestão ou históricos, foco 
  assert.match(source,/\.wd-filling>:not\(#wdForm\)\{display:none!important\}/);
  const ids=[...html.matchAll(/id="([^"]+)"/g)].map(x=>x[1]);assert.equal(ids.length,new Set(ids).size);
 });
+
+
+test('painéis BV e DW: mantém todos os dez valores originais mesmo com rótulo final DW alterado',async()=>{
+ const {nativeManager}=await import('./weekly-fast-sync.mjs');
+ const labels=['Total programado HH','Quantidade de ordens programadas','Ordens concluídas','HH Realizado','Não Programado N° Ordens','Não Programado HH','Aderência à programação','Utilização padrão','Disponível padrão','Aderência ao HH Programado'];
+ const fixtures=[['BV',['170,00','32','0','0:00','0','1:00','0,00%','93,92%','181,00','0,00%']],['DW',['124,00','20','0','0:00','0','1:00','0,00%','100,00%','124,00','0,00%']]];
+ for(const [unit,expected] of fixtures){
+  const v=Array.from({length:35},()=>Array(34).fill(''));v[0][22]='Utilização Padrão';v[1][22]='Técnico';v[1][23]='Dias';v[2][23]='SEGUNDA';
+  labels.forEach((l,i)=>{v[7+i*2][22]=unit==='DW'&&i===9?',':l;v[8+i*2][22]=expected[i];});
+  const tools={mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[]}})};
+  const m=await nativeManager(tools,'fixture','Programadas Instrumentação '+unit,v,21);
+  assert.deepEqual(m.metrics.map(x=>x.value),expected);assert.equal(m.metrics[9].label,labels[9]);
+  v[7][22]='rótulo incorreto';assert.equal(await nativeManager(tools,'fixture','Programadas Instrumentação '+unit,v,21),null);
+ }
+});
