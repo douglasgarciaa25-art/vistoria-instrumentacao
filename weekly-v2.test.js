@@ -219,7 +219,7 @@ test('criação a partir do apontamento preserva a vistoria anterior e preenche 
  const fn=src.slice(src.indexOf('async function createVistoriaFromWeekly('),src.indexOf("$('newReport').onclick=createNew"));
  const calls=[],fields=Object.fromEntries(['workOrder','pointWorkOrder','tag','objective','author'].map(id=>[id,{value:'anterior',dispatchEvent(){}}]));
  let fail=false;
- const ctx={notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
+ const ctx={activeReportId:'new-report',weeklyVistoriaReturn:null,updateWeeklyVistoriaReturn(){},notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
  vm.runInNewContext(fn,ctx);
  fail=true;
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger'}),false);
@@ -252,4 +252,18 @@ test('lançamento delegado mantém ator autenticado e rejeita nome inexistente o
  const r=await invoke(handler,'POST',b);assert.equal(r.status,200);assert.equal(job.actor,'testsubject');assert.equal(job.technician,'Roger');
  assert.equal((await invoke(handler,'POST',{...b,technician:'Inexistente'})).status,403);
  assert.equal((await invoke(handler,'POST',{...b,technician:'[INATIVO] Ex'})).status,403);
+});
+
+test('retorno da vistoria vinculada só ocorre para o relatório certo e após conclusão persistida',()=>{
+ const src=readFileSync(new URL('./history.js',import.meta.url),'utf8');
+ const fn=src.slice(src.indexOf('function updateWeeklyVistoriaReturn('),src.indexOf('async function saveAndReturnWeeklyVistoria('));
+ const events=[],button={hidden:false},ctx={activeReportId:'r1',weeklyVistoriaReturn:{reportId:'r1',unit:'DW',week:w,planned:false,os:'123'},document:{querySelectorAll:()=>[button],querySelector:()=>({click:()=>events.push('nav')}),dispatchEvent:e=>events.push(e)},CustomEvent:class{constructor(type,o){this.type=type;this.detail=o.detail}},$:()=>({hidden:false}),vistoriaAllPointsClosed:d=>d.closed,vistoriaHasNewDraft:d=>d.draft};
+ vm.runInNewContext(fn,ctx);
+ ctx.maybeReturnFinalizedWeekly('r2',{meta:{finalizedAt:'stamp'},closed:true});
+ ctx.maybeReturnFinalizedWeekly('r1',{meta:{finalizedAt:'stamp'},closed:false});
+ ctx.maybeReturnFinalizedWeekly('r1',{meta:{finalizedAt:'stamp'},closed:true,draft:true});
+ assert.equal(events.length,0);
+ ctx.maybeReturnFinalizedWeekly('r1',{meta:{finalizedAt:'stamp'},closed:true});
+ assert.equal(events[0].type,'vistoria-weekly-return');assert.equal(events[0].detail.os,'123');assert.equal(events[0].detail.unit,'DW');assert.equal(events[1],'nav');
+ assert.equal(ctx.weeklyVistoriaReturn,null);assert.equal(button.hidden,true);
 });
