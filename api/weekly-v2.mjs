@@ -19,13 +19,31 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
    const source=sheetRef?.payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'?sheetRef.payload:null, candidate=(source?.roster||{})[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
+   if(req.method==='POST'&&req.body?.action==='roster-change'){
+    if(!admin)return reply(403,{error:'Gerenciamento de nomes reservado ao administrador.'});
+    const b=req.body,unit=b.unit,planned=b.planned,operation=b.operation,old_name=clean(b.old_name,120),new_name=clean(b.new_name,80);
+    if(!uuid(String(b.id||''))||!['BV','DW'].includes(unit)||typeof planned!=='boolean'||!['add','remove','replace'].includes(operation))return reply(400,{error:'Solicitação de equipe inválida.'});
+    const previous=(await db('vistoria_weekly_roster_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(previous)return reply(200,{ok:true,state:previous.state});
+    const p=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
+    if(p?.source_id!=='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk')return reply(503,{error:'Planilha correta indisponível.'});
+    const g=p.groups?.find(x=>x.unit===unit&&x.planned===planned),names=g?.techs||[],active=names.filter(x=>x&&!x.startsWith('[INATIVO] '));
+    if(!g||JSON.stringify(names)!==JSON.stringify(b.expected_techs))return reply(409,{error:'Equipe mudou. Atualize a tela.'});
+    if(operation!=='add'&&!active.includes(old_name))return reply(400,{error:'Selecione um técnico ativo.'});
+    const key=x=>normalized(x).replace(/[^a-z0-9]/g,'');
+    if(operation!=='remove'&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(new_name)||names.some(x=>key(x.replace(/^\[INATIVO\] /,''))===key(new_name))))return reply(400,{error:'Nome inválido ou já existe na equipe/histórico.'});
+    if(operation!=='remove'&&names.length>=40)return reply(409,{error:'Limite de colunas atingido.'});
+    try{await db('vistoria_weekly_roster_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,planned,week,operation,old_name:operation==='add'?'':old_name,new_name:operation==='remove'?'':new_name,expected_techs:names,actor:member.google_subject})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Há uma alteração de equipe ou apontamento em andamento. Confira os envios.'});throw e;}
+    return reply(200,{ok:true,state:'pending'});
+   }
    // Direct spreadsheet workflow, deliberately isolated from the old turn-control model.
    if(req.method==='GET'||['direct-bind','direct-log'].includes(req.body?.action)){
     let direct=null;try{
      const rows=await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'), p=rows?.[0]?.original_payload;
      if(p?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'){
       const groups=p.groups||[], bindings=await pageAll(db,'vistoria_weekly_direct_binding?order=unit.asc'), jobs=await pageAll(db,'vistoria_weekly_direct_jobs?week=eq.'+eq(week)+(admin?'':'&actor=eq.'+eq(member.google_subject))+'&order=created_at.desc,id.asc');
-      direct={groups,bindings,jobs,updated_at:rows[0].original_updated_at};
+      const rosterJobs=admin?await pageAll(db,'vistoria_weekly_roster_jobs?order=created_at.desc,id.asc'):[];
+      const rosterBusy=await db('vistoria_weekly_roster_jobs?state=eq.pending&select=unit');
+      direct={groups,bindings,jobs,rosterJobs:rosterJobs.map(({actor,expected_techs,...j})=>j),rosterBusy:(rosterBusy||[]).map(j=>j.unit),updated_at:rows[0].original_updated_at};
      }
     }catch(e){if(req.method==='POST')return reply(503,{error:'Referência direta indisponível. Nenhum lançamento efetuado.'});}
     if(req.method==='GET'){
@@ -39,6 +57,7 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
      const b=req.body,unit=b.unit;if(!['BV','DW'].includes(unit))return reply(400,{error:'Selecione BV ou DW'});
      const signature=C.directSignature(direct.groups,unit);if(!signature)return reply(409,{error:'Programação da área indisponível'});
      const binding=direct.bindings.find(x=>x.unit===unit);
+     if(direct.rosterBusy?.includes(unit))return reply(409,{error:'Equipe em atualização. Aguarde a sincronização.'});
      if(b.action==='direct-bind'){
       if(!admin)return reply(403,{error:'Confirmação reservada ao administrador'});
       if(b.confirm!==true||b.signature!==signature)return reply(409,{error:'A programação mudou. Atualize antes de confirmar a semana.'});
@@ -49,7 +68,7 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
      if(!uuid(String(b.id||''))||typeof b.planned!=='boolean')return reply(400,{error:'Lançamento inválido'});
      const existingJob=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(existingJob)return reply(200,{ok:true,state:existingJob.state});
      const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),name=C.directTechnician(tech,g?.techs||[]);
-     if(!name)return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
+     if(!name||name.startsWith('[INATIVO] '))return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
      let target;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
      if(b.new_corrective===true&&!b.planned){
       const os=clean(b.os,40),description=clean(b.description),tag=clean(b.tag,100),day=clean(b.day,20);
