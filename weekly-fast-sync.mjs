@@ -12,7 +12,8 @@ export async function nativeManager(tools,spreadsheet_id,name,values,total){
  const matrix=(cols,dayCol)=>({names:cols.map(i=>str(values[1]?.[base+i])),rows:values.slice(2,7).map((v,i)=>({day:str(v[base+dayCol]),cells:cols.map(c=>({value:str(v[base+c]),color:color(i+2,c)}))})).filter(r=>r.day)});
  return {source_sheet:name,source_range:weeklyCol(base)+'1:'+weeklyCol(end>day?end:day)+'29',metrics:labels.map((label,i)=>({label,value:str(values[8+i*2]?.[base])})),daily:matrix(Array.from({length:day-base},(_,i)=>i),day-base),weekend:end>day?matrix(Array.from({length:end-day-1},(_,i)=>day-base+1+i),end-base):null,justifications:values.slice(28,35).flatMap(r=>r.slice(base)).map(str).filter(Boolean).slice(0,20),captured_at:new Date().toISOString()};
 }
-import {weeklyGoogleRequest} from './team-drive.mjs';
+import {weeklyGoogleRequest,weeklyGoogleCanEdit} from './team-drive.mjs';
+import {randomUUID} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
 import './weekly-v2-core.js';
 const C=globalThis.VistoriaWeeklyCore;
@@ -55,12 +56,13 @@ export async function refreshInstrumentation(tools,db){
  const res=await db('vistoria_weekly_sheet_reference?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({id:1,payload:ref,updated_at:new Date().toISOString(),original_payload:original,original_updated_at:new Date().toISOString()})});
  return {result:res,summary:groups.map(g=>({tab:g.name,operations:g.items.length,hh:g.items.reduce((n,r)=>n+(r.planned_minutes||0),0)/60}))};
 }
-async function syncDirectInstrumentation(tools,C,db,deadline){
+async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',project_id='qwfsvyqyxpraulmwkfdb';
  const str=v=>String(v??'').trim();
  const p=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))[0]?.original_payload;
  if(p?.source_id!==spreadsheet_id)throw Error('Fonte incorreta. Escrita suspensa.');
- const bindings=await db('vistoria_weekly_direct_binding?order=unit.asc'),jobs=await db('vistoria_weekly_direct_jobs?state=eq.pending&order=created_at.asc,id.asc&limit=10');
+ const bindings=await db('vistoria_weekly_direct_binding?order=unit.asc'),jobs=await db('vistoria_weekly_direct_jobs?state=eq.pending'+(jobId?'&id=eq.'+encodeURIComponent(jobId):'')+'&order=created_at.asc,id.asc&limit=10');
+ if(!jobs.length)return {pending:0,synced:0,conflicts:[]};
  const meta=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
  const specs={BV:{true:[0,'Programadas Instrumentação BV'],false:[2093958954,'Corretivas Instrumentação BV']},DW:{true:[1184093932,'Programadas Instrumentação DW'],false:[839412743,'Corretivas Instrumentação DW']}};
  const stats={pending:jobs.length,synced:0,conflicts:[]};
@@ -137,10 +139,26 @@ async function syncDirectInstrumentation(tools,C,db,deadline){
  }catch(e){const msg=String(e.message||e).slice(0,250);if(/Google Planilhas: (401|403|429|5\d\d)|timeout|aborted|Falha no banco|fetch failed/i.test(msg))throw e;await finish(j,'conflict',msg);stats.conflicts.push({unit:j.unit,os:j.target.os,reason:msg});}}
  return stats;
 }
-export async function runWeeklyFastSync({request=weeklyGoogleRequest,db=teamDb,readOnly=false,deadline=Date.now()+35000}={}){
- const tools=googleAdapter(request),before=await refreshInstrumentation(tools,db);
+export async function runWeeklyFastSync({request=weeklyGoogleRequest,db=teamDb,readOnly=false,deadline=Date.now()+35000,jobId}={}){
+ const tools=googleAdapter(request),before=jobId&&!readOnly?{summary:[]}:await refreshInstrumentation(tools,db);
  if(readOnly)return {summary:before.summary,pending:0,synced:0,conflicts:[],readOnly:true};
- const result=await syncDirectInstrumentation(tools,C,db,deadline);
+ const result=await syncDirectInstrumentation(tools,C,db,deadline,jobId);
  if(result.synced>0)await refreshInstrumentation(tools,db);
  return {summary:before.summary,...result};
+}
+
+// Immediate save/retry uses exactly the same database lease as the scheduled writer.
+// The job is already durably queued and the caller has checked its ownership.
+export async function runHoursImmediate(jobId,{db=teamDb,canEdit=weeklyGoogleCanEdit,run=runWeeklyFastSync,now=()=>new Date(),leaseId=randomUUID}={}){
+ const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();let acquired=false;
+ const status=async()=>{const row=(await db('vistoria_weekly_direct_jobs?id=eq.'+encodeURIComponent(jobId)+'&select=state&limit=1'))?.[0];return {state:row?.state||'pending'};};
+ try{
+  const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
+  if(!lock?.length)return await status();acquired=true;
+  if(!await canEdit())throw Error('Conta central sem permissão de edição');
+  const stats=await run({db,jobId,deadline:Date.now()+22000});
+  await finish('ok',JSON.stringify({synced:stats.synced,conflicts:stats.conflicts?.length||0,immediate:true}));acquired=false;
+  return await status();
+ }catch(e){if(acquired)try{await finish('error','Envio imediato não concluído; fila preservada.');}catch{}try{return await status();}catch{return {state:'pending'};}}
+ async function finish(s,detail){await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:s,p_detail:detail})});}
 }
