@@ -12,7 +12,21 @@ export function rosterAdapter(request=weeklyGoogleRequest){
  return {...base,
  mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id,include_conditional_format_rules})=>{exact(spreadsheet_id);return {result:await call('metadados','?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount))'+(include_conditional_format_rules?',conditionalFormats':'')+')'))};},
  mcp__Google_Drive__get_spreadsheet_range:async({spreadsheet_id,sheet_name,range,value_render_option})=>{exact(spreadsheet_id);if(![...TABS.values()].includes(sheet_name)||!/^([A-Z]+[0-9]+):([A-Z]+[0-9]+)$/.test(range))throw Error('Intervalo fora do escopo');return {result:await call('leitura de valores','/values/'+encodeURIComponent("'"+sheet_name+"'!"+range)+'?valueRenderOption='+(value_render_option==='FORMULA'?'FORMULA':'FORMATTED_VALUE'))};},
- mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{exact(spreadsheet_id);for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||![...TABS.values()].includes(m[1]))throw Error('Intervalo fora do escopo');}return {result:await call('leitura de células','?includeGridData=true&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent('sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,note,dataValidation,effectiveValue))))'))};},
+ mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{
+  exact(spreadsheet_id);
+  if(!Array.isArray(ranges)||!ranges.length||ranges.length>4)throw Error('Intervalos de equipe inválidos');
+  for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||![...TABS.values()].includes(m[1]))throw Error('Intervalo fora do escopo');}
+  const mask='sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,note,dataValidation,effectiveValue))))';
+  const read=async(rs)=>call('leitura de células','?'+rs.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent(mask));
+  try{return {result:await read(ranges)};}catch(e){
+   if(!/^Google Planilhas: 400(?:\b|$)/.test(String(e?.message||''))||ranges.length===1)throw e;
+   // Google can reject a combined grid request. Retry only reads, separately,
+   // and preserve the full cell fields required for safe preflight and audit.
+   const sheets=new Map();
+   for(const range of ranges){const result=await read([range]);for(const s of result.sheets||[]){const id=s.properties?.sheetId;if(!TABS.has(id))throw Error('Aba de leitura não confirmada');const prior=sheets.get(id);if(prior)prior.data.push(...(s.data||[]));else sheets.set(id,{...s,data:[...(s.data||[])]});}}
+   return {result:{sheets:[...sheets.values()]}};
+  }
+ },
  mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);const allowed=new Set(['updateCells','updateDimensionProperties','insertDimension','copyPaste','repeatCell','addConditionalFormatRule']);if(!Array.isArray(requests)||requests.length>10020||requests.some(r=>{const k=Object.keys(r),v=r[k[0]];if(k.length!==1||!allowed.has(k[0]))return true;const ranges=[v.start,v.range,v.source,v.destination,...(v.rule?.ranges||[])].filter(Boolean);return !ranges.length||ranges.some(x=>!TABS.has(x.sheetId))||new Set(ranges.map(x=>x.sheetId)).size!==1;}))throw Error('Escrita de equipe fora do escopo');return {result:await call('gravação em lote',':batchUpdate',{method:'POST',body:{requests}})};}
  };
 }
@@ -37,7 +51,7 @@ export async function runRosterImmediate(jobId,{db=teamDb,request=weeklyGoogleRe
  const result=await run(tools,()=>refresh(googleAdapter(request),db),db,jobId);
  await finish('ok',JSON.stringify({rosterSynced:result.rosterSynced,conflicts:result.rosterConflicts.length}));
  return {state:result.rosterSynced?'synced':result.rosterConflicts.length?'conflict':'pending'};
- }catch{if(acquired)try{await finish('error','Sincronização rápida não concluída; fila preservada.');}catch{}return {state:'pending'};}
+ }catch(e){if(acquired)try{const msg=String(e?.message||'');const safe=msg.match(/^Google Planilhas: \d{3}(?: · (?:metadados|leitura de valores|leitura de células|gravação em lote))?/);await finish('error',safe?safe[0]+'; fila preservada.':'Sincronização rápida não concluída; fila preservada.');}catch{}return {state:'pending'};}
  async function finish(status,detail){await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:status,p_detail:detail})});}
 }
 
