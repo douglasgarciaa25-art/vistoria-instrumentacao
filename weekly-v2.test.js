@@ -198,3 +198,34 @@ test('retentativa de horas exige o dono autenticado e não duplica o registro',a
 test('revalidação automática preserva ID, horários e identidade exata da OS',()=>{const item={os:'20181137',description:'INSPEÇÃO AREA GEOLOGIA',day:'QUARTA',tag:'FL05-MC1065',technicians:[{name:'Douglas',start:'',end:''}]};const b={id:rosterTestId,unit:'BV',planned:true,row_key:C.directRowKey(item),start:'08:00',end:'16:00',signature:'antiga',executed:true};const fresh={current_week:w,signatures:{BV:'nova'},groups:[{unit:'BV',planned:true,own_tech:'Douglas',items:[item]}]};assert.deepEqual(C.rebaseDirectSubmission(b,fresh,w,'Douglas'),{...b,signature:'nova'});assert.throws(()=>C.rebaseDirectSubmission(b,{...fresh,rosterBusy:['BV']},w,'Douglas'));assert.throws(()=>C.rebaseDirectSubmission(b,fresh,w,'Outro'));item.technicians[0].start='07:00';assert.throws(()=>C.rebaseDirectSubmission(b,fresh,w,'Douglas'));item.technicians[0].start='';item.day='QUINTA';assert.throws(()=>C.rebaseDirectSubmission(b,fresh,w,'Douglas'));});
 
 test('alerta de HH compara total da equipe com planejado e não confunde falta de referência com zero',()=>{assert.deepEqual(C.plannedVariance(480,600),{planned:480,actual:600,difference:120,state:'excess'});assert.equal(C.plannedVariance(480,360).state,'short');assert.equal(C.plannedVariance(480,480).state,'match');assert.equal(C.plannedVariance(null,60),null);assert.equal(C.plannedVariance(480,null),null);assert.equal(C.plannedVariance(0,60).difference,60);});
+
+test('destinatário ativo recebe as horas e exclusão preserva identidade do autor',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs'),week=currentProgrammingWeek();
+ for(const unit of ['BV','DW'])for(const planned of [true,false]){
+  const item={os:'100',description:'Teste simulado',day:'SEGUNDA',tag:'TAG',row:3,planned_minutes:60,technicians:[{name:'Edriel',start:'07:00',end:'08:00',minutes:60},{name:'Roger',start:'',end:'',minutes:0}]};
+  const groups=[true,false].map(p=>({unit,planned:p,techs:['Edriel','Roger','[INATIVO] Outro'],items:p===planned?[item]:[]}));
+  const signature=C.directSignature(groups,unit),payload={source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups};
+  const jobs=[];
+  const db=async(path,opts)=>{
+   if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{original_payload:payload,payload}];
+   if(path.startsWith('vistoria_weekly_direct_binding?'))return [{unit,week,signature}];
+   if(path.startsWith('vistoria_weekly_direct_jobs')){
+    if(opts?.method==='POST'){jobs.push(JSON.parse(opts.body));return [];}
+    return [];
+   }
+   if(path.startsWith('vistoria_weekly_roster_jobs?'))return [];
+   throw Error('unexpected '+path);
+  };
+  const base={week,id:rosterTestId,unit,planned,signature,action:'direct-log',row_key:C.directRowKey(item),start:'08:00',end:'09:00'};
+  const call=(actor,body)=>invoke(makeHandler({auth:async()=>actor,db,hoursSync:async()=>({state:'synced'})}),'POST',{...base,...body});
+  assert.equal((await call(tech,{technician:'Roger'})).status,200);
+  assert.equal(jobs.at(-1).technician,'Roger');assert.equal(jobs.at(-1).actor,tech.google_subject);
+  assert.equal((await call(tech,{technician:'[INATIVO] Outro'})).status,403);
+  assert.equal((await call(tech,{technician:'Edriel',delete:true,previous_start:'07:00',previous_end:'08:00'})).status,200);
+  assert.equal(jobs.at(-1).target.delete,true);assert.equal(jobs.at(-1).executed,false);
+  assert.equal((await call(tech,{technician:'Edriel',delete:true,previous_start:'06:00',previous_end:'08:00'})).status,409);
+  assert.equal((await call({...tech,technician_name:'Roger'},{technician:'Edriel',delete:true,previous_start:'07:00',previous_end:'08:00'})).status,403);
+  assert.equal((await call({...tech,role:'admin',technician_name:'Roger'},{technician:'Edriel',delete:true,previous_start:'07:00',previous_end:'08:00'})).status,200);
+  assert.equal(jobs.length,3);
+ }
+});
