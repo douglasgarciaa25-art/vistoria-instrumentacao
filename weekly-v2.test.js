@@ -12,7 +12,7 @@ const tech={google_subject:'testsubject',email:'test@example.invalid',technician
 test('acesso não aprovado e importação por técnico são bloqueados',async()=>{assert.equal((await invoke(makeHandler({auth:async()=>null}), 'GET')).status,403);assert.equal((await invoke(makeHandler({auth:async()=>tech}), 'POST',{week:w,action:'import',csv:'x'})).status,403)});
 test('apontamento usa identidade autenticada e minutos calculados, não os dados forjados pelo cliente',async()=>{let payload;const db=async(path,opts)=>{if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',roster:{edriel:['A','Eletricista']}}}];if(path.startsWith('rpc/')){payload=JSON.parse(opts.body).p;return {id:payload.id}};throw Error('unexpected')};const r=await invoke(makeHandler({auth:async()=>tech,db}), 'POST',{action:'log',week:w,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',date:w,os:'1',description:'Teste',tag:'FL05-MC4500',shift:'D',specialty:'Instrumentista',start:'19:00',end:'07:00',pause:30,status:'Concluída',technician:'Outra pessoa',minutes:999});assert.equal(r.status,200);assert.equal(payload.technician,'Edriel');assert.equal(payload.shift,'A');assert.equal(payload.specialty,'Eletricista');assert.equal(payload.end_min-payload.start_min-payload.pause_minutes,690);assert.equal(payload.minutes,undefined)});
 
-import {runRosterImmediate,rosterAdapter,syncWeeklyRoster,planRosterRemoval} from './weekly-roster-server.mjs';
+import {runRosterImmediate,rosterAdapter,syncWeeklyRoster,planRosterRemoval,pairedRosterTargets} from './weekly-roster-server.mjs';
 const rosterTestId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const rosterSheetId='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
 const rosterFixture=()=>{
@@ -54,3 +54,25 @@ test('exclusão rejeita leitura incompleta ou horas protegidas por fórmula',()=
 });
 
 test('painel gerencial e PDF omitem técnicos inativos, mantendo alinhamento e cores',()=>{const m={metrics:[{label:'HH Realizado',value:'17:00'}],daily:{names:['Douglas','[INATIVO] Alenir','Michael'],rows:[{day:'SEGUNDA',cells:[{value:'8:00',color:'#000001'},{value:'0:00',color:'#000002'},{value:'9:00',color:'#000003'}]}]},weekend:{names:['Douglas','Alenir','Michael'],rows:[{day:'SÁBADO',cells:[{value:'1:00'},{value:'0:00'},{value:'2:00'}]}]}};const result=C.activeManager(m,['Douglas','Michael']);assert.deepEqual(result.daily.names,['Douglas','Michael']);assert.deepEqual(result.daily.rows[0].cells,[m.daily.rows[0].cells[0],m.daily.rows[0].cells[2]]);assert.deepEqual(result.weekend.names,['Douglas','Michael']);assert.equal(result.weekend.rows[0].cells[1].value,'2:00');assert.deepEqual(result.metrics,m.metrics);assert.equal(m.daily.names.length,3);assert.deepEqual(C.activeManager(m).daily.names,['Douglas','Michael']);assert.deepEqual(C.activeManager(m,[]).daily.names,[]);});
+
+test('equipe compartilhada mantém escopo BV e não inventa exclusão em aba sem o técnico',()=>{
+ const groups=[{unit:'BV',planned:true,techs:['Douglas','Alenir']},{unit:'BV',planned:false,techs:['Urias','Douglas']},{unit:'DW',planned:false,techs:['Alenir']}];
+ const remove=pairedRosterTargets(groups,'BV',true,'remove','Alenir','');assert.deepEqual(remove.map(t=>t.operation),['remove','noop']);
+ const add=pairedRosterTargets(groups,'BV',true,'add','','Novo');assert.deepEqual(add.map(t=>t.operation),['add','add']);
+ const replace=pairedRosterTargets(groups,'BV',true,'replace','Alenir','Novo');assert.deepEqual(replace.map(t=>t.operation),['replace','add']);
+ assert.deepEqual(remove[1].expected_techs,['Urias','Douglas']);assert.throws(()=>pairedRosterTargets(groups.slice(0,1),'BV',true,'add','','Novo'));
+});
+test('exclusão conjunta valida ambas as abas antes de gravar, com um lote único',async()=>{
+ const make=bad=>{
+  const f=rosterFixture(),header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH','Teste A','','','Teste B','','','Total'];
+  f.job.expected_techs=[{planned:true,operation:'remove',old_name:'Teste A',new_name:'',expected_techs:['Teste A','Teste B']},{planned:false,operation:'remove',old_name:'Teste A',new_name:'',expected_techs:bad?['Outro','Teste B']:['Teste A','Teste B']}];
+  const meta=f.tools.mcp__Google_Drive__get_spreadsheet_metadata,range=f.tools.mcp__Google_Drive__get_spreadsheet_range,write=f.tools.mcp__Google_Drive__batch_update_spreadsheet;
+  let batches=0;
+  f.tools.mcp__Google_Drive__get_spreadsheet_metadata=async()=>{const r=await meta();r.result.sheets.push({properties:{sheetId:2093958954,title:'Corretivas Instrumentação BV',gridProperties:{columnCount:12,rowCount:4}}});return r;};
+  f.tools.mcp__Google_Drive__get_spreadsheet_range=async x=>x.sheet_name.startsWith('Corretivas')?{result:{values:x.range==='A2:L2'?[header.slice()]:x.range==='L3:L4'?[['=SUM(H3;K3)'],['=SUM(H4;K4)']]:[]}}:range(x);
+  f.tools.mcp__Google_Drive__batch_update_spreadsheet=async x=>{batches++;await write(x);header[5]='[INATIVO] Teste A';};
+  return {...f,batches:()=>batches};
+ };
+ const ok=make(false),r=await syncWeeklyRoster(ok.tools,ok.refresh,ok.db,rosterTestId);assert.equal(r.rosterSynced,1);assert.equal(ok.batches(),1);assert.ok(ok.writes.some(x=>x.updateDimensionProperties?.range.sheetId===2093958954));
+ const bad=make(true),c=await syncWeeklyRoster(bad.tools,bad.refresh,bad.db,rosterTestId);assert.equal(c.rosterConflicts.length,1);assert.equal(bad.batches(),0);
+});

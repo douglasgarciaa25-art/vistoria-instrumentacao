@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import '../weekly-v2-core.js';
 import fastSyncHandler from './weekly-fast-sync.mjs';
-import {runRosterImmediate} from '../weekly-roster-server.mjs';
+import {runRosterImmediate,pairedRosterTargets} from '../weekly-roster-server.mjs';
 const C=globalThis.VistoriaWeeklyCore;
 const roster={'edriel':['A','Eletricista'],'lawander':['A','Instrumentista'],'cristiano':['B','Eletricista'],'aley':['B','Instrumentista'],'jhonatas':['C','Eletricista'],'romulo':['C','Instrumentista'],'elies':['D','Eletricista'],'joao lucas':['D','Instrumentista']};
 const clean=(v,n=500)=>String(v??'').trim().slice(0,n);
@@ -33,7 +33,8 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
     const key=x=>normalized(x).replace(/[^a-z0-9]/g,'');
     if(operation!=='remove'&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(new_name)||names.some(x=>key(x.replace(/^\[INATIVO\] /,''))===key(new_name))))return reply(400,{error:'Nome inválido ou já existe na equipe/histórico.'});
     if(operation!=='remove'&&names.length>=40)return reply(409,{error:'Limite de colunas atingido.'});
-    try{await db('vistoria_weekly_roster_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,planned,week,operation,old_name:operation==='add'?'':old_name,new_name:operation==='remove'?'':new_name,expected_techs:names,actor:member.google_subject})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Há uma alteração de equipe ou apontamento em andamento. Confira os envios.'});throw e;}
+    let targets;try{targets=pairedRosterTargets(p.groups,unit,planned,operation,old_name,new_name);}catch(e){return reply(409,{error:e.message});}
+    try{await db('vistoria_weekly_roster_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,planned,week,operation,old_name:operation==='add'?'':old_name,new_name:operation==='remove'?'':new_name,expected_techs:targets,actor:member.google_subject})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Há uma alteração de equipe ou apontamento em andamento. Confira os envios.'});throw e;}
     const result=await rosterSync(b.id,{db});
     return reply(200,{ok:true,state:result.state});
    }
