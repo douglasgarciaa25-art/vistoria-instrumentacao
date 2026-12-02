@@ -3,7 +3,7 @@ function weeklyCol(i){let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCha
 function weeklyLayout(header,planned){const start=planned?6:5,str=v=>String(v??'').trim(),total=header.findIndex((v,i)=>i>=start&&str(v)==='Total');if(total<=start||(total-start)%3||total>start+3*40)throw Error('Estrutura das colunas HH alterada');const starts=Array.from({length:(total-start)/3},(_,i)=>start+3*i),techs=starts.map(i=>str(header[i]));const active=techs.filter(x=>x&&!x.startsWith('[INATIVO] ')),norm=x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');if(new Set(active.map(norm)).size!==active.length)throw Error('Nomes duplicados na equipe');return {start,total,starts,techs,active};}
 
 // Read the native management block, including displayed formula results and conditional colors.
-async function nativeManager(tools,spreadsheet_id,name,values,total){
+export async function nativeManager(tools,spreadsheet_id,name,values,total){
  const str=v=>String(v??'').trim(), labels=['Total programado HH','Quantidade de ordens programadas','Ordens concluídas','HH Realizado','Não Programado N° Ordens','Não Programado HH','Aderência à programação','Utilização padrão','Disponível padrão','Aderência ao HH Programado'];
  const norm=s=>str(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
  const base=total+1,day=values[1].findIndex((v,i)=>i>=base&&norm(v)==='dias'),end=values[1].findIndex((v,i)=>i>day&&norm(v)==='dias');if(day<=base||norm(values[0]?.[base])!==norm('Utilização Padrão')||!labels.every((l,i)=>norm(values[7+i*2]?.[base])===norm(l)||(i===9&&str(values[25]?.[base])===','&&/^\d+(?:[,.]\d+)?%$/.test(str(values[26]?.[base])))))return null;
