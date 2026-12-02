@@ -50,7 +50,7 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
      if(req.query?.direct==='1'||direct){
       if(!direct)return reply(200,{direct:null,member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
       const safeGroups=direct.groups.map(g=>({...g,manager:admin?g.manager:undefined,technicians:undefined,own_tech:C.directTechnician(tech,g.techs),items:g.items.map(x=>({...x,technicians:admin?x.technicians:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name),total_minutes:admin?x.total_minutes:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name).reduce((n,t)=>n+Number(t.minutes||0),0)}))}));
-      return reply(200,{direct:{...direct,groups:safeGroups,bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail}))},member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
+      return reply(200,{direct:{...direct,groups:safeGroups,bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail,created_at:j.created_at,synced_at:j.synced_at}))},member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
      }
     }else{
      if(!direct)return reply(503,{error:'Planilha correta indisponível'});
@@ -69,22 +69,29 @@ export function makeHandler({auth=approvedMember,db=teamDb}={}){
      const existingJob=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(existingJob)return reply(200,{ok:true,state:existingJob.state});
      const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),name=C.directTechnician(tech,g?.techs||[]);
      if(!name||name.startsWith('[INATIVO] '))return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
-     let target;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
-     if(b.new_corrective===true&&!b.planned){
+     let target;const editing=b.edit===true;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
+     if(b.new_corrective===true&&!b.planned&&!editing){
       const os=clean(b.os,40),description=clean(b.description),tag=clean(b.tag,100),day=clean(b.day,20);
       if(!/^[A-Za-z0-9.-]{1,40}$/.test(os)||!description||!tag||!C.directDay(week,day))return reply(400,{error:'Informe OS, descrição, TAG e dia da corretiva'});
       target={os,description,tag,day,new_corrective:true};
       if(g.items.some(x=>C.directRowKey(x)===C.directRowKey(target)))return reply(409,{error:'Esta corretiva já existe. Selecione a linha cadastrada.'});
      }else{
       if(matched.length!==1)return reply(409,{error:'OS ambígua ou alterada na planilha. Atualize a lista.'});
-      const x=matched[0],slot=x.technicians.find(t=>t.name===name);if(!slot||slot.start||slot.end)return reply(409,{error:'Já existem horários nesta coluna. Edite pela planilha para preservar os valores.'});
+      const x=matched[0],slot=x.technicians.find(t=>t.name===name);
+      if(!slot)return reply(409,{error:'Coluna indisponível.'});
       target={os:x.os,description:x.description,tag:x.tag,day:x.day,row:x.row};
+      if(editing){
+       const oldStart=C.directTime(slot.start),oldEnd=C.directTime(slot.end);
+       if(!oldStart||!oldEnd||oldStart!==b.previous_start||oldEnd!==b.previous_end)return reply(409,{error:'Os horários anteriores mudaram ou são inválidos. Atualize antes de editar.'});
+       target.previous_start=oldStart;target.previous_end=oldEnd;target.edit=true;
+       if(b.start===oldStart&&b.end===oldEnd)return reply(400,{error:'Nenhum horário foi alterado.'});
+      }else if(slot.start||slot.end)return reply(409,{error:'Já existem horários nesta coluna. Use Editar horas.'});
      }
      const date=C.directDay(week,target.day);if(!date)return reply(400,{error:'Dia da atividade inválido'});
      let d;try{d=C.duration(b.start,b.end,0);}catch(e){return reply(400,{error:e.message})}
      // Check hours already recorded in this unit, including across midnight. BV/DW may be duplicate views.
      const base=Date.parse(date+'T00:00:00Z')/60000, a=base+d.start_min,z=base+d.end_min;
-     const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){const t=item.technicians.find(v=>C.directTechnician(tech,group.techs)===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(t.start.slice(0,5),t.end.slice(0,5),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes]);}catch{}}
+     const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){if(editing&&group.planned===b.planned&&C.directRowKey(item)===C.directRowKey(target))continue;const t=item.technicians.find(v=>C.directTechnician(tech,group.techs)===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(C.directTime(t.start),C.directTime(t.end),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes]);}catch{}}
      const pending=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&week=eq.'+eq(week)+'&actor=eq.'+eq(member.google_subject)+'&state=eq.pending&order=id.asc');
      if(pending.some(j=>j.id===b.id))return reply(200,{ok:true,state:'pending'});
      if(pending.some(j=>j.planned===b.planned&&C.directRowKey(j.target)===C.directRowKey(target)))return reply(409,{error:'Esta OS já possui um apontamento aguardando sincronização para você.'});
