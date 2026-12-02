@@ -211,23 +211,24 @@ test('vistoria opcional usa a OS selecionada ou corretiva nova, apenas após con
  assert.match(ui,/b\.new_corrective\?\{os:b\.os,tag:b\.tag,description:b\.description\}/);
  assert.match(ui,/os:directSelected\?\.os,tag:directSelected\?\.tag,description:directSelected\?\.description/);
  assert.match(ui,/!reset&&!b\.edit&&mode==='live'/);
+ assert.match(ui,/technician:selectedTech,week:week\(\),unit:g\.unit/);
  assert.match(ui,/weeklyVistoriaOffer\?\.id===j\.id\)updateWeeklyVistoriaOffer\(j\.state\)/);
 });
 test('criação a partir do apontamento preserva a vistoria anterior e preenche apenas os dados previstos',async()=>{
  const src=readFileSync(new URL('./history.js',import.meta.url),'utf8');
  const fn=src.slice(src.indexOf('async function createVistoriaFromWeekly('),src.indexOf("$('newReport').onclick=createNew"));
- const calls=[],fields=Object.fromEntries(['workOrder','pointWorkOrder','tag','objective'].map(id=>[id,{value:'anterior',dispatchEvent(){}}]));
+ const calls=[],fields=Object.fromEntries(['workOrder','pointWorkOrder','tag','objective','author'].map(id=>[id,{value:'anterior',dispatchEvent(){}}]));
  let fail=false;
  const ctx={notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
  vm.runInNewContext(fn,ctx);
  fail=true;
- assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição'}),false);
+ assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger'}),false);
  assert.equal(fields.tag.value,'anterior');
  assert.ok(!calls.includes('blank'));
  fail=false;calls.length=0;
- assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição'}),true);
+ assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger'}),true);
  assert.deepEqual(calls.slice(0,5),['persist','blank','render','persist','open']);
- assert.deepEqual(Object.values(fields).map(f=>f.value),['123','123','TAG-A','Descrição']);
+ assert.deepEqual(Object.values(fields).map(f=>f.value),['123','123','TAG-A','Descrição','Roger']);
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123'}),false);
 });
 
