@@ -22,6 +22,7 @@
  function directSignature(groups,unit){const g=groups.find(x=>x.unit===unit&&x.planned);if(!g)return '';return JSON.stringify([g.techs,g.items.map(x=>[x.os,x.description,x.day,x.tag,x.planned_minutes])]);}
  function directTechnician(name,techs){const n=norm(name),aliases={douglasrodrigues:'douglas',douglasrodriguesgarcia:'douglas',rogeraraujo:'roger',uriaspaiva:'urias'};const key=aliases[n]||n;const matches=techs.filter(t=>norm(t)===key);return matches.length===1?matches[0]:null;}
  function directDay(week,day){const ds=['segunda','terca','quarta','quinta','sexta','sabado','domingo'],i=ds.findIndex(d=>norm(day).startsWith(d));return i<0?null:addDays(week,i);}
+ function directTime(v){const m=clean(v).match(/^([01]?\d|2[0-3]):([0-5]\d)(?::00)?$/);return m?String(Number(m[1])).padStart(2,'0')+':'+m[2]:null;}
  function directRowKey(r){return JSON.stringify([clean(r.os),clean(r.description),norm(r.day),clean(r.tag)]);}
- root.VistoriaWeeklyCore={monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directRowKey};
+ root.VistoriaWeeklyCore={monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directRowKey,directTime};
 })(globalThis);
