@@ -224,8 +224,10 @@ test('destinatário ativo recebe as horas e exclusão preserva identidade do aut
   assert.equal((await call(tech,{technician:'Edriel',delete:true,previous_start:'07:00',previous_end:'08:00'})).status,200);
   assert.equal(jobs.at(-1).target.delete,true);assert.equal(jobs.at(-1).executed,false);
   assert.equal((await call(tech,{technician:'Edriel',delete:true,previous_start:'06:00',previous_end:'08:00'})).status,409);
-  assert.equal((await call({...tech,technician_name:'Roger'},{technician:'Edriel',delete:true,previous_start:'07:00',previous_end:'08:00'})).status,403);
+  assert.equal((await call({...tech,technician_name:'Roger'},{technician:'Edriel',delete:true,previous_start:'07:00',previous_end:'08:00'})).status,200);
+  assert.equal((await call({...tech,technician_name:'Roger'},{technician:'Edriel',edit:true,previous_start:'07:00',previous_end:'08:00',start:'09:00',end:'10:00'})).status,200);
+  assert.equal((await call({...tech,technician_name:'Sem cadastro'},{technician:'Edriel',delete:true,previous_start:'07:00',previous_end:'08:00'})).status,403);
   assert.equal((await call({...tech,role:'admin',technician_name:'Roger'},{technician:'Edriel',delete:true,previous_start:'07:00',previous_end:'08:00'})).status,200);
-  assert.equal(jobs.length,3);
+  assert.equal(jobs.length,5);
  }
 });
