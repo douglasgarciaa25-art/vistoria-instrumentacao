@@ -378,7 +378,7 @@ test('falha de download isolada não bloqueia outra vistoria e é recuperada no 
  let fail=true;
  const context={teamRunning:false,accessToken:'token',navigator:{onLine:true},validToken:()=>true,queueMember:null,queueGeneration:0,
   teamRequest:async()=>({member}),reportRequest:async(method,id)=>{if(!id)return {reports:remote};if(id==='falha'&&fail)throw Error('Drive temporariamente indisponível');return {revision:1,document:{hash:id}};},
-  rememberTeamIds:()=>{},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},window:{},reports:async()=>[...local.values()],isSharedTrashReport:()=>false,showPendingQueue:async()=>{},
+  rememberTeamIds:()=>{},seedNoticeIds:()=>{},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},window:{},reports:async()=>[...local.values()],isSharedTrashReport:()=>false,showPendingQueue:async()=>{},
   db:{transaction:()=>({objectStore:()=>({get:key=>local.get(key)})})},idbReq:async v=>v,digest:async d=>d.hash,validate:()=>true,
   replaceTeamLocal:async(item,row,document)=>{local.set(item.report_id,{id:item.report_id,document});return true;},
   markTeamRenewed:()=>{},refreshHistory:async()=>{},setTeamSyncStatus:m=>messages.push(m),$:()=>null};
