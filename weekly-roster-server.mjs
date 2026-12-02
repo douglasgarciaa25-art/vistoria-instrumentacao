@@ -54,7 +54,7 @@ export function planRosterRemoval({sheetId,first,old,names,rows,oldCells,statusC
  const write=(r,c,values)=>({updateCells:{range:{sheetId,startRowIndex:r,endRowIndex:r+1,startColumnIndex:c,endColumnIndex:c+values.length},rows:[{values}],fields:'userEnteredValue,note'}});
  for(let i=0;i<rows.length;i++){
   const row=rows[i]||[], pair=oldCells[i]||[], start=pair[0],end=pair[1];
-  if(!has(start)&&!has(end))continue;
+  if(!has(start)&&!has(end)){if(str(row[col])||str(row[col+1]))throw Error('Não foi possível confirmar os horários originais');continue;}
   if(raw(start)?.formulaValue||raw(end)?.formulaValue)throw Error('Horário do técnico contém fórmula; revisão manual necessária');
   if(str(row[col])!==str(start?.formattedValue)||str(row[col+1])!==str(end?.formattedValue))throw Error('Horários alterados durante a conferência');
   requests.push(write(i+2,col,[start,end].map(c=>has(c)?{note:note(c,'hora removida')}:c?.note?{note:c.note}:{})));
@@ -99,7 +99,7 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
    if(['add','replace'].includes(j.operation)&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(fresh)||expected.some(x=>norm(x.replace(/^\[INATIVO\] /,''))===norm(fresh))))throw Error('Nome inválido ou já existente (inclusive histórico)');
    const desired=expected.slice();if(j.operation!=='add')desired[old]=archive;if(j.operation!=='remove')desired.push(fresh);
    const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-   if(equal(names,desired)){await refresh(tools);await finish(j,'synced','Equipe confirmada na planilha');result.rosterSynced++;continue;}
+   if(equal(names,desired)){if(j.operation==='remove'){const c=first+old*3,live=await values(name,col(c)+'3:'+col(c+1)+p.gridProperties.rowCount);if(live.some(r=>r.some(v=>str(v))))throw Error('Cadastro já arquivado com horas restantes; revisão necessária');}await refresh(tools);await finish(j,'synced','Equipe confirmada na planilha');result.rosterSynced++;continue;}
    if(!equal(names,expected))throw Error('Equipe alterada na planilha. Atualize antes de tentar novamente.');
    const prepared=await values(name,col(t)+'3:'+col(t)+p.gridProperties.rowCount,true);
    const count=prepared.length;if(!count||count>5000||prepared.some((r,i)=>{const f=str(r[0]);if(!f)return true;const cols=expected.map((_,k)=>col(first+2+k*3)+(i+3));return f.replace(/\s/g,'').toUpperCase()!=='=SUM('+cols.join(';')+')';}))throw Error('Fórmulas do Total não seguem o padrão validado; nenhuma alteração realizada.');
@@ -136,7 +136,7 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
    const m2=await meta(),p2=m2.sheets.find(s=>s.properties.sheetId===id).properties,h2=(await values(name,'A2:'+col(p2.gridProperties.columnCount-1)+'2'))[0]||[],l2=parse(h2);
    if(!equal(l2.names,desired))throw Error('Cabeçalho pós-escrita divergiu; revisar manualmente');
    if(j.operation!=='remove'){const f=(await values(name,col(l2.t)+'3:'+col(l2.t)+'3',true))[0]?.[0];if(!str(f).includes(col(l2.t-1)+'3'))throw Error('Total pós-escrita não inclui novo técnico');}
-   if(removal){const check=await readRemoval();for(const row of removal.changed){const pair=check.oldCells[row-3]||[];if(pair.some(c=>c.userEnteredValue&&Object.keys(c.userEnteredValue).length))throw Error('Horários não foram eliminados');}for(const row of removal.reset){if(str(check.statusCells[row-3]?.[0]?.formattedValue).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()!=='NAO')throw Error('Status NÃO não confirmado');}}
+   if(removal){const check=await readRemoval();for(const row of removal.changed){const pair=check.oldCells[row-3]||[];if(pair.some(c=>c.userEnteredValue&&Object.keys(c.userEnteredValue).length)||!['','0','00:00','0:00','00:00:00','0:00:00'].includes(str(check.rows[row-3]?.[first+old*3+2])))throw Error('Horários ou HH não foram eliminados');}for(const row of removal.reset){if(str(check.statusCells[row-3]?.[0]?.formattedValue).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()!=='NAO')throw Error('Status NÃO não confirmado');}}
    await refresh(tools);await finish(j,'synced',removal?'Equipe removida; '+removal.changed.length+' apontamentos retirados, '+removal.reset.length+' OS reabertas; auditoria preservada':'Equipe confirmada na planilha; históricos preservados');result.rosterSynced++;
   }catch(e){const msg=String(e.message||e).slice(0,300);if(writeAttempted||/timeout|abort|429|temporarily|5\d\d|rate limit|fetch failed|Google Planilhas: (401|403)|Banco indisponível|Falha no banco|Registro mudou/i.test(msg))throw e;await finish(j,'conflict',msg);result.rosterConflicts.push({unit:j.unit,reason:msg});}
  }
