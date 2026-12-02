@@ -1,0 +1,114 @@
+import {randomUUID,randomInt} from 'node:crypto';
+import {teamDb} from './team-auth.mjs';
+import {weeklyGoogleRequest,weeklyGoogleCanEdit} from './team-drive.mjs';
+import {googleAdapter,refreshInstrumentation,discoverAreaTabs} from './weekly-fast-sync.mjs';
+
+const SOURCE='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
+export const areaName=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toUpperCase();
+export const validArea=v=>typeof v==='string'&&/^[A-Z0-9][A-Z0-9 _-]{0,39}$/.test(v)&&v===areaName(v)&&!['BV','DW','__PROTO__','CONSTRUCTOR','PROTOTYPE'].includes(v);
+const nameFor=(unit,planned)=>(planned?'Programadas':'Corretivas')+' Instrumentação '+unit;
+const column=i=>{let out='';for(i++;i;i=Math.floor((i-1)/26))out=String.fromCharCode(65+(i-1)%26)+out;return out;};
+const text=v=>({userEnteredValue:{stringValue:v}});
+const formula=v=>({userEnteredValue:{formulaValue:v}});
+const number=v=>({userEnteredValue:{numberValue:v}});
+const rg=(id,r0,r1,c0,c1)=>({sheetId:id,startRowIndex:r0,endRowIndex:r1,startColumnIndex:c0,endColumnIndex:c1});
+const write=(id,row,col,values)=>({updateCells:{start:{sheetId:id,rowIndex:row,columnIndex:col},rows:[{values}],fields:'userEnteredValue'}});
+const repeat=(range,cell,fields)=>({repeatCell:{range,cell,fields}});
+const fmt=(type,pattern)=>({userEnteredFormat:{numberFormat:{type,pattern}}});
+const DAYS=['SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO','DOMINGO'];
+const labels=['Total programado HH','Quantidade de ordens programadas','Ordens concluídas','HH Realizado','Não Programado N° Ordens','Não Programado HH','Aderência à programação','Utilização padrão','Disponível padrão','Aderência ao HH Programado'];
+export function validTeam(names){
+ if(!Array.isArray(names)||names.length<1||names.length>20||names.some(n=>typeof n!=='string'||n!==n.trim()||!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(n)))return false;
+ const key=n=>areaName(n).replace(/[^A-Z0-9]/g,'');
+ return new Set(names.map(key)).size===names.length;
+}
+// Create empty sheets rather than copying live operations or hours from BV/DW.
+// The schedule and staffing targets are explicit inputs; never manufacture real HH.
+export function buildAreaRequests(unit,names,ids){
+ if(!validArea(unit)||!validTeam(names)||!Array.isArray(ids)||ids.length!==2||ids.some(x=>!Number.isInteger(x)||x<1||x>2147483647)||ids[0]===ids[1])throw Error('Área, equipe ou identificadores inválidos.');
+ const requests=[];
+ for(const [index,planned] of [true,false].entries()){
+  const id=ids[index],rows=planned?1000:500,first=planned?6:5,total=first+names.length*3,base=total+1,day=base+names.length,cols=Math.max(35,day+names.length+5);
+  const title=nameFor(unit,planned),end=rows;
+  requests.push({addSheet:{properties:{sheetId:id,title,gridProperties:{rowCount:rows,columnCount:cols,frozenRowCount:2,frozenColumnCount:2}}}});
+  const header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação',planned?'HH Estimado':'HH',...(planned?['Executadas']:[]),...names.flatMap(n=>[n,'Término','HH']),'Total'];
+  requests.push(write(id,1,0,header.map(text)),repeat(rg(id,1,2,0,total+1),{userEnteredFormat:{backgroundColor:{red:.20,green:.08,blue:.38},textFormat:{bold:true,foregroundColor:{red:1,green:1,blue:1}},wrapStrategy:'WRAP'}},'userEnteredFormat'));
+  const val=(c,values)=>({setDataValidation:{range:rg(id,2,end,c,c+1),rule:{condition:{type:'ONE_OF_LIST',values:values.map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:true}}});
+  requests.push(val(2,DAYS));if(planned)requests.push(val(5,['SIM','NÃO']));
+  for(let i=0;i<names.length;i++){
+   const a=first+i*3,b=a+1,h=a+2;
+   requests.push(repeat(rg(id,2,end,a,b+1),fmt('TIME','hh:mm'),'userEnteredFormat.numberFormat'),
+    repeat(rg(id,2,end,h,h+1),{...formula('=IF(COUNT('+column(a)+'3:'+column(b)+'3)<2;0;MOD('+column(b)+'3-'+column(a)+'3;1))'),...fmt('TIME','[h]:mm')},'userEnteredValue,userEnteredFormat.numberFormat'));
+  }
+  requests.push(repeat(rg(id,2,end,total,total+1),{...formula('=SUM('+names.map((_,i)=>column(first+i*3+2)+'3').join(';')+')'),...fmt('TIME','[h]:mm')},'userEnteredValue,userEnteredFormat.numberFormat'));
+  if(planned){
+   requests.push(write(id,0,base,[text('Utilização Padrão')]),write(id,1,base,[...names.map((_,i)=>formula('='+column(first+i*3)+'2')),text('Dias')]));
+   for(let i=0;i<5;i++)requests.push(write(id,2+i,day,[text(DAYS[i])]));
+   for(let i=0;i<names.length;i++)requests.push(repeat(rg(id,2,7,base+i,base+i+1),{...formula('=SUMIF($C$3:$C$'+end+';$'+column(day)+'3;$'+column(first+i*3+2)+'$3:$'+column(first+i*3+2)+'$'+end+')'),...fmt('TIME','[h]:mm')},'userEnteredValue,userEnteredFormat.numberFormat'));
+   const m=column(base),t=column(total),ref="'"+nameFor(unit,false)+"'!",ct=column(5+names.length*3);
+   const vals=['=SUM(E3:E'+end+')','=COUNTA(A3:A'+end+')','=COUNTIF(F3:F'+end+';"SIM")','=SUM('+t+'3:'+t+end+')','=COUNTA('+ref+'A3:A500)','=SUM('+ref+ct+'3:'+ct+'500)','=IFERROR('+m+'13/'+m+'11;0)','=IFERROR('+m+'9/'+m+'25;0)',null,'=IFERROR('+m+'15*24/'+m+'9;0)'];
+   // Available planned HH must be explicitly entered by management (blank on creation).
+   for(let i=0;i<labels.length;i++){
+    requests.push(write(id,7+i*2,base,[text(labels[i])]));
+    if(vals[i])requests.push(write(id,8+i*2,base,[formula(vals[i])]));
+    if([3,5].includes(i))requests.push(repeat(rg(id,8+i*2,9+i*2,base,base+1),fmt('TIME','[h]:mm'),'userEnteredFormat.numberFormat'));
+    if([6,7,9].includes(i))requests.push(repeat(rg(id,8+i*2,9+i*2,base,base+1),fmt('PERCENT','0.00%'),'userEnteredFormat.numberFormat'));
+   }
+   requests.push(write(id,28,base,[text('Justificativas')]));
+  }
+  requests.push({updateDimensionProperties:{range:{sheetId:id,dimension:'COLUMNS',startIndex:1,endIndex:2},properties:{pixelSize:320},fields:'pixelSize'}});
+ }
+ return requests;
+}
+export function planAreaMutation(sheets,action,unit,next,names,ids){
+ if(!validArea(unit)||!['create','rename','archive'].includes(action))throw Error('BV e DW são áreas originais protegidas. Nome ou operação inválida.');
+ const props=sheets.map(x=>x.properties||x),titles=new Set(props.map(p=>p.title)),pair=discoverAreaTabs(sheets).filter(x=>x[4]===unit);
+ const collides=u=>[true,false].some(p=>titles.has(nameFor(u,p)));
+ if(action==='create'){if(collides(unit))throw Error('Nome já utilizado, inclusive por uma aba arquivada.');return buildAreaRequests(unit,names,ids);}
+ if(pair.length!==2)throw Error('As duas abas da área devem estar disponíveis.');
+ if(action==='rename'&&(!validArea(next)||next===unit||collides(next)))throw Error('Novo nome inválido ou já utilizado.');
+ return pair.map(([title,id,,,u,planned])=>({updateSheetProperties:{properties:{sheetId:id,...(action==='rename'?{title:nameFor(next,planned)}:{hidden:true})},fields:action==='rename'?'title':'hidden'}}));
+}
+// An area mutation only touches the exact new area pair. Never delete sheets or cells.
+export async function changeWeeklyArea(body,member,{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,leaseId=randomUUID,makeId=()=>randomInt(1,2147483647)}={}){
+ if(member?.role!=='admin')return {code:403,body:{error:'Somente administrador.'}};
+ const action=String(body.operation||''),unit=areaName(body.unit),next=areaName(body.new_unit),names=body.technicians;
+ if(!validArea(unit)||!['create','rename','archive'].includes(action)||(action==='rename'&&!validArea(next))||(action==='create'&&!validTeam(names)))return {code:400,body:{error:'Informe uma nova área válida e sua equipe. BV/DW originais são protegidas.'}};
+ const lease=leaseId(),stamp=new Date(),expires=new Date(stamp.getTime()+120000).toISOString();let locked=false,wrote=false;
+ try{
+  const path='vistoria_weekly_fast_control?id=eq.1&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')';
+  const lock=await db(path,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:expires})});
+  if(!lock?.length)return {code:409,body:{error:'Sincronização em andamento. Tente novamente.'}};
+  locked=true;
+  if(!await canEdit())throw Error('Conta central sem edição.');
+  // Do not rename/archive while a direct or roster job is unresolved.
+  for(const u of [...new Set([unit,...(action==='rename'?[next]:[])])]){
+   for(const table of ['vistoria_weekly_direct_jobs','vistoria_weekly_roster_jobs']){
+    const p=await db(table+'?unit=eq.'+encodeURIComponent(u)+'&state=in.(pending,conflict)&select=id&limit=1');
+    if(p?.length)return {code:409,body:{error:'Existem envios ou conflitos nesta área. Resolva-os antes de alterar.'}};
+   }
+  }
+  if(action!=='archive'){
+   const target=action==='create'?unit:next;
+   for(const table of ['vistoria_weekly_direct_jobs','vistoria_weekly_roster_jobs','vistoria_weekly_direct_binding']){
+    if((await db(table+'?unit=eq.'+encodeURIComponent(target)+'&limit=1'))?.length)return {code:409,body:{error:'Nome reservado pelo histórico. Escolha outro.'}};
+   }
+  }
+  const meta=await request('?fields='+encodeURIComponent('spreadsheetId,sheets(properties(sheetId,title,hidden,gridProperties))'));
+  if(meta.spreadsheetId!==SOURCE)throw Error('Fonte divergente.');
+  const taken=new Set(meta.sheets.map(s=>s.properties.sheetId));let ids=[];
+  if(action==='create'){for(let i=0;i<2;i++){let n=makeId();if(taken.has(n))throw Error('Identificador já utilizado.');taken.add(n);ids.push(n);}}
+  let requests;try{requests=planAreaMutation(meta.sheets,action,unit,next,names,ids);}catch(e){return {code:409,body:{error:e.message}};}
+  const still=await db('vistoria_weekly_fast_control?id=eq.1&lease=eq.'+encodeURIComponent(lease)+'&lease_until=gt.'+encodeURIComponent(new Date().toISOString())+'&select=id');
+  if(still?.length!==1)throw Error('Trava expirada.');
+  wrote=true;await request(':batchUpdate',{method:'POST',body:{requests}});
+  const after=await request('?fields='+encodeURIComponent('spreadsheetId,sheets(properties(sheetId,title,hidden,gridProperties))'));
+  if(after.spreadsheetId!==SOURCE)throw Error('Fonte divergente.');
+  const active=discoverAreaTabs(after.sheets);
+  const target=action==='rename'?next:unit;
+  if(action==='archive'?active.some(x=>x[4]===unit):active.filter(x=>x[4]===target).length!==2)throw Error('Alteração não confirmada.');
+  await refresh(googleAdapter(request),db);
+  return {code:200,body:{ok:true,unit:target,state:'synced'}};
+ }catch(e){return {code:503,body:{error:wrote?'Alteração enviada, mas não foi possível confirmar. Confira a planilha antes de repetir.':'Não foi possível acessar a planilha central. Nenhuma alteração foi enviada.'}};}
+ finally{if(locked)try{await db('vistoria_weekly_fast_control?id=eq.1&lease=eq.'+encodeURIComponent(lease),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({lease:null,lease_until:null})});}catch{}}
+}
