@@ -55,13 +55,15 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
       const groups=p.groups||[], bindings=await pageAll(db,'vistoria_weekly_direct_binding?order=unit.asc'), jobs=await pageAll(db,'vistoria_weekly_direct_jobs?week=eq.'+eq(week)+(admin?'':'&actor=eq.'+eq(member.google_subject))+'&order=created_at.desc,id.asc');
       const rosterJobs=admin?await pageAll(db,'vistoria_weekly_roster_jobs?order=created_at.desc,id.asc'):[];
       const rosterBusy=await db('vistoria_weekly_roster_jobs?state=eq.pending&select=unit');
-      direct={groups,bindings,jobs,current_week:currentProgrammingWeek(),rosterJobs:rosterJobs.map(({actor,expected_techs,...j})=>j),rosterBusy:(rosterBusy||[]).map(j=>j.unit),updated_at:rows[0].original_updated_at};
+      const pendingTeam=await pageAll(db,'vistoria_weekly_direct_jobs?week=eq.'+eq(week)+'&state=eq.pending&select=unit,planned,technician,target&order=id.asc');
+      const teamPending=pendingTeam.filter(j=>admin||groups.some(g=>g.unit===j.unit&&g.planned===j.planned&&C.directTechnician(tech,g.techs))).map(j=>({unit:j.unit,planned:j.planned,technician:j.technician,row_key:C.directRowKey(j.target)}));
+      direct={groups,bindings,jobs,teamPending,current_week:currentProgrammingWeek(),rosterJobs:rosterJobs.map(({actor,expected_techs,...j})=>j),rosterBusy:(rosterBusy||[]).map(j=>j.unit),updated_at:rows[0].original_updated_at};
      }
     }catch(e){if(req.method==='POST')return reply(503,{error:'Referência direta indisponível. Nenhum lançamento efetuado.'});}
     if(req.method==='GET'){
      if(req.query?.direct==='1'||direct){
       if(!direct)return reply(200,{direct:null,member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
-      const safeGroups=direct.groups.map(g=>({...g,manager:admin?g.manager:undefined,technicians:undefined,own_tech:C.directTechnician(tech,g.techs),items:g.items.map(x=>({...x,team_total_minutes:x.total_minutes,technicians:admin?x.technicians:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name),total_minutes:admin?x.total_minutes:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name).reduce((n,t)=>n+Number(t.minutes||0),0)}))}));
+      const safeGroups=direct.groups.map(g=>({...g,manager:admin?g.manager:undefined,technicians:undefined,own_tech:C.directTechnician(tech,g.techs),items:g.items.map(x=>({...x,team_total_minutes:x.total_minutes,technicians:admin||C.directTechnician(tech,g.techs)?x.technicians:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name),total_minutes:admin?x.total_minutes:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name).reduce((n,t)=>n+Number(t.minutes||0),0)}))}));
       return reply(200,{direct:{...direct,groups:safeGroups,signatures:Object.fromEntries(['BV','DW'].map(unit=>[unit,C.directSignature(direct.groups,unit)])),bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail,created_at:j.created_at,synced_at:j.synced_at}))},member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
      }
     }else{
@@ -83,7 +85,6 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
      const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),own=C.directTechnician(tech,g?.techs||[]),name=b.technician==null?own:b.technician;
      if(!g||(!admin&&!own)||typeof name!=='string'||!g.techs.includes(name)||name.startsWith('[INATIVO] '))return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
      let target;const deleting=b.delete===true,editing=b.edit===true||deleting;
-     if(editing&&!admin&&name!==own)return reply(403,{error:'Somente o próprio técnico ou administrador pode editar ou excluir horas existentes.'});
      if(deleting&&b.new_corrective)return reply(400,{error:'Exclusão inválida.'});const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
      if(b.new_corrective===true&&!b.planned&&!editing){
       const os=clean(b.os,40),description=clean(b.description),tag=clean(b.tag,100),day=clean(b.day,20);
