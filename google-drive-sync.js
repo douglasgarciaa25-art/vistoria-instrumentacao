@@ -1473,7 +1473,14 @@
       noticeState.textContent='Notificações em segundo plano ativadas neste aparelho.';notify(noticeState.textContent);
     }catch(e){noticeState.textContent=e.message||'Não foi possível ativar.';notify(noticeState.textContent);}finally{noticeButtonState();}};
     testNotice.onclick=async()=>{testNotice.disabled=true;try{const sub=await(await navigator.serviceWorker.ready).pushManager.getSubscription();if(!sub)throw Error('Ative as notificações primeiro.');await pushRequest('POST',{action:'test',subscription:sub.toJSON()});noticeState.textContent='Teste aceito pelo servidor. Confira a central de notificações.';}catch(e){noticeState.textContent=e.message||'Falha no teste.';}finally{noticeButtonState();}};
-    team.querySelector('.cloud-section-head').after(noticeButton,testNotice,noticeState);
+    const noticeActions=document.createElement('div');
+    noticeActions.className='cloud-notification-actions';
+    noticeActions.style.cssText='display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:12px 0;';
+    for(const button of [noticeButton,testNotice]){
+      button.style.cssText='width:100%;min-width:0;min-height:48px;margin:0;white-space:normal;text-align:center;';
+    }
+    noticeActions.append(noticeButton,testNotice);
+    team.querySelector('.cloud-section-head').after(noticeActions,noticeState);
     $('gdrive-team-refresh').onclick=async()=>{await syncTeam();await showTeam();};
     $('gdrive-team-local-sync').onclick=async()=>{const button=$('gdrive-team-local-sync'),status=$('gdrive-team-sync-result');if(teamRunning||historyBusy||busy)return notify('Aguarde a operação atual.');if(!validToken())return notify('Conecte sua conta Google antes de sincronizar com a equipe.');if(!navigator.onLine)return notify('Sem internet. As vistorias locais permanecem salvas.');if(!confirm('Enviar as vistorias locais ainda não compartilhadas para a equipe aprovada? As vistorias abertas serão preservadas e poderão ser enviadas após fechar a edição.'))return;button.disabled=true;try{await persistCurrent();const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Sua conta precisa estar aprovada na equipe.');localStorage.setItem('vistoria-team-auto:'+member.google_subject,'1');status.textContent='Sincronizando vistorias locais com a equipe…';await syncTeam();await showTeam();}catch(e){status.textContent='Não foi possível sincronizar: '+e.message;}finally{button.disabled=false;}};
     $('gdrive-client-id').value=localStorage.getItem(CLIENT_KEY)||'176075378816-q3bad015gckijtjocifmod48al6m1e8q.apps.googleusercontent.com';
