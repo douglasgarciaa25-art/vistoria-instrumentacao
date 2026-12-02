@@ -171,3 +171,19 @@ test('reconciliação automática mantém Programadas como referência e corrige
  assert.equal(rosterReconcileTargets([{unit:'BV',planned:true,techs:['Roger','Gabriel']},{unit:'BV',planned:false,techs:['Gabriel','Roger']}],'BV'),null);
  assert.equal(rosterReconcileTargets([{unit:'BV',planned:true,techs:[]},{unit:'BV',planned:false,techs:['Roger']}],'BV'),null);
 });
+
+import {createHandler as makeFastHandler,retryPendingRoster} from './api/weekly-fast-sync.mjs';
+test('fila de equipe é retomada sob a trava rápida, sem escrita no modo probe',async()=>{
+ for(const mode of ['active','probe']){
+  const calls=[],lease='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+  const db=async(path,opts)=>{if(path.includes('fast_acquire')){calls.push('acquire');return {mode,lease};}if(path.includes('fast_finish')){calls.push('finish');assert.equal(JSON.parse(opts.body).p_lease,lease);return true;}throw Error('unexpected');};
+  const handler=makeFastHandler({db,canEdit:async()=>true,run:async({readOnly})=>{calls.push('hours');assert.equal(readOnly,mode==='probe');return {synced:0,conflicts:[],readOnly};},retryRoster:async(d)=>{assert.equal(d,db);calls.push('roster');return {rosterSynced:1,rosterConflicts:[]};}});
+  const out={};await handler({method:'POST',headers:{authorization:'Bearer '+'a'.repeat(64)}},{setHeader(){},status(s){out.status=s;return this},json(b){out.body=b;return this}});
+  assert.equal(out.status,200);assert.deepEqual(calls,mode==='active'?['acquire','hours','roster','finish']:['acquire','hours','finish']);assert.equal(out.body.rosterSynced,mode==='active'?1:0);
+ }
+});
+test('retomada da equipe pula unidade com apontamento pendente e processa a próxima',async()=>{
+ const db=async(path)=>path.startsWith('vistoria_weekly_roster_jobs?')?[{id:'first',unit:'BV'},{id:'second',unit:'DW'}]:path.includes('unit=eq.BV')?[{id:'hour'}]:[];
+ let id;const result=await retryPendingRoster(db,async(tools,refresh,d,job)=>{assert.equal(d,db);id=job;return {rosterSynced:1,rosterConflicts:[]};});
+ assert.equal(id,'second');assert.equal(result.rosterSynced,1);
+});
