@@ -1,13 +1,16 @@
 
+function weeklyCol(i){let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;}
+function weeklyLayout(header,planned){const start=planned?6:5,str=v=>String(v??'').trim(),total=header.findIndex((v,i)=>i>=start&&str(v)==='Total');if(total<=start||(total-start)%3||total>start+3*40)throw Error('Estrutura das colunas HH alterada');const starts=Array.from({length:(total-start)/3},(_,i)=>start+3*i),techs=starts.map(i=>str(header[i]));const active=techs.filter(x=>x&&!x.startsWith('[INATIVO] ')),norm=x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');if(new Set(active.map(norm)).size!==active.length)throw Error('Nomes duplicados na equipe');return {start,total,starts,techs,active};}
+
 // Read the native management block, including displayed formula results and conditional colors.
-async function nativeManager(tools,spreadsheet_id,name,values){
+async function nativeManager(tools,spreadsheet_id,name,values,total){
  const str=v=>String(v??'').trim(), labels=['Total programado HH','Quantidade de ordens programadas','Ordens concluídas','HH Realizado','Não Programado N° Ordens','Não Programado HH','Aderência à programação','Utilização padrão','Disponível padrão','Aderência ao HH Programado'];
  const norm=s=>str(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
- if(norm(values[0]?.[22])!==norm('Utilização Padrão')||!labels.every((l,i)=>norm(values[7+i*2]?.[22])===norm(l)))return null;
- let styles=[];try{const r=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!W1:AF7"],cell_fields:'effectiveFormat(backgroundColor,backgroundColorStyle)'});styles=r.result?.sheets?.find(s=>s.properties?.title===name)?.data?.[0]?.rowData||[]}catch{}
+ const base=total+1,day=values[1].findIndex((v,i)=>i>=base&&norm(v)==='dias'),end=values[1].findIndex((v,i)=>i>day&&norm(v)==='dias');if(day<=base||norm(values[0]?.[base])!==norm('Utilização Padrão')||!labels.every((l,i)=>norm(values[7+i*2]?.[base])===norm(l)))return null;
+ let styles=[];try{const r=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!"+weeklyCol(base)+"1:"+weeklyCol(end>day?end:day)+"7"],cell_fields:'effectiveFormat(backgroundColor,backgroundColorStyle)'});styles=r.result?.sheets?.find(s=>s.properties?.title===name)?.data?.[0]?.rowData||[]}catch{}
  const color=(r,c)=>{const f=styles[r]?.values?.[c]?.effectiveFormat,b=f?.backgroundColorStyle?.rgbColor||f?.backgroundColor;if(!b||!['red','green','blue'].some(k=>typeof b[k]==='number'))return '';return '#'+['red','green','blue'].map(k=>Math.max(0,Math.min(255,Math.round(Number(b[k]||0)*255))).toString(16).padStart(2,'0')).join('');};
- const matrix=(cols,dayCol)=>({names:cols.map(i=>str(values[1]?.[22+i])),rows:values.slice(2,7).map((v,i)=>({day:str(v[22+dayCol]),cells:cols.map(c=>({value:str(v[22+c]),color:color(i+2,c)}))})).filter(r=>r.day)});
- return {source_sheet:name,source_range:'W1:AF29',metrics:labels.map((label,i)=>({label,value:str(values[8+i*2]?.[22])})),daily:matrix([0,1,2,3,4],5),weekend:matrix([6,7,8],9),justifications:values.slice(28,35).flatMap(r=>r.slice(22,34)).map(str).filter(Boolean).slice(0,20),captured_at:new Date().toISOString()};
+ const matrix=(cols,dayCol)=>({names:cols.map(i=>str(values[1]?.[base+i])),rows:values.slice(2,7).map((v,i)=>({day:str(v[base+dayCol]),cells:cols.map(c=>({value:str(v[base+c]),color:color(i+2,c)}))})).filter(r=>r.day)});
+ return {source_sheet:name,source_range:weeklyCol(base)+'1:'+weeklyCol(end>day?end:day)+'29',metrics:labels.map((label,i)=>({label,value:str(values[8+i*2]?.[base])})),daily:matrix(Array.from({length:day-base},(_,i)=>i),day-base),weekend:end>day?matrix(Array.from({length:end-day-1},(_,i)=>day-base+1+i),end-base):null,justifications:values.slice(28,35).flatMap(r=>r.slice(base)).map(str).filter(Boolean).slice(0,20),captured_at:new Date().toISOString()};
 }
 import {weeklyGoogleRequest} from './team-drive.mjs';
 import {teamDb} from './team-auth.mjs';
@@ -35,13 +38,12 @@ async function refreshInstrumentation(tools,db){
  for(const [name,id,rows,col,unit,planned] of specs){
   const p=m.sheets.find(s=>s.properties.sheetId===id)?.properties;
   if(!p||p.title!==name||p.gridProperties.rowCount<rows)throw Error('Estrutura da planilha alterada: '+name);
-  const response=await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A1:'+col+rows});
+  const response=await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A1:'+weeklyCol(p.gridProperties.columnCount-1)+p.gridProperties.rowCount});
   const v=response.result?.values;if(!Array.isArray(v)||v[1]?.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|'+(planned?'HH Estimado':'HH'))throw Error('Cabeçalho alterado: '+name);
-  const starts=planned?[6,9,12,15,18]:[5,8,11,14],total=planned?21:17,techs=starts.map(i=>str(v[1][i]));
-  if(techs.some(x=>!x)||str(v[1][total])!=='Total')throw Error('Colunas HH alteradas: '+name);
+  const {starts,total,techs,active}=weeklyLayout(v[1],planned);
   const items=v.slice(2).map((r,i)=>({r,row:i+3})).filter(x=>str(x.r[0])&&str(x.r[1])).map(({r,row})=>({row,os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),area:area(r[3]),planned_minutes:num(r[4])===null?null:Math.round(num(r[4])*60),executed:planned?str(r[5]):'',total_minutes:minutes(r[total]),technicians:starts.map((j,k)=>({name:techs[k],start:str(r[j]),end:str(r[j+1]),minutes:minutes(r[j+2])}))}));
-  const manager=planned?await nativeManager(tools,spreadsheet_id,name,v):null;
-  groups.push({name,unit,planned,techs,items,...(manager?{manager}:{})});
+  const manager=planned?await nativeManager(tools,spreadsheet_id,name,v,total):null;
+  groups.push({name,unit,planned,techs,active_techs:active,items,...(manager?{manager}:{})});
  }
  const all=groups.flatMap(g=>g.items),bv=groups.find(g=>g.unit==='BV'&&g.planned);
  const unique=xs=>[...new Set(xs.filter(Boolean))];
@@ -73,7 +75,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline){
   if(!bind||bind.week!==j.week||bind.signature!==sig||j.signature!==sig)throw Error('Semana ou programação alterada. Reconfirme antes de lançar.');
   const [id,name]=specs[j.unit]?.[String(j.planned)]||[];const props=meta.sheets.find(s=>s.properties.sheetId===id)?.properties;if(!props||props.title!==name)throw Error('Aba original alterada');
   const g=p.groups.find(x=>x.name===name),n=g?.techs.indexOf(j.technician);if(n<0||n===undefined)throw Error('Coluna do técnico não encontrada');
-  const ix=(j.planned?6:5)+3*n,last=j.planned?'V':'R',total=j.planned?21:17;
+  const firstCol=j.planned?6:5,total=firstCol+3*g.techs.length,ix=firstCol+3*n,last=weeklyCol(total);
   const header=await cells(name,2,last);if(val(header[ix])!==j.technician||val(header[total])!=='Total'||val(header[0])!=='Ordem'||val(header[4])!==(j.planned?'HH Estimado':'HH'))throw Error('Cabeçalho mudou');
   const live=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A3:'+last+props.gridProperties.rowCount})).result.values;if(!Array.isArray(live))throw Error('Leitura das linhas indisponível');
   const matches=live.map((r,i)=>({r,row:i+3})).filter(({r})=>C.directRowKey({os:r[0],description:r[1],day:r[2],tag:r[3]})===C.directRowKey(j.target));
@@ -81,12 +83,12 @@ async function syncDirectInstrumentation(tools,C,db,deadline){
   let row,create=false;
   if(matches.length===1)row=matches[0].row;
   else if(!j.planned&&j.target.new_corrective){
-    const empty=live.findIndex(r=>r.slice(0,5).every(x=>!str(x))&&[5,6,8,9,11,12,14,15].every(k=>!str(r[k])));
+    const empty=live.findIndex(r=>r.slice(0,5).every(x=>!str(x))&&g.techs.every((_,i)=>!str(r[firstCol+i*3])&&!str(r[firstCol+i*3+1])));
     if(empty<0)throw Error('Sem linha livre preparada com fórmulas');
     row=empty+3;create=true;
   }else throw Error('OS foi removida ou alterada');
   const c=await cells(name,row,last);
-  if(create){if(c.slice(0,5).some(x=>!isBlank(x))||[5,6,8,9,11,12,14,15].some(k=>!isBlank(c[k])))throw Error('Linha livre foi preenchida por outra pessoa');}
+  if(create){if(c.slice(0,5).some(x=>!isBlank(x))||g.techs.some((_,i)=>!isBlank(c[firstCol+i*3])||!isBlank(c[firstCol+i*3+1])))throw Error('Linha livre foi preenchida por outra pessoa');}
   else if(C.directRowKey({os:val(c[0]),description:val(c[1]),day:val(c[2]),tag:val(c[3])})!==C.directRowKey(j.target))throw Error('Identidade da OS mudou');
   if(!raw(c[ix+2])?.formulaValue||!raw(c[total])?.formulaValue)throw Error('Fórmulas originais de HH não encontradas; nenhum horário alterado');
   const a=hhmm(j.start_min),b=hhmm(j.end_min);
@@ -97,11 +99,11 @@ async function syncDirectInstrumentation(tools,C,db,deadline){
   const spans=[], date=day(j.week,j.target.day);if(!date)throw Error('Dia inválido');
   for(const other of p.groups.filter(x=>x.unit===j.unit)){
    const otherIndex=other.techs.indexOf(j.technician);if(otherIndex<0)continue;
-   const ci=(other.planned?6:5)+3*otherIndex, endCol=other.planned?'V':'R', pr=meta.sheets.find(x=>x.properties.title===other.name)?.properties;
+   const ci=(other.planned?6:5)+3*otherIndex, endCol=weeklyCol((other.planned?6:5)+3*other.techs.length), pr=meta.sheets.find(x=>x.properties.title===other.name)?.properties;
    if(!pr)throw Error('Aba correspondente indisponível');
    const rows=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:other.name,range:'A2:'+endCol+pr.gridProperties.rowCount})).result.values;
-   if(!Array.isArray(rows)||str(rows[0]?.[ci])!==j.technician)throw Error('Colunas alteradas');
-   if(other.planned){const current=rows.slice(1).filter(r=>str(r[0])&&str(r[1])).map(r=>({os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),planned_minutes:str(r[4])?Math.round(Number(str(r[4]).replace(',','.'))*60):null}));const signature=C.directSignature([{...other,items:current}],j.unit);if(signature!==sig)throw Error('Programação mudou na planilha. Reconfirme a semana.');}
+   if(!Array.isArray(rows)||str(rows[0]?.[ci])!==j.technician||str(rows[0]?.[(other.planned?6:5)+3*other.techs.length])!=='Total')throw Error('Colunas alteradas');
+   if(other.planned){if(JSON.stringify(weeklyLayout(rows[0],true).techs)!==JSON.stringify(other.techs))throw Error('Equipe alterada na planilha');const current=rows.slice(1).filter(r=>str(r[0])&&str(r[1])).map(r=>({os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),planned_minutes:str(r[4])?Math.round(Number(str(r[4]).replace(',','.'))*60):null}));const signature=C.directSignature([{...other,items:current}],j.unit);if(signature!==sig)throw Error('Programação mudou na planilha. Reconfirme a semana.');}
    for(const [i,r] of rows.slice(1).entries()){if(other.name===name&&i+3===row)continue;const d=day(j.week,r[2]);if(!str(r[0])||!d||!str(r[ci])||!str(r[ci+1]))continue;
     const span=C.duration(str(r[ci]).slice(0,5),str(r[ci+1]).slice(0,5),0),epoch=Date.parse(d+'T00:00:00Z')/60000;spans.push([epoch+span.start_min,epoch+span.end_min,d,span.minutes]);}
   }
