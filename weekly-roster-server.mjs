@@ -49,7 +49,9 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
  const jobs=await db('vistoria_weekly_roster_jobs?state=eq.pending&id=eq.'+encodeURIComponent(jobId)+'&limit=1');const result={rosterSynced:0,rosterConflicts:[]};
  const finish=async(j,state,detail)=>{const rows=await db('vistoria_weekly_roster_jobs?id=eq.'+encodeURIComponent(j.id)+'&state=eq.pending',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({state,detail,finished_at:new Date().toISOString()})});if(rows?.length!==1)throw Error('Registro mudou durante a sincronização');};
  for(const j of jobs){
+  let writeAttempted=false;
   try{
+   if(!['add','remove','replace'].includes(j.operation))throw Error('Operação inválida');
    const [id,name]=specs[j.unit]?.[String(j.planned)]||[];if(id===undefined)throw Error('Aba inválida');
    if((await db('vistoria_weekly_direct_jobs?unit=eq.'+encodeURIComponent(j.unit)+'&state=eq.pending&select=id&limit=1')).length)continue;
    const m=await meta(),sheet=m.sheets.find(s=>s.properties.sheetId===id),p=sheet?.properties;if(p?.title!==name)throw Error('Aba original alterada');
@@ -81,12 +83,13 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
    }
    // Re-read the exact old header just before committing. No times are cleared or reassigned.
    if(!equal(parse(await readHeader()).names,expected))throw Error('Cabeçalho mudou durante a conferência');
+   writeAttempted=true;
    await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});
    const m2=await meta(),p2=m2.sheets.find(s=>s.properties.sheetId===id).properties,h2=(await values(name,'A2:'+col(p2.gridProperties.columnCount-1)+'2'))[0]||[],l2=parse(h2);
    if(!equal(l2.names,desired))throw Error('Cabeçalho pós-escrita divergiu; revisar manualmente');
    if(j.operation!=='remove'){const f=(await values(name,col(l2.t)+'3:'+col(l2.t)+'3',true))[0]?.[0];if(!str(f).includes(col(l2.t-1)+'3'))throw Error('Total pós-escrita não inclui novo técnico');}
    await refresh(tools);await finish(j,'synced','Equipe confirmada na planilha; históricos preservados');result.rosterSynced++;
-  }catch(e){const msg=String(e.message||e).slice(0,300);if(/timeout|abort|429|temporarily|5\d\d|rate limit|fetch failed|Google Planilhas: (401|403)|Banco indisponível|Falha no banco|Registro mudou/i.test(msg))throw e;await finish(j,'conflict',msg);result.rosterConflicts.push({unit:j.unit,reason:msg});}
+  }catch(e){const msg=String(e.message||e).slice(0,300);if(writeAttempted||/timeout|abort|429|temporarily|5\d\d|rate limit|fetch failed|Google Planilhas: (401|403)|Banco indisponível|Falha no banco|Registro mudou/i.test(msg))throw e;await finish(j,'conflict',msg);result.rosterConflicts.push({unit:j.unit,reason:msg});}
  }
  return result;
 }
