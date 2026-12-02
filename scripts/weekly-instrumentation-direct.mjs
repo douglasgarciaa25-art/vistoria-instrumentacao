@@ -42,8 +42,12 @@ async function syncDirectInstrumentation(tools,C){
   else if(C.directRowKey({os:val(c[0]),description:val(c[1]),day:val(c[2]),tag:val(c[3])})!==C.directRowKey(j.target))throw Error('Identidade da OS mudou');
   if(!raw(c[ix+2])?.formulaValue||!raw(c[total])?.formulaValue)throw Error('Fórmulas originais de HH não encontradas; nenhum horário alterado');
   const a=hhmm(j.start_min),b=hhmm(j.end_min);
-  const already=val(c[ix]).slice(0,5)===a&&val(c[ix+1]).slice(0,5)===b;
-  if(!already&&(!isBlank(c[ix])||!isBlank(c[ix+1])))throw Error('Horário já preenchido na planilha. Não foi sobrescrito.');
+  const already=C.directTime(val(c[ix]))===a&&C.directTime(val(c[ix+1]))===b;
+  const editing=j.target.edit===true;
+  if(editing){
+   if(create||!C.directTime(j.target.previous_start)||!C.directTime(j.target.previous_end)||raw(c[ix])?.formulaValue||raw(c[ix+1])?.formulaValue)throw Error('Edição inválida ou horários protegidos');
+   if(!already&&(C.directTime(val(c[ix]))!==j.target.previous_start||C.directTime(val(c[ix+1]))!==j.target.previous_end))throw Error('Horário alterado na planilha após a solicitação. Nenhum valor sobrescrito.');
+  }else if(!already&&(!isBlank(c[ix])||!isBlank(c[ix+1])))throw Error('Horário já preenchido na planilha. Não foi sobrescrito.');
   if(!already){checkTime(c[ix]);checkTime(c[ix+1]);}
   // Revalidate both groups immediately before writing, including hours added since the queue request.
   const spans=[], date=day(j.week,j.target.day);if(!date)throw Error('Dia inválido');
@@ -55,7 +59,7 @@ async function syncDirectInstrumentation(tools,C){
    if(!Array.isArray(rows)||str(rows[0]?.[ci])!==j.technician||str(rows[0]?.[(other.planned?6:5)+3*other.techs.length])!=='Total')throw Error('Colunas alteradas');
    if(other.planned){if(JSON.stringify(weeklyLayout(rows[0],true).techs)!==JSON.stringify(other.techs))throw Error('Equipe alterada na planilha');const current=rows.slice(1).filter(r=>str(r[0])&&str(r[1])).map(r=>({os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),planned_minutes:str(r[4])?Math.round(Number(str(r[4]).replace(',','.'))*60):null}));const signature=C.directSignature([{...other,items:current}],j.unit);if(signature!==sig)throw Error('Programação mudou na planilha. Reconfirme a semana.');}
    for(const [i,r] of rows.slice(1).entries()){if(other.name===name&&i+3===row)continue;const d=day(j.week,r[2]);if(!str(r[0])||!d||!str(r[ci])||!str(r[ci+1]))continue;
-    const span=C.duration(str(r[ci]).slice(0,5),str(r[ci+1]).slice(0,5),0),epoch=Date.parse(d+'T00:00:00Z')/60000;spans.push([epoch+span.start_min,epoch+span.end_min,d,span.minutes]);}
+    const span=C.duration(C.directTime(str(r[ci])),C.directTime(str(r[ci+1])),0),epoch=Date.parse(d+'T00:00:00Z')/60000;spans.push([epoch+span.start_min,epoch+span.end_min,d,span.minutes]);}
   }
   const epoch=Date.parse(date+'T00:00:00Z')/60000, start=epoch+j.start_min,end=epoch+j.end_min;
   if(spans.some(x=>x[0]<end&&start<x[1])||spans.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0)+j.end_min-j.start_min>720)throw Error('Sobreposição ou limite de 12 HH na planilha');
@@ -67,7 +71,7 @@ async function syncDirectInstrumentation(tools,C){
   if(j.planned&&j.executed&&val(c[5])!=='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='SIM'))throw Error('Status SIM não permitido');write(5,['SIM']);}
   if(requests.length)await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});
   const verified=await cells(name,row,last);
-  if(val(verified[ix]).slice(0,5)!==a||val(verified[ix+1]).slice(0,5)!==b||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
+  if(C.directTime(val(verified[ix]))!==a||C.directTime(val(verified[ix+1]))!==b||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
   // A successful write is not sufficient: confirm calculated HH as well.
   const calcMinutes=c=>{const n=c?.effectiveValue?.numberValue;if(typeof n==='number'&&Number.isFinite(n))return n*1440;const m=val(c).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:null;};
   const ownHH=calcMinutes(verified[ix+2]);
