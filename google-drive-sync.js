@@ -20,7 +20,9 @@
   let folderId = '', photosId = '', pdfsId = '', scheduled = null, authClient = null;
   let connecting = false;
   let enabled = false, lastStatus = '', hadErrors = false;
-  let sessionCheck = null;
+  let sessionCheck = null, sessionRetryAt=0, sessionGeneration=0, sessionNeedsConsent=false;
+  const sessionWanted=()=>localStorage.getItem(CONNECTED_KEY)==='1';
+  function sessionIndicator(active){const b=$('gdrive-persistent');if(b){b.disabled=active;b.textContent=active?'Conexão automática ativa':'Manter conectado';}}
   const PHOTOS_KEY=STORE+':photoSynced';
   let photoSynced={}, syncScope=''; // Estado de envio vinculado à pasta/conta do Drive.
   let syncMap = {}, remoteItems = [];
@@ -76,8 +78,8 @@
     headers.set('Authorization', 'Bearer ' + accessToken);
     const response = await fetch(url, {...opts, headers, cache:'no-store'});
     if (response.status === 401) {
-      accessToken=''; enabled=false;
-      throw Error('Sessão Google expirou. Conecte novamente para continuar sincronizando.');
+      if(headers.get('Authorization')==='Bearer '+accessToken){accessToken='';enabled=false;void restoreSession();}
+      throw Error('Sessão Google em renovação. Os registros permanecem salvos; tente sincronizar novamente.');
     }
     if (!response.ok) {
       const msg = await response.text();
@@ -226,7 +228,7 @@
   async function sync(receiveOnly=false) {
     if (!enabled || running) return;
     if (!navigator.onLine) { display('Offline: vistorias preservadas no aparelho.'); return; }
-    if (!validToken()) { enabled=false; $('gdrive-connect').textContent='Reconectar Google Drive'; display('Autorização expirada. Toque em Reconectar; seus registros continuam salvos.',true); return; }
+    if (!validToken()) { enabled=false; void restoreSession(); return; }
     if (typeof historyReady==='undefined'||!historyReady) return;
     if ((historyBusy || busy)&&receiveOnly!==true) { display('Aguardando conclusão do preenchimento antes de sincronizar.'); return; }
     running=true;
@@ -346,6 +348,7 @@
   async function startConnection() {
     if (running || connecting) return;
     if (validToken()) { enabled=true; await sync(); await syncTeam(); return; }
+    if(sessionCheck){await sessionCheck;if(validToken())return;display('Toque em Conectar Google para autorizar novamente, se necessário.');return;}
     const clientId=$('gdrive-client-id')?.value.trim();
     if (!/^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId||'')) {
       display('Informe um ID do cliente OAuth do Google válido.',true);return;
@@ -361,6 +364,7 @@
       authClient=window.google.accounts.oauth2.initTokenClient({client_id:clientId,scope:SCOPE,callback:async token=>{
         connecting=false;
         if (!token?.access_token) { display('Autorização não concedida.',true); return; }
+        sessionGeneration++;sessionNeedsConsent=false;sessionRetryAt=0;sessionIndicator(false);
         accessToken=token.access_token;
         expiresAt=Date.now()+(Number(token.expires_in||3600)*1000);
         localStorage.setItem(CONNECTED_KEY,'1');
@@ -379,45 +383,59 @@
       authClient.requestAccessToken({prompt:localStorage.getItem(CONNECTED_KEY)==='1'?'':'consent'});
     }catch(e){connecting=false;logError(e)}
   }
-  async function restoreSession(){
-    if(validToken()||localStorage.getItem(CONNECTED_KEY)!=='1'||connecting||!navigator.onLine)return;
+  async function restoreSession({force=false}={}){
+    if(validToken())return true;
     if(sessionCheck)return sessionCheck;
-    sessionMessage('Verificando a autorização de conexão automática…');
+    if(!sessionWanted()||connecting||!navigator.onLine||(!force&&Date.now()<sessionRetryAt))return false;
+    const generation=sessionGeneration;
+    sessionMessage('Restaurando a conexão Google…');
+    $('gdrive-connect').textContent='Restaurando conexão Google…';
     sessionCheck=(async()=>{
       try{
-        const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin'});
+        const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(15000)});
         const result=await response.json().catch(()=>({}));
+        if(generation!==sessionGeneration||!sessionWanted())return false;
         if(!response.ok||!result.access_token){
-          enabled=false;
-          const detail=response.status===403
-            ? 'Sua conta precisa estar aprovada para a conexão automática.'
-            : response.status===401
-              ? 'A conexão automática ainda não está autorizada ou expirou.'
-              : 'Não foi possível renovar a conexão agora.';
-          sessionMessage(detail+' Reconecte o Google Drive e toque em “Manter conta conectada”.'+(result.error?' ('+result.error+')':''));
-          display('Drive desconectado. Vistorias locais preservadas.',true);
+          enabled=false;sessionNeedsConsent=response.status===401||response.status===403;sessionRetryAt=Date.now()+(sessionNeedsConsent?300000:30000);sessionIndicator(false);
+          if(sessionNeedsConsent){
+            $('gdrive-connect').textContent='Reconectar Google';
+            sessionMessage(response.status===403?'Conta não aprovada. Confira o acesso com o administrador.':'Autorize “Manter conectado” uma vez para renovar a sessão.');
+            display('Google precisa de autorização. Vistorias locais preservadas.',true);
+          }else{
+            $('gdrive-connect').textContent='Google — tentando reconectar';
+            sessionMessage('Conexão temporariamente indisponível. Nova tentativa automática.');
+            display('Aguardando reconexão Google. Vistorias locais preservadas.');
+          }
           return false;
         }
-        if(localStorage.getItem(CONNECTED_KEY)!=='1')return false;
         accessToken=result.access_token;
         expiresAt=Date.now()+Number(result.expires_in||3600)*1000;
-        enabled=true;
+        enabled=true;sessionNeedsConsent=false;sessionRetryAt=0;sessionIndicator(true);
         try{sessionStorage.removeItem(PERSISTENCE_ATTEMPT_KEY);}catch{}
         $('gdrive-connect').textContent='Google Drive conectado';
         $('gdrive-disconnect').hidden=false;
-        sessionMessage('Conexão automática ativa: a autorização é renovada enquanto a sessão persistente for válida (até 30 dias).');
+        sessionMessage('Conexão automática ativa enquanto a autorização Google estiver válida.');
         display('Conta Google reconectada automaticamente: '+(result.email||'conta autorizada'));
-        await sync();
-        await showTeam();
-        await syncTeam();
+        // Do not make requests wait for reports, photos or the team UI.
+        Promise.resolve().then(async()=>{if(generation!==sessionGeneration||!validToken())return;await sync();if(generation!==sessionGeneration||!validToken())return;await showTeam();if(generation===sessionGeneration&&validToken())await syncTeam();}).catch(()=>{});
         return true;
       }catch(e){
-        sessionMessage('Não foi possível verificar a sessão agora. O aplicativo tentará novamente quando houver conexão.');
-        display('Falha na renovação automática. Vistorias locais preservadas.',true);
+        if(generation!==sessionGeneration||!sessionWanted())return false;
+        sessionRetryAt=Date.now()+30000;
+        $('gdrive-connect').textContent='Google — tentando reconectar';
+        sessionMessage('Não foi possível verificar a sessão agora. Nova tentativa automática.');
+        display('Aguardando reconexão Google. Vistorias locais preservadas.');
         return false;
       }finally{sessionCheck=null;}
     })();
     return sessionCheck;
+  }
+  async function ensureGoogleSession(){
+    if(validToken())return;
+    if(!navigator.onLine)throw Error('Sem internet. Seus registros continuam salvos.');
+    if(await restoreSession())return;
+    if(validToken())return;
+    throw Error(sessionWanted()&&!sessionNeedsConsent?'Não foi possível renovar a conexão Google agora. Tente atualizar em instantes.':'Autorize sua conta Google na aba Nuvem.');
   }
   async function tryAutomaticPersistence(){
     try{
@@ -444,6 +462,7 @@
     const token=accessToken;
     const disconnectingSubject=queueMember?.google_subject;
     queueMember=null;++queueGeneration;$('gdrive-queue')?.replaceChildren();clearSharedTrashIndex();
+    sessionGeneration++;sessionNeedsConsent=false;sessionRetryAt=0;sessionIndicator(false);
     localStorage.removeItem(CONNECTED_KEY);
     try{sessionStorage.removeItem(PERSISTENCE_ATTEMPT_KEY);}catch{}
     if(disconnectingSubject)void window.VistoriaBackground?.clearFor(disconnectingSubject).catch(()=>{});
@@ -1422,14 +1441,14 @@
     loadGoogleScript().catch(()=>{}); // Precarrega; a autorização só ocorre após o clique do usuário.
     $('gdrive-connect').addEventListener('click',startConnection);
     $('gdrive-persistent').addEventListener('click',enablePersistent);
-    $('gdrive-now').addEventListener('click',async()=>{if(!validToken())return startConnection();await sync();await syncTeam();await showTeam();});
+    $('gdrive-now').addEventListener('click',async()=>{if(!validToken()&&sessionWanted()){if(!await restoreSession({force:true}))return;}else if(!validToken())return startConnection();await sync();await syncTeam();await showTeam();});
     $('gdrive-disconnect').addEventListener('click',disconnect);
     document.addEventListener('vistoria-saved',()=>{if(!running)schedule()});
     function resume(){
       if(validToken()){enabled=true;schedule(1000);void syncTeam();return;}
       enabled=false;
-      if(localStorage.getItem(CONNECTED_KEY)==='1'){
-        $('gdrive-connect').textContent='Reconectar Google Drive';
+      if(sessionWanted()){
+        if(!sessionNeedsConsent)$('gdrive-connect').textContent='Restaurando conexão Google…';
         $('gdrive-disconnect').hidden=false;
         if(!navigator.onLine){
           sessionMessage('Offline. A conta será verificada quando a internet voltar.');
@@ -1443,6 +1462,7 @@
     addEventListener('offline',()=>{stopTeamLive();if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-saved',()=>{if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){resume();void connectTeamLive()}else stopTeamLive()});
+    if(new URLSearchParams(location.search).get('drivePersonal')==='authorized')localStorage.setItem(CONNECTED_KEY,'1');
     resume();
     setInterval(()=>{if(document.visibilityState==='visible'){if(validToken())sync();else void restoreSession();}},90000);
     setInterval(()=>{if(document.visibilityState==='visible'&&validToken()&&navigator.onLine!==false){void connectTeamLive();if(!teamRunning&&teamSyncTimer===null&&(!teamLive?.isReady()||Date.now()-lastTeamPoll>=30000)){lastTeamPoll=Date.now();void syncTeam();}}else stopTeamLive();},TEAM_SYNC_INTERVAL);
@@ -1457,7 +1477,7 @@
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setup,{once:true});
   else setup();
   async function reviewTechnical(field,text){
-    assertReady();
+    await ensureGoogleSession();
     const response=await fetch('/api/technical-review',{
       method:'POST',
       cache:'no-store',
@@ -1469,6 +1489,6 @@
     if(!response.ok)throw Error(payload.error||'Revisão técnica indisponível no momento.');
     return payload;
   }
-  async function weeklyRequest(method,week,body){if(!validToken())throw Error('Conecte sua conta Google aprovada na aba Nuvem.');const token=accessToken;const r=await fetch('/api/weekly-v2?week='+encodeURIComponent(week),{method,cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,week})}:{})});const d=await r.json().catch(()=>({error:'Serviço de apontamento indisponível.'}));if(token!==accessToken)throw Error('Conta alterada. Atualize a semana.');if(!r.ok||d.error)throw Error(d.error||'Falha no apontamento.');return d;}
+  async function weeklyRequest(method,week,body){await ensureGoogleSession();const token=accessToken;const r=await fetch('/api/weekly-v2?week='+encodeURIComponent(week),{method,cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,week})}:{})});const d=await r.json().catch(()=>({error:'Serviço de apontamento indisponível.'}));if(token!==accessToken)throw Error('Conta alterada. Atualize a semana.');if(!r.ok||d.error)throw Error(d.error||'Falha no apontamento.');return d;}
   window.VistoriaGoogleDrive={sync,disconnect,reviewTechnical,weeklyRequest,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();
