@@ -76,3 +76,34 @@ test('exclusão conjunta valida ambas as abas antes de gravar, com um lote únic
  const ok=make(false),r=await syncWeeklyRoster(ok.tools,ok.refresh,ok.db,rosterTestId);assert.equal(r.rosterSynced,1);assert.equal(ok.batches(),1);assert.ok(ok.writes.some(x=>x.updateDimensionProperties?.range.sheetId===2093958954));
  const bad=make(true),c=await syncWeeklyRoster(bad.tools,bad.refresh,bad.db,rosterTestId);assert.equal(c.rosterConflicts.length,1);assert.equal(bad.batches(),0);
 });
+
+test('indicadores de equipe seguem o painel e não confundem ausência de HH pessoal com pendência',()=>{
+ const items=Array.from({length:43},(_,i)=>({executed:i<30?'SIM':'NÃO',total_minutes:i<29?240:i===29?1020:0,technicians:[{name:'Douglas',minutes:i<5?480:0}]}));
+ const metrics=Array.from({length:10},()=>({value:''}));metrics[1].value='43';metrics[2].value='30';metrics[3].value='133:00';
+ const g={planned:true,items,manager:{metrics}};
+ assert.deepEqual(C.directTeamSummary(g),{count:43,done:30,minutes:7980,remaining:13,mismatch:false,source:'manager'});
+ assert.equal(C.directTeamDone(items[8],true),true);
+ assert.equal(items.filter(x=>x.technicians[0].minutes>0).length,5);
+ assert.equal(items.reduce((n,x)=>n+x.technicians[0].minutes,0),2400);
+ metrics[2].value='29';assert.equal(C.directTeamSummary(g).mismatch,true);assert.equal(C.directTeamSummary(g).remaining,14);
+ assert.deepEqual(C.directTeamSummary({planned:false,items:[{total_minutes:60},{total_minutes:0}]}),{count:2,done:1,minutes:60,remaining:1,mismatch:false,source:'rows'});
+ assert.equal(C.directTeamDone({executed:'NÃO',total_minutes:60},true),false);
+ assert.equal(C.directTeamDone({executed:' sim ',total_minutes:0},true),true);
+});
+
+test('layout compacto: preenchimento principal sem gestão ou históricos, foco exclusivo ao lançar',async()=>{
+ const {readFileSync}=await import('node:fs');const source=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ const html=source.slice(source.indexOf('view.innerHTML=')+15,source.indexOf('`;',source.indexOf('view.innerHTML=')));
+ const field=html.slice(html.indexOf('data-wd-panel="activities"'),html.indexOf('data-wd-panel="indicators"'));
+ const manager=html.slice(html.indexOf('data-wd-panel="indicators"'),html.indexOf('data-wd-panel="jobs"'));
+ const jobs=html.slice(html.indexOf('data-wd-panel="jobs"'));
+ for(const id of ['wdSearch','wdForm','wdStart','wdEnd','wdSave','wdCancel','wdNew','wdAdvancedFilters'])assert.ok(field.includes('id="'+id+'"'),id);
+ for(const id of ['wdTeam','wdPersonalActivity','wdRosterHistory']){assert.ok(!field.includes('id="'+id+'"'));assert.ok(manager.includes('<details id="'+id+'"'));}
+ assert.ok(jobs.includes('<details id="wdJobHistory" hidden>'));
+ assert.match(source,/unitJobs\.filter\(j=>j\.state!=='synced'\)/);
+ assert.match(source,/rosterJobs\.filter\(j=>j\.state!=='synced'\)/);
+ assert.match(source,/wdFormFocus\(true\);\$\('wdForm'\)\.scrollIntoView/);
+ assert.match(source,/wdFormFocus\(false\);\$\('wdForm'\)\.hidden=true/);
+ assert.match(source,/\.wd-filling>:not\(#wdForm\)\{display:none!important\}/);
+ const ids=[...html.matchAll(/id="([^"]+)"/g)].map(x=>x[1]);assert.equal(ids.length,new Set(ids).size);
+});

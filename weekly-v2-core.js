@@ -24,6 +24,19 @@
  function directDay(week,day){const ds=['segunda','terca','quarta','quinta','sexta','sabado','domingo'],i=ds.findIndex(d=>norm(day).startsWith(d));return i<0?null:addDays(week,i);}
  function directTime(v){const m=clean(v).match(/^([01]?\d|2[0-3]):([0-5]\d)(?::00)?$/);return m?String(Number(m[1])).padStart(2,'0')+':'+m[2]:null;}
  function directRowKey(r){return JSON.stringify([clean(r.os),clean(r.description),norm(r.day),clean(r.tag)]);}
+ function directTeamDone(item,planned){return planned?norm(item?.executed)==='sim':Number(item?.total_minutes||0)>0;}
+ function directTeamSummary(group){
+  const rows=group?.items||[],planned=group?.planned===true,done=rows.filter(x=>directTeamDone(x,planned)).length;
+  const count=rows.length,minutes=rows.reduce((n,x)=>n+Number(x.total_minutes||0),0);
+  const metrics=group?.manager?.metrics;
+  const parseCount=v=>/^\d+$/.test(clean(v))?Number(v):null;
+  const parseHH=v=>{const s=clean(v),m=s.match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);if(m)return Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60;return /^\d+(?:[,.]\d+)?$/.test(s)?Number(s.replace(',','.'))*60:null;};
+  const native=planned&&Array.isArray(metrics)&&metrics.length===10?{count:parseCount(metrics[1]?.value),done:parseCount(metrics[2]?.value),minutes:parseHH(metrics[3]?.value)}:null;
+  const complete=native&&Object.values(native).every(x=>x!==null)&&native.done<=native.count;
+  const mismatch=Boolean(complete&&(native.count!==count||native.done!==done||Math.abs(native.minutes-minutes)>0.01));
+  const values=complete?native:{count,done,minutes};
+  return {...values,remaining:values.count-values.done,mismatch,source:complete?'manager':'rows'};
+ }
  function activeManager(manager,activeNames){if(!manager)return manager;const active=Array.isArray(activeNames)?new Set(activeNames.filter(n=>clean(n)&&!/^\[INATIVO\]/i.test(clean(n))).map(norm)):null;const matrix=part=>{if(!part||!Array.isArray(part.names)||!Array.isArray(part.rows))return part;const keep=part.names.map((name,i)=>({name,i})).filter(({name})=>clean(name)&&!/^\[INATIVO\]/i.test(clean(name))&&(!active||active.has(norm(name))));return {...part,names:keep.map(x=>x.name),rows:part.rows.map(row=>({...row,cells:keep.map(({i})=>row.cells?.[i]||{value:'',color:''})}))};};return {...manager,daily:matrix(manager.daily),weekend:matrix(manager.weekend)};}
- root.VistoriaWeeklyCore={activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directRowKey,directTime};
+ root.VistoriaWeeklyCore={directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directRowKey,directTime};
 })(globalThis);
