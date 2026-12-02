@@ -1,8 +1,19 @@
 import {teamDb,approvedMember} from '../team-auth.mjs';
 import {weeklyGoogleCanEdit} from '../team-drive.mjs';
-import {runWeeklyFastSync} from '../weekly-fast-sync.mjs';
+import {runWeeklyFastSync,googleAdapter,refreshInstrumentation} from '../weekly-fast-sync.mjs';
+import {rosterAdapter,syncWeeklyRoster} from '../weekly-roster-server.mjs';
+// Retry one queued team change under the SAME lease as the hours worker.
+export async function retryPendingRoster(db, sync=syncWeeklyRoster){
+ const jobs=await db('vistoria_weekly_roster_jobs?state=eq.pending&select=id,unit&order=created_at.asc,id.asc&limit=20');
+ for(const job of jobs||[]){
+  const busy=await db('vistoria_weekly_direct_jobs?state=eq.pending&unit=eq.'+encodeURIComponent(job.unit)+'&select=id&limit=1');
+  if(busy?.length)continue;
+  return sync(rosterAdapter(),()=>refreshInstrumentation(googleAdapter(),db),db,job.id);
+ }
+ return {rosterSynced:0,rosterConflicts:[]};
+}
 export const config={maxDuration:60};
-export function createHandler({db=teamDb,canEdit=weeklyGoogleCanEdit,run=runWeeklyFastSync,member=approvedMember}={}){
+export function createHandler({db=teamDb,canEdit=weeklyGoogleCanEdit,run=runWeeklyFastSync,member=approvedMember,retryRoster=retryPendingRoster}={}){
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  if(req.method==='GET'){
@@ -15,9 +26,11 @@ export function createHandler({db=teamDb,canEdit=weeklyGoogleCanEdit,run=runWeek
  const key=String(req.headers?.authorization||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1];if(!key)return res.status(403).json({error:'Não autorizado'});
  let lease;try{lease=await db('rpc/vistoria_weekly_fast_acquire',{method:'POST',body:JSON.stringify({p_token:key})});if(!lease?.lease)return res.status(403).json({error:'Rotina indisponível ou não autorizada'});
  const edit=await canEdit();if(!edit)throw Error('Conta central sem permissão de edição');
- const stats=await run({readOnly:lease.mode!=='active',deadline:Date.now()+30000});
- await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:lease.mode==='probe'?'probe_ok':'ok',p_detail:JSON.stringify({synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false})})});
- return res.status(200).json({ok:true,synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false});
+ const started=Date.now();
+ const stats=await run({readOnly:lease.mode!=='active',deadline:started+20000});
+ const roster=lease.mode==='active'&&Date.now()-started<25000?await retryRoster(db):{rosterSynced:0,rosterConflicts:[]};
+ await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:lease.mode==='probe'?'probe_ok':'ok',p_detail:JSON.stringify({synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false,rosterSynced:roster.rosterSynced,rosterConflicts:roster.rosterConflicts.length})})});
+ return res.status(200).json({ok:true,synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false,rosterSynced:roster.rosterSynced,rosterConflicts:roster.rosterConflicts.length});
  }catch(e){if(lease?.lease){const msg=String(e?.message||'Falha').slice(0,150);try{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:'error',p_detail:msg})})}catch{}}
  return res.status(503).json({error:'Sincronização não concluída. Confira acesso e status.'});}
  };
