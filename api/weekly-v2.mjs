@@ -8,6 +8,7 @@ const roster={'edriel':['A','Eletricista'],'lawander':['A','Instrumentista'],'cr
 const clean=(v,n=500)=>String(v??'').trim().slice(0,n);
 const normalized=v=>clean(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const eq=v=>encodeURIComponent(String(v));
+export const currentProgrammingWeek=(now=new Date())=>C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now));
 const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 async function pageAll(db,path){const out=[];for(let i=0;i<20;i++){const page=await db(path+'&limit=500&offset='+(i*500));if(!Array.isArray(page))throw Error('Resposta inválida');out.push(...page);if(page.length<500)return out;}throw Error('Semana acima do limite de consulta');}
 export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate}={}){
@@ -46,14 +47,14 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
       const groups=p.groups||[], bindings=await pageAll(db,'vistoria_weekly_direct_binding?order=unit.asc'), jobs=await pageAll(db,'vistoria_weekly_direct_jobs?week=eq.'+eq(week)+(admin?'':'&actor=eq.'+eq(member.google_subject))+'&order=created_at.desc,id.asc');
       const rosterJobs=admin?await pageAll(db,'vistoria_weekly_roster_jobs?order=created_at.desc,id.asc'):[];
       const rosterBusy=await db('vistoria_weekly_roster_jobs?state=eq.pending&select=unit');
-      direct={groups,bindings,jobs,rosterJobs:rosterJobs.map(({actor,expected_techs,...j})=>j),rosterBusy:(rosterBusy||[]).map(j=>j.unit),updated_at:rows[0].original_updated_at};
+      direct={groups,bindings,jobs,current_week:currentProgrammingWeek(),rosterJobs:rosterJobs.map(({actor,expected_techs,...j})=>j),rosterBusy:(rosterBusy||[]).map(j=>j.unit),updated_at:rows[0].original_updated_at};
      }
     }catch(e){if(req.method==='POST')return reply(503,{error:'Referência direta indisponível. Nenhum lançamento efetuado.'});}
     if(req.method==='GET'){
      if(req.query?.direct==='1'||direct){
       if(!direct)return reply(200,{direct:null,member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
       const safeGroups=direct.groups.map(g=>({...g,manager:admin?g.manager:undefined,technicians:undefined,own_tech:C.directTechnician(tech,g.techs),items:g.items.map(x=>({...x,technicians:admin?x.technicians:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name),total_minutes:admin?x.total_minutes:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name).reduce((n,t)=>n+Number(t.minutes||0),0)}))}));
-      return reply(200,{direct:{...direct,groups:safeGroups,bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail,created_at:j.created_at,synced_at:j.synced_at}))},member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
+      return reply(200,{direct:{...direct,groups:safeGroups,signatures:Object.fromEntries(['BV','DW'].map(unit=>[unit,C.directSignature(direct.groups,unit)])),bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail,created_at:j.created_at,synced_at:j.synced_at}))},member:{name:tech,admin},plans:[],logs:[],previousLogs:[]});
      }
     }else{
      if(!direct)return reply(503,{error:'Planilha correta indisponível'});
@@ -67,7 +68,8 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
       const waiting=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&state=eq.pending&order=id.asc');if(waiting.length&&(!binding||binding.week!==week||binding.signature!==signature))return reply(409,{error:'Existem apontamentos aguardando sincronização. Confira antes de trocar a semana.'});
       await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});return reply(200,{ok:true});
      }
-     if(!binding||binding.week!==week||binding.signature!==signature)return reply(409,{error:'O administrador precisa confirmar a semana da programação atual.'});
+     if(week!==currentProgrammingWeek())return reply(409,{error:'A planilha online recebe horas apenas da semana atual.'});
+     if(b.signature!==signature)return reply(409,{error:'Programação atualizada. Atualize a lista e tente novamente.'});
      if(!uuid(String(b.id||''))||typeof b.planned!=='boolean')return reply(400,{error:'Lançamento inválido'});
      const existingJob=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(existingJob)return reply(200,{ok:true,state:existingJob.state});
      const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),name=C.directTechnician(tech,g?.techs||[]);
@@ -100,6 +102,13 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
      if(pending.some(j=>j.planned===b.planned&&C.directRowKey(j.target)===C.directRowKey(target)))return reply(409,{error:'Esta OS já possui um apontamento aguardando sincronização para você.'});
      for(const j of pending){const day=C.directDay(week,j.target.day);if(day){const epoch=Date.parse(day+'T00:00:00Z')/60000;ranges.push([epoch+j.start_min,epoch+j.end_min,day,j.end_min-j.start_min]);}}
      if(ranges.some(x=>x[0]<z&&a<x[1])||ranges.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0)+d.minutes>720)return reply(409,{error:'Horário sobreposto ou limite de 12 HH ultrapassado.'});
+     // Bind automatically only after identity, OS and hours have passed validation.
+     // Do not change a binding while a different snapshot still has queued jobs.
+     if(!binding||binding.week!==week||binding.signature!==signature){
+      const waiting=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&state=eq.pending&order=id.asc');
+      if(waiting.length)return reply(409,{error:'Há horas aguardando envio da programação anterior. Confira Envios.'});
+      await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});
+     }
      try{await db('vistoria_weekly_direct_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,week,planned:b.planned,actor:member.google_subject,technician:name,target,start_min:d.start_min,end_min:d.end_min,executed:b.planned&&b.executed===true,signature})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Outro apontamento foi recebido ou a programação mudou. Atualize a lista antes de tentar novamente.'});throw e;}
      return reply(200,{ok:true,state:'pending'});
     }
