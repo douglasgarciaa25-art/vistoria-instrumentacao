@@ -450,6 +450,27 @@ function renderHistory(){const query=$('historySearch').value.trim().toLocaleLow
 function blankReport(){records=[];reset();$('title').value='Relatório de vistoria técnica';['reportArea','folderLabels','finalizedAt','reopenedAt','number','workOrder','objective','conclusion','revision','approver','approvalDate','homologator','homologDate','revisionNote'].forEach(k=>$(k).value='');$('date').value=today();activeReportId=newId();render()}
 async function guarded(action){if(busy||historyBusy)return notify('Aguarde a operação em andamento.');if(!historyReady)return notify('O armazenamento ainda não está disponível.');historyBusy=true;try{await action()}catch(e){notify('Não foi possível concluir: '+e.message)}finally{historyBusy=false}}
 async function createNew(){await guarded(async()=>{await persistCurrent();blankReport();await persistCurrent();notify('Nova vistoria aberta. A anterior permanece na lista.');($('identification')||$('meta')).scrollIntoView({behavior:'smooth'})})}
+// Explicit optional action from a confirmed hours entry: preserve the previous report first.
+async function createVistoriaFromWeekly(entry){
+ const os=String(entry?.os??'').trim(),tag=String(entry?.tag??'').trim(),objective=String(entry?.description??'').trim();
+ if(!os||!tag||!objective){notify('OS, TAG ou descrição indisponível.');return false;}
+ let opened=false;
+ await guarded(async()=>{
+  await persistCurrent();
+  blankReport();
+  $('workOrder').value=os;
+  $('pointWorkOrder').value=os;
+  $('tag').value=tag;
+  $('objective').value=objective;
+  render();
+  await persistCurrent();
+  opened=true;
+  document.querySelector('button[data-view="editor"]')?.click();
+  for(const id of ['workOrder','pointWorkOrder','tag','objective'])$(id).dispatchEvent(new Event('input',{bubbles:true}));
+  notify('Vistoria aberta com OS, TAG e objetivo preenchidos. Revise e complete os demais campos.');
+ });
+ return opened;
+}
 $('newReport').onclick=createNew;$('clear').onclick=createNew;
 $('saveReport').onclick=()=>guarded(async()=>{await persistCurrent();notify('Formulário salvo.')});
 const finalFilter=document.createElement('label');finalFilter.className='vistoria-finalized-filter';finalFilter.innerHTML='<input type="checkbox" id="showFinalizedReports"><span id="finalizedReportsLabel" aria-live="polite">Mostrar finalizadas (0)</span>';$('historyList').before(finalFilter);
