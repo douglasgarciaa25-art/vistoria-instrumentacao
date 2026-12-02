@@ -93,6 +93,19 @@ function planRosterStructure({sheetId,first,old,names,header,formulas,planned,op
 }
 
 // One job covers both tabs of a single area; never copy hours or OS between tabs.
+// Programadas is the authoritative roster for the area. Reconcile one difference at a time.
+// Never move hours or orders between sheets; use the existing audited roster job.
+function rosterReconcileTargets(groups,unit){
+ const key=x=>String(x??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const p=groups.find(g=>g.unit===unit&&g.planned===true)?.techs,c=groups.find(g=>g.unit===unit&&g.planned===false)?.techs;
+ if(!Array.isArray(p)||!Array.isArray(c)||!p.length||!c.length||[...p,...c].some(n=>typeof n!=='string'||!key(n)||n.startsWith('[INATIVO] '))||new Set(p.map(key)).size!==p.length||new Set(c.map(key)).size!==c.length)return null;
+ const missing=p.find(n=>!c.some(m=>key(m)===key(n))),extra=c.find(n=>!p.some(m=>key(m)===key(n)));
+ if(!missing&&!extra)return null;
+ const operation=missing?'add':'remove',old_name=missing?'':extra,new_name=missing||'';
+ if(missing&&c.length>=40)return null;
+ return {unit,planned:false,operation,old_name,new_name,expected_techs:[{planned:false,operation,old_name,new_name,expected_techs:c},{planned:true,operation:'noop',old_name:'',new_name:'',expected_techs:p}]};
+}
+
 function pairedRosterTargets(groups,unit,planned,operation,oldName,newName){
  const key=x=>String(x??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
  return [planned,!planned].map(p=>{
@@ -202,6 +215,25 @@ async function syncWeeklyRoster(tools,refresh){
  const project_id='qwfsvyqyxpraulmwkfdb';
  const sql=async query=>{const r=await tools.mcp__Supabase__execute_sql({project_id,query}),x=JSON.parse(r.text).result,m=x.match(/(?:^|\n)<untrusted-data-[^>\n]+>\r?\n([\s\S]*?)\r?\n<\/untrusted-data-[^>\n]+>/);if(!m)throw Error('Banco indisponível');return JSON.parse(m[1]);};
  const q=v=>"'"+String(v).replace(/'/g,"''")+"'";
+ // This worker is invoked under the existing shared synchronization lease.
+ // Read the current sheet headers rather than trust a cached roster.
+ const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
+ const meta=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
+ const col=i=>{let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;};
+ for(const unit of ['BV','DW']){
+  const busy=await sql("select id from public.vistoria_weekly_roster_jobs where unit="+q(unit)+" and state='pending' union all select id from public.vistoria_weekly_direct_jobs where unit="+q(unit)+" and state='pending' limit 1");if(busy.length)continue;
+  const groups=[];
+  for(const planned of [true,false]){
+   const name=(planned?'Programadas':'Corretivas')+' Instrumentação '+unit,p=meta.sheets?.find(s=>s.properties?.title===name)?.properties;if(!p)break;
+   const h=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A2:'+col(p.gridProperties.columnCount-1)+'2',value_render_option:'FORMATTED_VALUE'})).result.values?.[0]||[];
+   const first=planned?6:5,t=h.findIndex((v,i)=>i>=first&&String(v).trim()==='Total');if(t<=first||(t-first)%3)break;
+   groups.push({unit,planned,techs:Array.from({length:(t-first)/3},(_,i)=>String(h[first+i*3]??'').trim())});
+  }
+  const j=rosterReconcileTargets(groups,unit);if(!j)continue;
+  // Do not repeatedly retry an identical conflict; a changed roster or manual request can resolve it.
+  const target=q(JSON.stringify(j.expected_techs))+'::jsonb';
+  await sql("insert into public.vistoria_weekly_roster_jobs(id,unit,planned,week,operation,old_name,new_name,expected_techs,actor) select gen_random_uuid(),"+q(unit)+",false,date_trunc('week',now() at time zone 'America/Sao_Paulo')::date,"+q(j.operation)+","+q(j.old_name)+","+q(j.new_name)+","+target+",'system:roster-reconcile' where not exists(select 1 from public.vistoria_weekly_roster_jobs where unit="+q(unit)+" and (state='pending' or (state='conflict' and expected_techs="+target+"))) and not exists(select 1 from public.vistoria_weekly_direct_jobs where unit="+q(unit)+" and state='pending') on conflict do nothing returning id");
+ }
  const jobs=await sql("select id from public.vistoria_weekly_roster_jobs where state='pending' order by created_at,id limit 8");
  const result={rosterSynced:0,rosterConflicts:[]};
  const db=async(path,opts)=>{
