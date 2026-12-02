@@ -68,46 +68,72 @@ export function planAreaMutation(sheets,action,unit,next,names,ids){
  if(action==='rename'&&(!validArea(next)||next===unit||collides(next)))throw Error('Novo nome inválido ou já utilizado.');
  return pair.map(([title,id,,,u,planned])=>({updateSheetProperties:{properties:{sheetId:id,...(action==='rename'?{title:nameFor(next,planned)}:{hidden:true})},fields:action==='rename'?'title':'hidden'}}));
 }
-// An area mutation only touches the exact new area pair. Never delete sheets or cells.
-export async function changeWeeklyArea(body,member,{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,leaseId=randomUUID,makeId=()=>randomInt(1,2147483647)}={}){
+// Structural changes are queued so the authorized hourly worker can execute them even
+// when the central Google OAuth permission is unavailable. Queue state is the audit record.
+const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(String(v||''));
+export async function changeWeeklyArea(body,member,{db=teamDb,run=runAreaImmediate,makeId=()=>randomInt(1,2147483647)}={}){
  if(member?.role!=='admin')return {code:403,body:{error:'Somente administrador.'}};
- const action=String(body.operation||''),unit=areaName(body.unit),next=areaName(body.new_unit),names=body.technicians;
- if(!validArea(unit)||!['create','rename','archive'].includes(action)||(action==='rename'&&!validArea(next))||(action==='create'&&!validTeam(names)))return {code:400,body:{error:'Informe uma nova área válida e sua equipe. BV/DW originais são protegidas.'}};
- const lease=leaseId(),stamp=new Date(),expires=new Date(stamp.getTime()+120000).toISOString();let locked=false,wrote=false;
+ const operation=String(body.operation||''),unit=areaName(body.unit),next=operation==='rename'?areaName(body.new_unit):'',names=operation==='create'?body.technicians:[];
+ if(!uuid(body.id)||!validArea(unit)||!['create','rename','archive'].includes(operation)||(operation==='rename'&&(!validArea(next)||next===unit))||(operation==='create'&&!validTeam(names)))return {code:400,body:{error:'Informe uma área válida e sua equipe. BV/DW originais são protegidas.'}};
+ const old=(await db('vistoria_weekly_area_jobs?id=eq.'+encodeURIComponent(body.id)+'&actor=eq.'+encodeURIComponent(member.google_subject)+'&limit=1'))?.[0];
+ if(old)return {code:200,body:{ok:true,unit:old.new_unit||old.unit,state:old.state}};
+ const ref=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
+ if(ref?.source_id!==SOURCE)return {code:503,body:{error:'Planilha correta indisponível.'}};
+ const pair=(ref.groups||[]).filter(g=>g.unit===unit),target=next||unit;
+ if(operation==='create'&&pair.length||operation==='rename'&&ref.groups.some(g=>g.unit===target))return {code:409,body:{error:'Nome de área já utilizado.'}};
+ const ids=operation==='create'?[makeId(),makeId()]:[true,false].map(p=>pair.find(g=>g.planned===p)?.sheet_id);
+ if(ids.some(id=>!Number.isInteger(id)||id<1||[2093958954,1184093932,839412743].includes(id))||ids[0]===ids[1])return {code:409,body:{error:'Identidade das duas abas não confirmada. Atualize a planilha.'}};
+ try{await db('vistoria_weekly_area_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:body.id,actor:member.google_subject,operation,unit,new_unit:next,technicians:names,sheet_ids:ids})});}
+ catch(e){if(/(400|409)/.test(String(e.message)))return {code:409,body:{error:'Área com envios, histórico reservado ou alteração em andamento.'}};throw e;}
+ const result=await run(body.id,{db});
+ return {code:200,body:{ok:true,unit:target,state:result.state}};
+}
+// Called exclusively while the shared synchronization lease is held.
+// Verify exact IDs and titles before any mutation and after writing; retries are idempotent.
+export async function syncWeeklyArea(tools,db,refresh,jobId){
+ const job=(await db('vistoria_weekly_area_jobs?id=eq.'+encodeURIComponent(jobId)+'&state=eq.pending&limit=1'))?.[0];
+ if(!job)return {state:'pending'};
+ const {operation,unit,new_unit:next,technicians:names,sheet_ids:ids}=job;
+ let attempted=false;
+ const meta=async()=>{const m=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id:SOURCE})).result;if(m.spreadsheetId!==SOURCE)throw Error('Fonte divergente');return m;};
+ const finish=async(state,detail)=>{const result=await db('vistoria_weekly_area_jobs?id=eq.'+encodeURIComponent(job.id)+'&state=eq.pending',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({state,detail,finished_at:new Date().toISOString()})});if(result?.length!==1)throw Error('Pedido alterado');return {state};};
  try{
-  const path='vistoria_weekly_fast_control?id=eq.1&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')';
-  const lock=await db(path,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:expires})});
-  if(!lock?.length)return {code:409,body:{error:'Sincronização em andamento. Tente novamente.'}};
-  locked=true;
-  if(!await canEdit())throw Error('Conta central sem edição.');
-  // Do not rename/archive while a direct or roster job is unresolved.
-  for(const u of [...new Set([unit,...(action==='rename'?[next]:[])])]){
-   for(const table of ['vistoria_weekly_direct_jobs','vistoria_weekly_roster_jobs']){
-    const p=await db(table+'?unit=eq.'+encodeURIComponent(u)+'&state=in.(pending,conflict)&select=id&limit=1');
-    if(p?.length)return {code:409,body:{error:'Existem envios ou conflitos nesta área. Resolva-os antes de alterar.'}};
-   }
+  if(!uuid(job.id)||!validArea(unit)||!['create','rename','archive'].includes(operation)||(operation==='rename'&&(!validArea(next)||next===unit))||!Array.isArray(ids)||ids.length!==2||ids.some(id=>!Number.isInteger(id)||id<1||[2093958954,1184093932,839412743].includes(id))||ids[0]===ids[1])throw Error('Pedido inválido');
+  if(operation==='create'&&!validTeam(names))throw Error('Equipe inicial inválida');
+  const desired=operation==='rename'?next:unit;
+  const matches=(m,u,hidden)=>[true,false].every((p,i)=>m.sheets.some(s=>s.properties.sheetId===ids[i]&&s.properties.title===nameFor(u,p)&&Boolean(s.properties.hidden)===hidden));
+  let m=await meta(),done=matches(m,desired,operation==='archive');
+  if(!done){
+   if(operation!=='create'&&!matches(m,unit,false))throw Error('As abas de origem mudaram. Nenhuma escrita efetuada.');
+   if(operation==='create'&&m.sheets.some(s=>ids.includes(s.properties.sheetId)))throw Error('Identificador de aba já utilizado');
+   const req=planAreaMutation(m.sheets,operation,unit,next,names,ids);
+   // Assert only the selected IDs (or the exact new IDs) can be written.
+   if(operation!=='create'&&req.some(r=>!ids.includes(r.updateSheetProperties?.properties?.sheetId)))throw Error('Escopo de escrita incorreto');
+   attempted=true;
+   await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id:SOURCE,requests:req});
+   m=await meta();if(!matches(m,desired,operation==='archive'))throw Error('Alteração não confirmada');
   }
-  if(action!=='archive'){
-   const target=action==='create'?unit:next;
-   for(const table of ['vistoria_weekly_direct_jobs','vistoria_weekly_roster_jobs','vistoria_weekly_direct_binding']){
-    if((await db(table+'?unit=eq.'+encodeURIComponent(target)+'&limit=1'))?.length)return {code:409,body:{error:'Nome reservado pelo histórico. Escolha outro.'}};
-   }
-  }
-  const meta=await request('?fields='+encodeURIComponent('spreadsheetId,sheets(properties(sheetId,title,hidden,gridProperties))'));
-  if(meta.spreadsheetId!==SOURCE)throw Error('Fonte divergente.');
-  const taken=new Set(meta.sheets.map(s=>s.properties.sheetId));let ids=[];
-  if(action==='create'){for(let i=0;i<2;i++){let n=makeId();if(taken.has(n))throw Error('Identificador já utilizado.');taken.add(n);ids.push(n);}}
-  let requests;try{requests=planAreaMutation(meta.sheets,action,unit,next,names,ids);}catch(e){return {code:409,body:{error:e.message}};}
-  const still=await db('vistoria_weekly_fast_control?id=eq.1&lease=eq.'+encodeURIComponent(lease)+'&lease_until=gt.'+encodeURIComponent(new Date().toISOString())+'&select=id');
-  if(still?.length!==1)throw Error('Trava expirada.');
-  wrote=true;await request(':batchUpdate',{method:'POST',body:{requests}});
-  const after=await request('?fields='+encodeURIComponent('spreadsheetId,sheets(properties(sheetId,title,hidden,gridProperties))'));
-  if(after.spreadsheetId!==SOURCE)throw Error('Fonte divergente.');
-  const active=discoverAreaTabs(after.sheets);
-  const target=action==='rename'?next:unit;
-  if(action==='archive'?active.some(x=>x[4]===unit):active.filter(x=>x[4]===target).length!==2)throw Error('Alteração não confirmada.');
-  await refresh(googleAdapter(request),db);
-  return {code:200,body:{ok:true,unit:target,state:'synced'}};
- }catch(e){return {code:503,body:{error:wrote?'Alteração enviada, mas não foi possível confirmar. Confira a planilha antes de repetir.':'Não foi possível acessar a planilha central. Nenhuma alteração foi enviada.'}};}
+  attempted=true;await refresh();
+  return await finish('synced',operation==='archive'?'Área arquivada; dados e histórico preservados.':operation==='rename'?'As duas abas foram renomeadas; histórico preservado.':'Programadas e Corretivas criadas sem copiar OS ou horas.');
+ }catch(e){
+  if(attempted||/429|503|timeout|abort|temporar|fetch failed|Google Planilhas|Falha no banco/i.test(String(e.message)))throw e;
+  return finish('conflict',String(e.message||e).slice(0,250));
+ }
+}
+export function areaAdapter(request=weeklyGoogleRequest){
+ const base=googleAdapter(request);
+ return {...base,mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{
+  if(spreadsheet_id!==SOURCE||!Array.isArray(requests)||!requests.length||requests.length>500||requests.some(r=>Object.keys(r).length!==1||!['addSheet','updateSheetProperties','updateCells','repeatCell','setDataValidation','updateDimensionProperties'].includes(Object.keys(r)[0])))throw Error('Escrita de área fora do escopo');
+  return {result:await request(':batchUpdate',{method:'POST',body:{requests}})};
+ }};
+}
+export async function runAreaImmediate(jobId,{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,leaseId=randomUUID}={}){
+ const lease=leaseId(),stamp=new Date(),expires=new Date(stamp.getTime()+180000).toISOString();let locked=false;
+ try{
+  const rows=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:expires})});
+  if(!rows?.length)return {state:'pending'};locked=true;
+  if(!await canEdit())return {state:'pending'};
+  return await syncWeeklyArea(areaAdapter(request),db,()=>refresh(googleAdapter(request),db),jobId);
+ }catch{return {state:'pending'};}
  finally{if(locked)try{await db('vistoria_weekly_fast_control?id=eq.1&lease=eq.'+encodeURIComponent(lease),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({lease:null,lease_until:null})});}catch{}}
 }
