@@ -452,8 +452,8 @@ async function guarded(action){if(busy||historyBusy)return notify('Aguarde a ope
 async function createNew(){await guarded(async()=>{await persistCurrent();blankReport();await persistCurrent();notify('Nova vistoria aberta. A anterior permanece na lista.');($('identification')||$('meta')).scrollIntoView({behavior:'smooth'})})}
 // Explicit optional action from a confirmed hours entry: preserve the previous report first.
 async function createVistoriaFromWeekly(entry){
- const os=String(entry?.os??'').trim(),tag=String(entry?.tag??'').trim(),objective=String(entry?.description??'').trim();
- if(!os||!tag||!objective){notify('OS, TAG ou descrição indisponível.');return false;}
+ const os=String(entry?.os??'').trim(),tag=String(entry?.tag??'').trim(),objective=String(entry?.description??'').trim(),technician=String(entry?.technician??'').trim();
+ if(!os||!tag||!objective||!technician){notify('OS, TAG, descrição ou técnico indisponível.');return false;}
  let opened=false;
  await guarded(async()=>{
   await persistCurrent();
@@ -462,12 +462,13 @@ async function createVistoriaFromWeekly(entry){
   $('pointWorkOrder').value=os;
   $('tag').value=tag;
   $('objective').value=objective;
+  $('author').value=technician;
   render();
   await persistCurrent();
   opened=true;
   document.querySelector('button[data-view="editor"]')?.click();
-  for(const id of ['workOrder','pointWorkOrder','tag','objective'])$(id).dispatchEvent(new Event('input',{bubbles:true}));
-  notify('Vistoria aberta com OS, TAG e objetivo preenchidos. Revise e complete os demais campos.');
+  for(const id of ['workOrder','pointWorkOrder','tag','objective','author'])$(id).dispatchEvent(new Event('input',{bubbles:true}));
+  notify('Vistoria aberta com OS, TAG, objetivo e técnico preenchidos. Revise e complete os demais campos.');
  });
  return opened;
 }
