@@ -39,7 +39,7 @@
   return {...values,remaining:values.count-values.done,mismatch,source:complete?'manager':'rows'};
  }
  function activeManager(manager,activeNames){if(!manager)return manager;const active=Array.isArray(activeNames)?new Set(activeNames.filter(n=>clean(n)&&!/^\[INATIVO\]/i.test(clean(n))).map(norm)):null;const matrix=part=>{if(!part||!Array.isArray(part.names)||!Array.isArray(part.rows))return part;const keep=part.names.map((name,i)=>({name,i})).filter(({name})=>clean(name)&&!/^\[INATIVO\]/i.test(clean(name))&&(!active||active.has(norm(name))));return {...part,names:keep.map(x=>x.name),rows:part.rows.map(row=>({...row,cells:keep.map(({i})=>row.cells?.[i]||{value:'',color:''})}))};};return {...manager,daily:matrix(manager.daily),weekend:matrix(manager.weekend)};}
- function chooseDirectTechnician(own,techs,requested,admin){const n=requested||own;return n&&techs.includes(n)&&!n.startsWith('[INATIVO] ')&&(admin||n===own)?n:null;}
+ function chooseDirectTechnician(own,techs,requested,canManageHours){const n=requested||own;return n&&techs.includes(n)&&!n.startsWith('[INATIVO] ')&&(canManageHours||n===own)?n:null;}
  function rebaseDirectSubmission(body,fresh,week,technician){
  if(!fresh||fresh.current_week!==week||!fresh.signatures?.[body.unit]||(fresh.rosterBusy||[]).includes(body.unit))throw Error('Programação indisponível ou equipe em atualização. Horários preservados.');
  const g=fresh.groups?.find(x=>x.unit===body.unit&&x.planned===body.planned);
