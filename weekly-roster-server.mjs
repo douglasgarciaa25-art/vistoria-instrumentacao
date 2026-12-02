@@ -27,7 +27,7 @@ export function rosterAdapter(request=weeklyGoogleRequest){
    return {result:{sheets:[...sheets.values()]}};
   }
  },
- mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);const allowed=new Set(['updateCells','updateDimensionProperties','insertDimension','copyPaste','repeatCell','addConditionalFormatRule']);if(!Array.isArray(requests)||requests.length>10020||requests.some(r=>{const k=Object.keys(r),v=r[k[0]];if(k.length!==1||!allowed.has(k[0]))return true;const ranges=[v.start,v.range,v.source,v.destination,...(v.rule?.ranges||[])].filter(Boolean);return !ranges.length||ranges.some(x=>!TABS.has(x.sheetId))||new Set(ranges.map(x=>x.sheetId)).size!==1;}))throw Error('Escrita de equipe fora do escopo');return {result:await call('gravação em lote',':batchUpdate',{method:'POST',body:{requests}})};}
+ mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);const allowed=new Set(['updateCells','updateDimensionProperties','insertDimension','deleteDimension','copyPaste','repeatCell','addConditionalFormatRule']);if(!Array.isArray(requests)||requests.length>10020||requests.some(r=>{const k=Object.keys(r),v=r[k[0]];if(k.length!==1||!allowed.has(k[0]))return true;const ranges=[v.start,v.range,v.source,v.destination,...(v.rule?.ranges||[])].filter(Boolean);return !ranges.length||ranges.some(x=>!TABS.has(x.sheetId))||new Set(ranges.map(x=>x.sheetId)).size!==1||(k[0]==='deleteDimension'&&(v.range?.dimension!=='COLUMNS'||!Number.isInteger(v.range.startIndex)||!Number.isInteger(v.range.endIndex)||v.range.startIndex<5||v.range.endIndex-v.range.startIndex<1||v.range.endIndex-v.range.startIndex>3));}))throw Error('Escrita de equipe fora do escopo');return {result:await call('gravação em lote',':batchUpdate',{method:'POST',body:{requests}})};}
  };
 }
 
@@ -90,6 +90,66 @@ export function planRosterRemoval({sheetId,first,old,names,rows,oldCells,statusC
  return {requests,changed,reset};
 }
 
+export function planRosterStructure({sheetId,first,old,names,header,formulas,planned,operation,newName,removalInputs,removal,end}){
+ const req=[],norm=v=>String(v??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''),col=i=>{let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;};
+ const t=first+names.length*3,c=first+old*3,remaining=operation==='remove'?names.filter((_,i)=>i!==old):names.map((n,i)=>i===old?newName:n);
+ if(!remaining.length)throw Error('Mantenha pelo menos um técnico na área.');
+ const put=(r,k,v)=>({updateCells:{range:{sheetId,startRowIndex:r,endRowIndex:r+1,startColumnIndex:k,endColumnIndex:k+1},rows:[{values:[{userEnteredValue:v.startsWith('=')?{formulaValue:v}:{stringValue:v}}]}],fields:'userEnteredValue'}});
+ const rep=(r1,r2,k,f)=>({repeatCell:{range:{sheetId,startRowIndex:r1,endRowIndex:r2,startColumnIndex:k,endColumnIndex:k+1},cell:{userEnteredValue:{formulaValue:f}},fields:'userEnteredValue'}});
+ const del=(a,b)=>({deleteDimension:{range:{sheetId,dimension:'COLUMNS',startIndex:a,endIndex:b}}});
+ // Validate canonical HH formulas in surviving columns before changing structure.
+ for(let r=2;r<end;r++)for(let k=0;k<names.length;k++){if(k===old)continue;const a=col(first+k*3)+(r+1),b=col(first+k*3+1)+(r+1);if(String(formulas[r]?.[first+k*3+2]??'').replace(/\s/g,'').toUpperCase()!==`=IF(COUNT(${a}:${b})<2;0;MOD(${b}-${a};1))`)throw Error('Fórmula HH fora do padrão; nenhuma coluna removida.');}
+ // Archive the original inputs and old audit notes in a surviving OS cell.
+ for(let i=0;i<removalInputs.oldCells.length;i++){
+  const pair=removalInputs.oldCells[i]||[],prior=removalInputs.orderCells[i]?.[0]?.note,entries=pair.map(x=>({value:x?.userEnteredValue,note:x?.note}));
+  if(!entries.some(x=>x.value||x.note))continue;
+  const entry=JSON.stringify({job:removalInputs.jobId,technician:names[old],operation,inputs:entries,hh:removalInputs.rows[i]?.[c+2]??''});
+  const note=[prior,'[Vistoria auditoria] '+entry].filter(Boolean).join('\n');
+  if(note.length>45000)throw Error('Limite de histórico da OS; exporte a auditoria antes de excluir.');
+  req.push({updateCells:{range:{sheetId,startRowIndex:i+2,endRowIndex:i+3,startColumnIndex:0,endColumnIndex:1},rows:[{values:[{note}]}],fields:'note'}});
+ }
+ for(const r of removal.requests){const k=r.updateCells.range.startColumnIndex;if(k===5&&planned)req.push(r);else if(operation==='replace'){req.push({...r,updateCells:{...r.updateCells,rows:[{values:[{},{}]}]}});}}
+ const deletes=[];let daily=-1,weekend=[],days=[];
+ if(planned){
+  daily=header.findIndex((v,i)=>i>t&&String(v).trim()==='Dias');
+  if(daily!==t+1+names.length||names.some((n,i)=>norm(n)!==norm(header[t+1+i])))throw Error('Quadro gerencial não corresponde à equipe.');
+  const last=header.findIndex((v,i)=>i>daily&&String(v).trim()==='Dias');
+  if(last>daily){weekend=header.slice(daily+1,last).map(v=>String(v??'').trim());days=formulas.slice(2,7).map(row=>String(row?.[last]??'').trim());}
+  if(operation==='remove'){
+   // Remove only the last daily slot, preserving merged managerial anchor and its external references.
+   deletes.push([daily-1,daily]);
+   const count=weekend.filter(n=>norm(n)===norm(names[old])).length;
+   if(count>1)throw Error('Nomes duplicados no quadro de fim de semana.');
+   if(count)deletes.push([last-1,last]);
+   weekend=weekend.filter(n=>norm(n)!==norm(names[old]));
+  }else weekend=weekend.map(n=>norm(n)===norm(names[old])?newName:n);
+ }
+ if(operation==='remove')deletes.push([c,c+3]);
+ for(const [a,b] of deletes.sort((x,y)=>y[0]-x[0]))req.push(del(a,b));
+ const total=first+remaining.length*3;
+ if(operation==='remove'){
+  req.push(put(0,first,'HH Real'));
+  req.push(rep(2,end,total,`=SUM(${remaining.map((_,i)=>col(first+3*i+2)+'3').join(';')})`));
+ }else req.push(put(1,c,newName));
+ if(planned){
+  const base=total+1,day=base+remaining.length;
+  req.push(put(0,base,'Utilização Padrão'));
+  for(let i=0;i<remaining.length;i++){
+   const k=first+3*i,hh=col(k+2);
+   req.push(put(1,base+i,'='+col(k)+'2'),rep(2,7,base+i,`=SUMIF($C$3:$C${end};${col(day)}3;${hh}$3:${hh}${end})`));
+  }
+  const wd=col(day+1+weekend.length);
+  for(let i=0;i<weekend.length;i++){
+   const k=remaining.findIndex(n=>norm(n)===norm(weekend[i]));
+   if(k<0)throw Error('Técnico do fim de semana não pertence à equipe; revise o quadro.');
+   const hh=col(first+3*k+2);
+   req.push(put(1,day+1+i,'='+col(first+3*k)+'2'));
+   for(let r=0;r<days.length;r++)if(days[r])req.push(put(r+2,day+1+i,`=SUMIF($C$3:$C${end};${wd}${r+3};${hh}$3:${hh}${end})`));
+  }
+ }
+ return {requests:req,remaining,total};
+}
+
 // One job covers both tabs of a single area; never copy hours or OS between tabs.
 export function pairedRosterTargets(groups,unit,planned,operation,oldName,newName){
  const key=x=>String(x??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -104,7 +164,7 @@ export function pairedRosterTargets(groups,unit,planned,operation,oldName,newNam
   if(operation==='add'&&fresh)op='noop';
   if(operation==='replace'&&!old)op=fresh?'noop':'add';
   if(operation==='replace'&&old&&fresh)throw Error('Novo técnico já ativo na outra aba; revise a substituição.');
-  if(['add','replace'].includes(op)&&(archived||names.length>=40))throw Error('Nome arquivado ou limite atingido na outra aba.');
+  if(['add','replace'].includes(op)&&(archived||(op==='add'&&names.length>=40)))throw Error('Nome arquivado ou limite atingido na outra aba.');
   return {planned:p,operation:op,old_name:old||'',new_name:newName||'',expected_techs:names};
  });
 }
@@ -152,8 +212,8 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
    const old=expected.indexOf(j.old_name),fresh=str(j.new_name),archive='[INATIVO] '+j.old_name;
    if(['remove','replace'].includes(j.operation)&&(old<0||!j.old_name||j.old_name.startsWith('[INATIVO] ')))throw Error('Técnico de origem inválido');
    if(['add','replace'].includes(j.operation)&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(fresh)||expected.some(x=>norm(x.replace(/^\[INATIVO\] /,''))===norm(fresh))))throw Error('Nome inválido ou já existente (inclusive histórico)');
-   const desired=expected.slice();if(j.operation!=='add')desired[old]=archive;if(j.operation!=='remove')desired.push(fresh);
-   if(equal(names,desired)){if(j.operation==='remove'){const c=first+old*3,live=await values(name,col(c)+'3:'+col(c+1)+p.gridProperties.rowCount);if(live.some(r=>r.some(v=>str(v))))throw Error('Cadastro já arquivado com horas restantes; revisão necessária');}return {requests:[],removed:0,reset:0,preflight:async()=>{},verify:async()=>{if(!equal(parse(await readHeader()).names,desired))throw Error('Equipe mudou após confirmação');}};}
+   const desired=expected.slice();if(j.operation==='remove'){desired.splice(old,1);if(!desired.length)throw Error('Mantenha pelo menos um técnico na área.');}else if(j.operation==='replace')desired[old]=fresh;else desired.push(fresh);
+   if(equal(names,desired)){return {requests:[],removed:0,reset:0,preflight:async()=>{},verify:async()=>{if(!equal(parse(await readHeader()).names,desired))throw Error('Equipe mudou após confirmação');}};}
    if(!equal(names,expected))throw Error('Equipe alterada na planilha. Atualize antes de tentar novamente.');
    const prepared=await values(name,col(t)+'3:'+col(t)+p.gridProperties.rowCount,true);
    const count=prepared.length;if(!count||count>5000||prepared.some((r,i)=>{const f=str(r[0]);if(!f)return true;const cols=expected.map((_,k)=>col(first+2+k*3)+(i+3));return f.replace(/\s/g,'').toUpperCase()!=='=SUM('+cols.join(';')+')';}))throw Error('Fórmulas do Total não seguem o padrão validado; nenhuma alteração realizada.');
@@ -165,32 +225,33 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
    const format=(a,b,c,d,type,pattern)=>({repeatCell:{range:rg(a,b,c,d),cell:{userEnteredFormat:{numberFormat:{type,pattern}}},fields:'userEnteredFormat.numberFormat'}});
    const hide=(c,d,on)=>({updateDimensionProperties:{range:{sheetId:id,dimension:'COLUMNS',startIndex:c,endIndex:d},properties:{hiddenByUser:on},fields:'hiddenByUser'}});
    const requests=[];
-   let removal=null,removalInputs=null;
+   let removal=null,removalInputs=null,structureInputs=null;
    const readRemoval=async()=>{
     const c=first+old*3;
     const rows=await values(name,'A3:'+col(t)+end);
-    const ranges=["'"+name+"'!"+col(c)+"3:"+col(c+1)+end,...(j.planned?["'"+name+"'!F3:F"+end]:[])];
+    const ranges=["'"+name+"'!"+col(c)+"3:"+col(c+1)+p.gridProperties.rowCount,"'"+name+"'!A3:A"+end,...(j.planned?["'"+name+"'!F3:F"+end]:[])];
     const result=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges,cell_fields:'formattedValue,userEnteredValue,note,dataValidation,effectiveValue'});
     const data=result.result.sheets?.find(x=>x.properties.sheetId===id)?.data||[];
     const grid=k=>(data.find(x=>(x.startColumn||0)===k)?.rowData||[]).map(x=>x.values||[]);
-    return {sheetId:id,first,old,names,rows,oldCells:grid(c),statusCells:j.planned?grid(5):[],planned:j.planned,jobId:j.id};
+    const oldCells=grid(c);if(oldCells.slice(end-2).some(pair=>pair.some(x=>x?.userEnteredValue||x?.note)))throw Error('Há dados históricos fora das linhas de HH; revise antes de excluir.');return {sheetId:id,first,old,names,rows,oldCells:oldCells.slice(0,end-2),orderCells:grid(0),statusCells:j.planned?grid(5):[],planned:j.planned,jobId:j.id};
    };
-   if(j.operation==='remove'){removalInputs=await readRemoval();removal=planRosterRemoval(removalInputs);requests.push(...removal.requests);}
-   if(j.operation!=='add'){const c=first+old*3;requests.push(write(1,c,archive),hide(c,c+3,true));if(j.planned){const managerIdx=h.findIndex((v,i)=>i>t&&str(v)==='Dias');const ix=t+1+old;if(managerIdx>ix&&str(h[ix])===j.old_name)requests.push(write(1,ix,'='+col(c)+'2'));}}
-   if(j.operation!=='remove'){
+   const readStructure=async()=>values(name,'A1:'+col(p.gridProperties.columnCount-1)+end,true);
+   if(j.operation!=='add'){removalInputs=await readRemoval();removal=planRosterRemoval(removalInputs);structureInputs=await readStructure();const plan=planRosterStructure({sheetId:id,first,old,names,header:h,formulas:structureInputs,planned:j.planned,operation:j.operation,newName:fresh,removalInputs,removal,end});requests.push(...plan.requests);}
+   if(j.operation==='add'){
     if(expected.length>=40)throw Error('Limite de colunas da equipe');
     requests.push(insert(t,3),paste(1,2,t-3,t,1,2,t,t+3,'PASTE_NORMAL'),write(1,t,fresh),hide(t,t+3,false),paste(2,end,t-3,t,2,end,t,t+3,'PASTE_FORMAT'),paste(2,end,t-3,t-1,2,end,t,t+2,'PASTE_DATA_VALIDATION'),format(2,end,t,t+2,'TIME','hh:mm'),format(2,end,t+2,t+3,'TIME','[h]:mm'),repeat(2,end,t+2,t+3,'=IF(COUNT('+col(t)+'3:'+col(t+1)+'3)<2;0;MOD('+col(t+1)+'3-'+col(t)+'3;1))'),repeat(2,end,t+3,t+4,'=SUM('+[...expected.map((_,i)=>col(first+2+i*3)+'3'),col(t+2)+'3'].join(';')+')'));
     if(j.planned){const day=h.findIndex((v,i)=>i>t&&str(v)==='Dias');if(day<=t+1)throw Error('Matriz de utilização não encontrada');const d=day+3,dayCol=col(d+1),hh=col(t+2);requests.push(insert(d,1),paste(1,7,d-1,d,1,7,d,d+1,'PASTE_FORMAT'),write(1,d,'='+col(t)+'2'),repeat(2,7,d,d+1,'=SUMIF($C$3:$C$'+end+';$'+dayCol+'3;$'+hh+'$3:$'+hh+'$'+end+')'),format(2,7,d,d+1,'TIME','[h]:mm'));const rule=sheet.conditionalFormats?.find(r=>r.gradientRule&&r.ranges?.some(x=>x.startColumnIndex<=day-1&&x.endColumnIndex>day-1&&x.startRowIndex===2));if(rule)requests.push({addConditionalFormatRule:{rule:{ranges:[rg(2,7,d,d+1)],gradientRule:rule.gradientRule},index:0}});}
    }
    // Re-read before committing; reject concurrent edits instead of overwriting them.
    const preflight=async()=>{if(!equal(parse(await readHeader()).names,expected))throw Error('Cabeçalho mudou durante a conferência');
-   if(removal&&!equal(await readRemoval(),removalInputs))throw Error('Horários ou status mudaram durante a conferência');
+   if(removal&&(!equal(await readRemoval(),removalInputs)||!equal(await readStructure(),structureInputs)))throw Error('Horários, status ou fórmulas mudaram durante a conferência');
    };
    const verify=async()=>{
    const m2=await meta(),p2=m2.sheets.find(s=>s.properties.sheetId===id).properties,h2=(await values(name,'A2:'+col(p2.gridProperties.columnCount-1)+'2'))[0]||[],l2=parse(h2);
    if(!equal(l2.names,desired))throw Error('Cabeçalho pós-escrita divergiu; revisar manualmente');
-   if(j.operation!=='remove'){const f=(await values(name,col(l2.t)+'3:'+col(l2.t)+'3',true))[0]?.[0];if(!str(f).includes(col(l2.t-1)+'3'))throw Error('Total pós-escrita não inclui novo técnico');}
-   if(removal){const check=await readRemoval();for(const row of removal.changed){const pair=check.oldCells[row-3]||[];if(pair.some(c=>c.userEnteredValue&&Object.keys(c.userEnteredValue).length)||!['','0','00:00','0:00','00:00:00','0:00:00'].includes(str(check.rows[row-3]?.[first+old*3+2])))throw Error('Horários ou HH não foram eliminados');}for(const row of removal.reset){if(str(check.statusCells[row-3]?.[0]?.formattedValue).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()!=='NAO')throw Error('Status NÃO não confirmado');}}
+   const f=(await values(name,col(l2.t)+'3:'+col(l2.t)+'3',true))[0]?.[0];const wanted='=SUM('+desired.map((_,i)=>col(first+3*i+2)+'3').join(';')+')';if(str(f).replace(/\s/g,'').toUpperCase()!==wanted)throw Error('Total pós-escrita divergiu');
+   if(removal&&j.operation==='replace'){const check=await readRemoval();for(const row of removal.changed){const pair=check.oldCells[row-3]||[];if(pair.some(c=>c.userEnteredValue&&Object.keys(c.userEnteredValue).length)||!['','0','00:00','0:00','00:00:00','0:00:00'].includes(str(check.rows[row-3]?.[first+old*3+2])))throw Error('Horários ou HH não foram eliminados');}for(const row of removal.reset){if(str(check.statusCells[row-3]?.[0]?.formattedValue).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()!=='NAO')throw Error('Status NÃO não confirmado');}}
+   if(j.planned&&j.operation!=='add'){const day=h2.findIndex((v,i)=>i>l2.t&&str(v)==='Dias');if(day!==l2.t+1+desired.length||desired.some((n,i)=>str(h2[l2.t+1+i])!==n))throw Error('Quadro gerencial pós-escrita divergiu');}if(removal&&j.operation==='remove'&&removal.reset.length){const statuses=await values(name,'F3:F'+end);for(const row of removal.reset)if(str(statuses[row-3]?.[0]).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase()!=='NAO')throw Error('Status NÃO não confirmado');}
    };return {requests,preflight,verify,removed:removal?.changed.length||0,reset:removal?.reset.length||0};
  }
 }

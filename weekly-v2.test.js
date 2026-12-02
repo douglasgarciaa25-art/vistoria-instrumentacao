@@ -12,23 +12,24 @@ const tech={google_subject:'testsubject',email:'test@example.invalid',technician
 test('acesso não aprovado e importação por técnico são bloqueados',async()=>{assert.equal((await invoke(makeHandler({auth:async()=>null}), 'GET')).status,403);assert.equal((await invoke(makeHandler({auth:async()=>tech}), 'POST',{week:w,action:'import',csv:'x'})).status,403)});
 test('apontamento usa identidade autenticada e minutos calculados, não os dados forjados pelo cliente',async()=>{let payload;const db=async(path,opts)=>{if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',roster:{edriel:['A','Eletricista']}}}];if(path.startsWith('rpc/')){payload=JSON.parse(opts.body).p;return {id:payload.id}};throw Error('unexpected')};const r=await invoke(makeHandler({auth:async()=>tech,db}), 'POST',{action:'log',week:w,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',date:w,os:'1',description:'Teste',tag:'FL05-MC4500',shift:'D',specialty:'Instrumentista',start:'19:00',end:'07:00',pause:30,status:'Concluída',technician:'Outra pessoa',minutes:999});assert.equal(r.status,200);assert.equal(payload.technician,'Edriel');assert.equal(payload.shift,'A');assert.equal(payload.specialty,'Eletricista');assert.equal(payload.end_min-payload.start_min-payload.pause_minutes,690);assert.equal(payload.minutes,undefined)});
 
-import {runRosterImmediate,rosterAdapter,syncWeeklyRoster,planRosterRemoval,pairedRosterTargets} from './weekly-roster-server.mjs';
+import {runRosterImmediate,rosterAdapter,syncWeeklyRoster,planRosterRemoval,pairedRosterTargets,planRosterStructure} from './weekly-roster-server.mjs';
 const rosterTestId='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const rosterSheetId='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
 const rosterFixture=()=>{
- let header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executado','Teste A','','','Teste B','','','Total','Teste A','Teste B','Dias'];
+ const initial=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executada','Teste A','','','Teste B','','','Total','Teste A','Teste B','Dias'];
  const job={id:rosterTestId,unit:'BV',planned:true,operation:'remove',old_name:'Teste A',expected_techs:['Teste A','Teste B']};
- const writes=[],states=[];let refreshed=0;
+ const writes=[],states=[];let refreshed=0,done=false;
+ const before=[[],initial,...[3,4].map(r=>['1','Teste','SEGUNDA','TAG',1,'NÃO','','','=IF(COUNT(G'+r+':H'+r+')<2;0;MOD(H'+r+'-G'+r+';1))','','','=IF(COUNT(J'+r+':K'+r+')<2;0;MOD(K'+r+'-J'+r+';1))','=SUM(I'+r+';L'+r+')'])];
  const tools={
-  mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:[{properties:{sheetId:0,title:'Programadas Instrumentação BV',gridProperties:{columnCount:16,rowCount:4}}}]}}),
-  mcp__Google_Drive__get_spreadsheet_range:async({range})=>({result:{values:range==='A2:P2'?[header.slice()]:range==='M3:M4'?[['=SUM(I3;L3)'],['=SUM(I4;L4)']]:[]}}),
+  mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:[{properties:{sheetId:0,title:'Programadas Instrumentação BV',gridProperties:{columnCount:done?12:16,rowCount:4}}}]}}),
+  mcp__Google_Drive__get_spreadsheet_range:async({range})=>({result:{values:range==='A2:P2'?[initial.slice()]:range==='A2:L2'?[['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executada','Teste B','','','Total','Teste B','Dias']]:range==='M3:M4'?[['=SUM(I3;L3)'],['=SUM(I4;L4)']]:range==='A1:P4'?before:range==='J3:J3'?[['=SUM(I3)']]:range==='A3:M4'?before.slice(2):[]}}),
   mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[{properties:{sheetId:0},data:[]}]}}),
-  mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes.push(...requests);header[6]='[INATIVO] Teste A';}
+  mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes.push(...requests);done=true;}
  };
  const db=async(path,opts)=>{if(path.startsWith('vistoria_weekly_roster_jobs?state='))return [job];if(path.startsWith('vistoria_weekly_direct_jobs?'))return [];if(opts?.method==='PATCH'){states.push(JSON.parse(opts.body).state);return [{id:job.id}];}throw Error('unexpected');};
  return {tools,db,job,writes,states,refresh:async()=>{refreshed++},refreshed:()=>refreshed};
 };
-test('remoção imediata arquiva apenas cabeçalho e colunas, preservando HH',async()=>{const f=rosterFixture();const result=await syncWeeklyRoster(f.tools,f.refresh,f.db,rosterTestId);assert.equal(result.rosterSynced,1);assert.deepEqual(f.states,['synced']);assert.equal(f.refreshed(),1);assert.ok(f.writes.some(r=>r.updateDimensionProperties?.properties.hiddenByUser));assert.ok(f.writes.every(r=>r.updateDimensionProperties||r.updateCells?.start.rowIndex===1));});
+test('remoção imediata exclui três colunas HH e uma gerencial, preservando o primeiro indicador',async()=>{const f=rosterFixture();const result=await syncWeeklyRoster(f.tools,f.refresh,f.db,rosterTestId);assert.equal(result.rosterSynced,1);assert.deepEqual(f.states,['synced']);assert.equal(f.refreshed(),1);assert.deepEqual(f.writes.filter(r=>r.deleteDimension).map(r=>[r.deleteDimension.range.startIndex,r.deleteDimension.range.endIndex]),[[14,15],[6,9]]);assert.ok(!f.writes.some(r=>r.updateDimensionProperties?.properties.hiddenByUser));});
 test('equipe alterada antes da operação vira conflito sem escrita',async()=>{const f=rosterFixture();f.job.expected_techs=['Outro','Teste A'];const result=await syncWeeklyRoster(f.tools,f.refresh,f.db,rosterTestId);assert.equal(result.rosterConflicts.length,1);assert.equal(f.writes.length,0);assert.deepEqual(f.states,['conflict']);});
 test('lease ausente mantém fila e não acessa Google',async()=>{let google=0;const result=await runRosterImmediate(rosterTestId,{db:async()=>[],canEdit:async()=>{google++;return true;}});assert.equal(result.state,'pending');assert.equal(google,0);});
 test('modo probe verifica acesso sem executar alterações',async()=>{let runs=0,reads=0,finished;const result=await runRosterImmediate(rosterTestId,{db:async(path,opts)=>{if(path.startsWith('rpc/')){finished=JSON.parse(opts.body);return true;}return [{mode:'probe'}]},canEdit:async()=>true,request:async()=>{reads++;return {}},run:async()=>{runs++;throw Error('não pode executar')},leaseId:()=>rosterTestId});assert.equal(result.state,'pending');assert.equal(runs,0);assert.equal(reads,1);assert.equal(finished.p_status,'probe_ok');});
@@ -64,19 +65,18 @@ test('equipe compartilhada mantém escopo BV e não inventa exclusão em aba sem
 });
 test('exclusão conjunta valida ambas as abas antes de gravar, com um lote único',async()=>{
  const make=bad=>{
-  const f=rosterFixture(),header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH','Teste A','','','Teste B','','','Total'];
+  const f=rosterFixture(),header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH','Teste A','','','Teste B','','','Total'];let done=false,batches=0;
+  const formulas=[[],header,...[3,4].map(r=>['1','Teste','SEGUNDA','TAG',1,'','','=IF(COUNT(F'+r+':G'+r+')<2;0;MOD(G'+r+'-F'+r+';1))','','','=IF(COUNT(I'+r+':J'+r+')<2;0;MOD(J'+r+'-I'+r+';1))','=SUM(H'+r+';K'+r+')'])];
   f.job.expected_techs=[{planned:true,operation:'remove',old_name:'Teste A',new_name:'',expected_techs:['Teste A','Teste B']},{planned:false,operation:'remove',old_name:'Teste A',new_name:'',expected_techs:bad?['Outro','Teste B']:['Teste A','Teste B']}];
   const meta=f.tools.mcp__Google_Drive__get_spreadsheet_metadata,range=f.tools.mcp__Google_Drive__get_spreadsheet_range,write=f.tools.mcp__Google_Drive__batch_update_spreadsheet;
-  let batches=0;
-  f.tools.mcp__Google_Drive__get_spreadsheet_metadata=async()=>{const r=await meta();r.result.sheets.push({properties:{sheetId:2093958954,title:'Corretivas Instrumentação BV',gridProperties:{columnCount:12,rowCount:4}}});return r;};
-  f.tools.mcp__Google_Drive__get_spreadsheet_range=async x=>x.sheet_name.startsWith('Corretivas')?{result:{values:x.range==='A2:L2'?[header.slice()]:x.range==='L3:L4'?[['=SUM(H3;K3)'],['=SUM(H4;K4)']]:[]}}:range(x);
-  f.tools.mcp__Google_Drive__batch_update_spreadsheet=async x=>{batches++;await write(x);header[5]='[INATIVO] Teste A';};
+  f.tools.mcp__Google_Drive__get_spreadsheet_metadata=async()=>{const r=await meta();r.result.sheets.push({properties:{sheetId:2093958954,title:'Corretivas Instrumentação BV',gridProperties:{columnCount:done?9:12,rowCount:4}}});return r;};
+  f.tools.mcp__Google_Drive__get_spreadsheet_range=async x=>x.sheet_name.startsWith('Corretivas')?{result:{values:x.range==='A2:L2'?[header.slice()]:x.range==='A2:I2'?[['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH','Teste B','','','Total']]:x.range==='L3:L4'?[['=SUM(H3;K3)'],['=SUM(H4;K4)']]:x.range==='A1:L4'?formulas:x.range==='A3:L4'?formulas.slice(2):x.range==='I3:I3'?[['=SUM(H3)']]:[]}}:range(x);
+  f.tools.mcp__Google_Drive__batch_update_spreadsheet=async x=>{batches++;await write(x);done=true;};
   return {...f,batches:()=>batches};
  };
- const ok=make(false),r=await syncWeeklyRoster(ok.tools,ok.refresh,ok.db,rosterTestId);assert.equal(r.rosterSynced,1);assert.equal(ok.batches(),1);assert.ok(ok.writes.some(x=>x.updateDimensionProperties?.range.sheetId===2093958954));
+ const ok=make(false),r=await syncWeeklyRoster(ok.tools,ok.refresh,ok.db,rosterTestId);assert.equal(r.rosterSynced,1);assert.equal(ok.batches(),1);assert.ok(ok.writes.some(x=>x.deleteDimension?.range.sheetId===2093958954));
  const bad=make(true),c=await syncWeeklyRoster(bad.tools,bad.refresh,bad.db,rosterTestId);assert.equal(c.rosterConflicts.length,1);assert.equal(bad.batches(),0);
 });
-
 test('indicadores de equipe seguem o painel e não confundem ausência de HH pessoal com pendência',()=>{
  const items=Array.from({length:43},(_,i)=>({executed:i<30?'SIM':'NÃO',total_minutes:i<29?240:i===29?1020:0,technicians:[{name:'Douglas',minutes:i<5?480:0}]}));
  const metrics=Array.from({length:10},()=>({value:''}));metrics[1].value='43';metrics[2].value='30';metrics[3].value='133:00';
