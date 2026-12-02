@@ -90,3 +90,20 @@ test('indicadores de equipe seguem o painel e não confundem ausência de HH pes
  assert.equal(C.directTeamDone({executed:'NÃO',total_minutes:60},true),false);
  assert.equal(C.directTeamDone({executed:' sim ',total_minutes:0},true),true);
 });
+
+test('layout compacto: preenchimento principal sem gestão ou históricos, foco exclusivo ao lançar',async()=>{
+ const {readFileSync}=await import('node:fs');const source=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ const html=source.slice(source.indexOf('view.innerHTML=')+15,source.indexOf('`;',source.indexOf('view.innerHTML=')));
+ const field=html.slice(html.indexOf('data-wd-panel="activities"'),html.indexOf('data-wd-panel="indicators"'));
+ const manager=html.slice(html.indexOf('data-wd-panel="indicators"'),html.indexOf('data-wd-panel="jobs"'));
+ const jobs=html.slice(html.indexOf('data-wd-panel="jobs"'));
+ for(const id of ['wdSearch','wdForm','wdStart','wdEnd','wdSave','wdCancel','wdNew','wdAdvancedFilters'])assert.ok(field.includes('id="'+id+'"'),id);
+ for(const id of ['wdTeam','wdPersonalActivity','wdRosterHistory']){assert.ok(!field.includes('id="'+id+'"'));assert.ok(manager.includes('<details id="'+id+'"'));}
+ assert.ok(jobs.includes('<details id="wdJobHistory" hidden>'));
+ assert.match(source,/unitJobs\.filter\(j=>j\.state!=='synced'\)/);
+ assert.match(source,/rosterJobs\.filter\(j=>j\.state!=='synced'\)/);
+ assert.match(source,/wdFormFocus\(true\);\$\('wdForm'\)\.scrollIntoView/);
+ assert.match(source,/wdFormFocus\(false\);\$\('wdForm'\)\.hidden=true/);
+ assert.match(source,/\.wd-filling>:not\(#wdForm\)\{display:none!important\}/);
+ const ids=[...html.matchAll(/id="([^"]+)"/g)].map(x=>x[1]);assert.equal(ids.length,new Set(ids).size);
+});
