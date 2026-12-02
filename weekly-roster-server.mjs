@@ -7,12 +7,13 @@ const SOURCE='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
 const TABS=new Map([[0,'Programadas Instrumentação BV'],[2093958954,'Corretivas Instrumentação BV'],[1184093932,'Programadas Instrumentação DW'],[839412743,'Corretivas Instrumentação DW']]);
 const exact=id=>{if(id!==SOURCE)throw Error('Fonte não autorizada');};
 export function rosterAdapter(request=weeklyGoogleRequest){
+ const call=async(stage,suffix,options)=>{try{return await request(suffix,options);}catch(e){const msg=String(e?.message||'');if(/^Google Planilhas: \d{3}$/.test(msg))throw Error(msg+' · '+stage);throw e;}};
  const base=googleAdapter(request);
  return {...base,
- mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id,include_conditional_format_rules})=>{exact(spreadsheet_id);return {result:await request('?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount))'+(include_conditional_format_rules?',conditionalFormats':'')+')'))};},
- mcp__Google_Drive__get_spreadsheet_range:async({spreadsheet_id,sheet_name,range,value_render_option})=>{exact(spreadsheet_id);if(![...TABS.values()].includes(sheet_name)||!/^([A-Z]+[0-9]+):([A-Z]+[0-9]+)$/.test(range))throw Error('Intervalo fora do escopo');return {result:await request('/values/'+encodeURIComponent("'"+sheet_name+"'!"+range)+'?valueRenderOption='+(value_render_option==='FORMULA'?'FORMULA':'FORMATTED_VALUE'))};},
- mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{exact(spreadsheet_id);for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||![...TABS.values()].includes(m[1]))throw Error('Intervalo fora do escopo');}return {result:await request('?includeGridData=true&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent('sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,note,dataValidation,effectiveValue))))'))};},
- mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);const allowed=new Set(['updateCells','updateDimensionProperties','insertDimension','copyPaste','repeatCell','addConditionalFormatRule']);if(!Array.isArray(requests)||requests.length>10020||requests.some(r=>{const k=Object.keys(r),v=r[k[0]];if(k.length!==1||!allowed.has(k[0]))return true;const ranges=[v.start,v.range,v.source,v.destination,...(v.rule?.ranges||[])].filter(Boolean);return !ranges.length||ranges.some(x=>!TABS.has(x.sheetId))||new Set(ranges.map(x=>x.sheetId)).size!==1;}))throw Error('Escrita de equipe fora do escopo');return {result:await request(':batchUpdate',{method:'POST',body:{requests}})};}
+ mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id,include_conditional_format_rules})=>{exact(spreadsheet_id);return {result:await call('metadados','?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount))'+(include_conditional_format_rules?',conditionalFormats':'')+')'))};},
+ mcp__Google_Drive__get_spreadsheet_range:async({spreadsheet_id,sheet_name,range,value_render_option})=>{exact(spreadsheet_id);if(![...TABS.values()].includes(sheet_name)||!/^([A-Z]+[0-9]+):([A-Z]+[0-9]+)$/.test(range))throw Error('Intervalo fora do escopo');return {result:await call('leitura de valores','/values/'+encodeURIComponent("'"+sheet_name+"'!"+range)+'?valueRenderOption='+(value_render_option==='FORMULA'?'FORMULA':'FORMATTED_VALUE'))};},
+ mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{exact(spreadsheet_id);for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||![...TABS.values()].includes(m[1]))throw Error('Intervalo fora do escopo');}return {result:await call('leitura de células','?includeGridData=true&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent('sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,note,dataValidation,effectiveValue))))'))};},
+ mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);const allowed=new Set(['updateCells','updateDimensionProperties','insertDimension','copyPaste','repeatCell','addConditionalFormatRule']);if(!Array.isArray(requests)||requests.length>10020||requests.some(r=>{const k=Object.keys(r),v=r[k[0]];if(k.length!==1||!allowed.has(k[0]))return true;const ranges=[v.start,v.range,v.source,v.destination,...(v.rule?.ranges||[])].filter(Boolean);return !ranges.length||ranges.some(x=>!TABS.has(x.sheetId))||new Set(ranges.map(x=>x.sheetId)).size!==1;}))throw Error('Escrita de equipe fora do escopo');return {result:await call('gravação em lote',':batchUpdate',{method:'POST',body:{requests}})};}
  };
 }
 
@@ -104,7 +105,7 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
  const jobs=await db('vistoria_weekly_roster_jobs?state=eq.pending&id=eq.'+encodeURIComponent(jobId)+'&limit=1');const result={rosterSynced:0,rosterConflicts:[]};
  const finish=async(j,state,detail)=>{const rows=await db('vistoria_weekly_roster_jobs?id=eq.'+encodeURIComponent(j.id)+'&state=eq.pending',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({state,detail,finished_at:new Date().toISOString()})});if(rows?.length!==1)throw Error('Registro mudou durante a sincronização');};
  for(const j of jobs){
-  let writeAttempted=false;
+  let writeAttempted=false,writeCompleted=false;
   try{
    if(!['add','remove','replace'].includes(j.operation))throw Error('Operação inválida');
    if((await db('vistoria_weekly_direct_jobs?unit=eq.'+encodeURIComponent(j.unit)+'&state=eq.pending&select=id&limit=1')).length)continue;
@@ -118,12 +119,12 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
    }
    for(const plan of plans)await plan.preflight();
    const requests=plans.flatMap(p=>p.requests);
-   if(requests.length){writeAttempted=true;await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
+   if(requests.length){writeAttempted=true;await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});writeCompleted=true;}
    for(const plan of plans)await plan.verify();
    await refresh(tools);const removed=plans.reduce((n,p)=>n+p.removed,0),reset=plans.reduce((n,p)=>n+p.reset,0);
    await finish(j,'synced',j.operation==='remove'?'Equipe removida; '+removed+' apontamentos retirados, '+reset+' OS reabertas; auditoria preservada'+(pair?' · Programadas e Corretivas':''):'Equipe confirmada na planilha; históricos preservados'+(pair?' · Programadas e Corretivas':''));
    result.rosterSynced++;
-  }catch(e){const msg=String(e.message||e).slice(0,300);if((writeAttempted&&!/^Google Planilhas: 400(?:\b|$)/.test(msg))||/timeout|abort|429|temporarily|5\d\d|rate limit|fetch failed|Google Planilhas: (401|403)|Banco indisponível|Falha no banco|Registro mudou/i.test(msg))throw e;await finish(j,'conflict',msg);result.rosterConflicts.push({unit:j.unit,reason:msg});}
+  }catch(e){const msg=String(e.message||e).slice(0,300);if((writeAttempted&&(writeCompleted||!/^Google Planilhas: 400(?:\b|$)/.test(msg)))||/timeout|abort|429|temporarily|5\d\d|rate limit|fetch failed|Google Planilhas: (401|403)|Banco indisponível|Falha no banco|Registro mudou/i.test(msg))throw e;await finish(j,'conflict',msg);result.rosterConflicts.push({unit:j.unit,reason:msg});}
  }
  return result;
  async function prepare(j){
