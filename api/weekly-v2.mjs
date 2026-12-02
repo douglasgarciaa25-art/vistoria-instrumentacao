@@ -77,9 +77,9 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
       await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});return reply(200,{ok:true});
      }
      if(week!==currentProgrammingWeek())return reply(409,{error:'A planilha online recebe horas apenas da semana atual.'});
-     if(b.signature!==signature)return reply(409,{error:'Programação atualizada. Atualize a lista e tente novamente.'});
      if(!uuid(String(b.id||''))||typeof b.planned!=='boolean')return reply(400,{error:'Lançamento inválido'});
      const existingJob=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(existingJob)return reply(200,{ok:true,...(existingJob.state==='pending'?await hoursSync(b.id,{db}):{state:existingJob.state})});
+     if(b.signature!==signature)return reply(409,{error:'Programação atualizada. Atualize a lista e tente novamente.'});
      const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),name=C.directTechnician(tech,g?.techs||[]);
      if(!name||name.startsWith('[INATIVO] '))return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
      let target;const editing=b.edit===true;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);

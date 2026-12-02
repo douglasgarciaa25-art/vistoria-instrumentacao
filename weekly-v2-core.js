@@ -38,5 +38,13 @@
   return {...values,remaining:values.count-values.done,mismatch,source:complete?'manager':'rows'};
  }
  function activeManager(manager,activeNames){if(!manager)return manager;const active=Array.isArray(activeNames)?new Set(activeNames.filter(n=>clean(n)&&!/^\[INATIVO\]/i.test(clean(n))).map(norm)):null;const matrix=part=>{if(!part||!Array.isArray(part.names)||!Array.isArray(part.rows))return part;const keep=part.names.map((name,i)=>({name,i})).filter(({name})=>clean(name)&&!/^\[INATIVO\]/i.test(clean(name))&&(!active||active.has(norm(name))));return {...part,names:keep.map(x=>x.name),rows:part.rows.map(row=>({...row,cells:keep.map(({i})=>row.cells?.[i]||{value:'',color:''})}))};};return {...manager,daily:matrix(manager.daily),weekend:matrix(manager.weekend)};}
- root.VistoriaWeeklyCore={directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directRowKey,directTime};
+ function rebaseDirectSubmission(body,fresh,week,technician){
+ if(!fresh||fresh.current_week!==week||!fresh.signatures?.[body.unit]||(fresh.rosterBusy||[]).includes(body.unit))throw Error('Programação indisponível ou equipe em atualização. Horários preservados.');
+ const g=fresh.groups?.find(x=>x.unit===body.unit&&x.planned===body.planned);
+ if(!g?.own_tech||g.own_tech!==technician)throw Error('Cadastro do técnico alterado. Horários preservados; confira a equipe.');
+ if(body.new_corrective){if(g.items.some(x=>directRowKey(x)===directRowKey(body)))throw Error('Esta corretiva já existe. Horários preservados; selecione a OS cadastrada.');}
+ else {const rows=g.items.filter(x=>directRowKey(x)===body.row_key);if(rows.length!==1)throw Error('A OS foi alterada ou removida. Horários preservados; confira a atividade.');const slot=rows[0].technicians.find(t=>t.name===technician);if(!slot||(body.edit?(directTime(slot.start)!==body.previous_start||directTime(slot.end)!==body.previous_end):Boolean(slot.start||slot.end)))throw Error('Os horários desta OS foram alterados. Horários preservados; confira o registro antes de editar.');}
+ return {...body,signature:fresh.signatures[body.unit]};
+ }
+ root.VistoriaWeeklyCore={directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directRowKey,directTime,rebaseDirectSubmission};
 })(globalThis);
