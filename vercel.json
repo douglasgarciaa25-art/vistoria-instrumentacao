@@ -5,15 +5,11 @@
   ],
   "builds": [
     {
-      "src": "api/weekly-fast-sync.mjs",
+      "src": "api/weekly-v2.mjs",
       "use": "@vercel/node",
       "config": {
         "maxDuration": 60
       }
-    },
-    {
-      "src": "api/weekly-v2.mjs",
-      "use": "@vercel/node"
     },
     {
       "src": "api/weekly-sheet.mjs",
@@ -113,7 +109,7 @@
   "routes": [
     {
       "src": "/api/weekly-fast-sync",
-      "dest": "/api/weekly-fast-sync.mjs"
+      "dest": "/api/weekly-v2.mjs?fast=1"
     },
     {
       "src": "/api/weekly-v2",
