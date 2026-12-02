@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import '../weekly-v2-core.js';
 import fastSyncHandler from './weekly-fast-sync.mjs';
+import {runHoursImmediate} from '../weekly-fast-sync.mjs';
 import {runRosterImmediate,pairedRosterTargets} from '../weekly-roster-server.mjs';
 const C=globalThis.VistoriaWeeklyCore;
 const roster={'edriel':['A','Eletricista'],'lawander':['A','Instrumentista'],'cristiano':['B','Eletricista'],'aley':['B','Instrumentista'],'jhonatas':['C','Eletricista'],'romulo':['C','Instrumentista'],'elies':['D','Eletricista'],'joao lucas':['D','Instrumentista']};
@@ -11,7 +12,7 @@ const eq=v=>encodeURIComponent(String(v));
 export const currentProgrammingWeek=(now=new Date())=>C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now));
 const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 async function pageAll(db,path){const out=[];for(let i=0;i<20;i++){const page=await db(path+'&limit=500&offset='+(i*500));if(!Array.isArray(page))throw Error('Resposta inválida');out.push(...page);if(page.length<500)return out;}throw Error('Semana acima do limite de consulta');}
-export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate}={}){
+export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=runHoursImmediate}={}){
  return async function handler(req,res){
   res.setHeader('Cache-Control','no-store');const reply=(s,b)=>res.status(s).json(b);
   try{
@@ -21,6 +22,13 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    const source=sheetRef?.payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'?sheetRef.payload:null, candidate=(source?.roster||{})[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
+   if(req.method==='POST'&&req.body?.action==='direct-retry'){
+    const id=String(req.body.id||'');if(!uuid(id))return reply(400,{error:'Envio inválido.'});
+    const job=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(id)+'&actor=eq.'+eq(member.google_subject)+'&select=id,state&limit=1'))?.[0];
+    if(!job)return reply(404,{error:'Envio não encontrado.'});
+    if(job.state!=='pending')return reply(200,{ok:true,state:job.state});
+    return reply(200,{ok:true,...await hoursSync(id,{db})});
+   }
    if(req.method==='POST'&&req.body?.action==='roster-change'){
     if(!admin)return reply(403,{error:'Gerenciamento de nomes reservado ao administrador.'});
     const b=req.body,unit=b.unit,planned=b.planned,operation=b.operation,old_name=clean(b.old_name,120),new_name=clean(b.new_name,80);
@@ -71,7 +79,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
      if(week!==currentProgrammingWeek())return reply(409,{error:'A planilha online recebe horas apenas da semana atual.'});
      if(b.signature!==signature)return reply(409,{error:'Programação atualizada. Atualize a lista e tente novamente.'});
      if(!uuid(String(b.id||''))||typeof b.planned!=='boolean')return reply(400,{error:'Lançamento inválido'});
-     const existingJob=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(existingJob)return reply(200,{ok:true,state:existingJob.state});
+     const existingJob=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(existingJob)return reply(200,{ok:true,...(existingJob.state==='pending'?await hoursSync(b.id,{db}):{state:existingJob.state})});
      const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),name=C.directTechnician(tech,g?.techs||[]);
      if(!name||name.startsWith('[INATIVO] '))return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
      let target;const editing=b.edit===true;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
@@ -110,7 +118,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
       await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});
      }
      try{await db('vistoria_weekly_direct_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,week,planned:b.planned,actor:member.google_subject,technician:name,target,start_min:d.start_min,end_min:d.end_min,executed:b.planned&&b.executed===true,signature})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Outro apontamento foi recebido ou a programação mudou. Atualize a lista antes de tentar novamente.'});throw e;}
-     return reply(200,{ok:true,state:'pending'});
+     return reply(200,{ok:true,...await hoursSync(b.id,{db})});
     }
    }
    if(req.method==='GET'){
