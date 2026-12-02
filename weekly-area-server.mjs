@@ -114,6 +114,10 @@ export async function syncWeeklyArea(tools,db,refresh,jobId){
    m=await meta();if(!matches(m,desired,operation==='archive'))throw Error('Alteração não confirmada');
   }
   attempted=true;await refresh();
+  const verified=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
+  if(verified?.source_id!==SOURCE||!Array.isArray(verified.groups))throw Error('Referência indisponível após alteração');
+  const actual=verified.groups.filter(g=>g.unit===desired);
+  if(operation==='archive'?actual.length!==0:actual.length!==2||![true,false].every((p,i)=>actual.some(g=>g.planned===p&&g.sheet_id===ids[i]&&g.read_only===false)))throw Error('As abas ainda não foram confirmadas no aplicativo');
   return await finish('synced',operation==='archive'?'Área arquivada; dados e histórico preservados.':operation==='rename'?'As duas abas foram renomeadas; histórico preservado.':'Programadas e Corretivas criadas sem copiar OS ou horas.');
  }catch(e){
   if(attempted||/429|503|timeout|abort|temporar|fetch failed|Google Planilhas|Falha no banco/i.test(String(e.message)))throw e;
