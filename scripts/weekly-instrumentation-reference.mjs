@@ -1,3 +1,14 @@
+
+// Read the native management block, including displayed formula results and conditional colors.
+async function nativeManager(tools,spreadsheet_id,name,values){
+ const str=v=>String(v??'').trim(), labels=['Total programado HH','Quantidade de ordens programadas','Ordens concluídas','HH Realizado','Não Programado N° Ordens','Não Programado HH','Aderência à programação','Utilização padrão','Disponível padrão','Aderência ao HH Programado'];
+ const norm=s=>str(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ if(norm(values[0]?.[22])!==norm('Utilização Padrão')||!labels.every((l,i)=>norm(values[7+i*2]?.[22])===norm(l)))return null;
+ let styles=[];try{const r=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!W1:AF7"],cell_fields:'effectiveFormat(backgroundColor,backgroundColorStyle)'});styles=r.result?.sheets?.find(s=>s.properties?.title===name)?.data?.[0]?.rowData||[]}catch{}
+ const color=(r,c)=>{const f=styles[r]?.values?.[c]?.effectiveFormat,b=f?.backgroundColorStyle?.rgbColor||f?.backgroundColor;if(!b||!['red','green','blue'].some(k=>typeof b[k]==='number'))return '';return '#'+['red','green','blue'].map(k=>Math.max(0,Math.min(255,Math.round(Number(b[k]||0)*255))).toString(16).padStart(2,'0')).join('');};
+ const matrix=(cols,dayCol)=>({names:cols.map(i=>str(values[1]?.[22+i])),rows:values.slice(2,7).map((v,i)=>({day:str(v[22+dayCol]),cells:cols.map(c=>({value:str(v[22+c]),color:color(i+2,c)}))})).filter(r=>r.day)});
+ return {source_sheet:name,source_range:'W1:AF29',metrics:labels.map((label,i)=>({label,value:str(values[8+i*2]?.[22])})),daily:matrix([0,1,2,3,4],5),weekend:matrix([6,7,8],9),justifications:values.slice(28,35).flatMap(r=>r.slice(22,34)).map(str).filter(Boolean).slice(0,20),captured_at:new Date().toISOString()};
+}
 async function refreshInstrumentation(tools){
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',project_id='qwfsvyqyxpraulmwkfdb';
  const m=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
@@ -12,7 +23,8 @@ async function refreshInstrumentation(tools){
   const starts=planned?[6,9,12,15,18]:[5,8,11,14],total=planned?21:17,techs=starts.map(i=>str(v[1][i]));
   if(techs.some(x=>!x)||str(v[1][total])!=='Total')throw Error('Colunas HH alteradas: '+name);
   const items=v.slice(2).map((r,i)=>({r,row:i+3})).filter(x=>str(x.r[0])&&str(x.r[1])).map(({r,row})=>({row,os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),area:area(r[3]),planned_minutes:num(r[4])===null?null:Math.round(num(r[4])*60),executed:planned?str(r[5]):'',total_minutes:minutes(r[total]),technicians:starts.map((j,k)=>({name:techs[k],start:str(r[j]),end:str(r[j+1]),minutes:minutes(r[j+2])}))}));
-  groups.push({name,unit,planned,techs,items});
+  const manager=planned?await nativeManager(tools,spreadsheet_id,name,v):null;
+  groups.push({name,unit,planned,techs,items,...(manager?{manager}:{})});
  }
  const all=groups.flatMap(g=>g.items),bv=groups.find(g=>g.unit==='BV'&&g.planned);
  const unique=xs=>[...new Set(xs.filter(Boolean))];
