@@ -80,9 +80,11 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
      if(!uuid(String(b.id||''))||typeof b.planned!=='boolean')return reply(400,{error:'Lançamento inválido'});
      const existingJob=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(existingJob)return reply(200,{ok:true,...(existingJob.state==='pending'?await hoursSync(b.id,{db}):{state:existingJob.state})});
      if(b.signature!==signature)return reply(409,{error:'Programação atualizada. Atualize a lista e tente novamente.'});
-     const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),name=C.directTechnician(tech,g?.techs||[]);
-     if(!name||name.startsWith('[INATIVO] '))return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
-     let target;const editing=b.edit===true;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
+     const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned),own=C.directTechnician(tech,g?.techs||[]),name=b.technician==null?own:b.technician;
+     if(!g||(!admin&&!own)||typeof name!=='string'||!g.techs.includes(name)||name.startsWith('[INATIVO] '))return reply(403,{error:'Sua conta não corresponde a uma coluna de profissional nesta aba. Confira o cadastro com a liderança.'});
+     let target;const deleting=b.delete===true,editing=b.edit===true||deleting;
+     if(editing&&!admin&&name!==own)return reply(403,{error:'Somente o próprio técnico ou administrador pode editar ou excluir horas existentes.'});
+     if(deleting&&b.new_corrective)return reply(400,{error:'Exclusão inválida.'});const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
      if(b.new_corrective===true&&!b.planned&&!editing){
       const os=clean(b.os,40),description=clean(b.description),tag=clean(b.tag,100),day=clean(b.day,20);
       if(!/^[A-Za-z0-9.-]{1,40}$/.test(os)||!description||!tag||!C.directDay(week,day))return reply(400,{error:'Informe OS, descrição, TAG e dia da corretiva'});
@@ -96,20 +98,20 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
       if(editing){
        const oldStart=C.directTime(slot.start),oldEnd=C.directTime(slot.end);
        if(!oldStart||!oldEnd||oldStart!==b.previous_start||oldEnd!==b.previous_end)return reply(409,{error:'Os horários anteriores mudaram ou são inválidos. Atualize antes de editar.'});
-       target.previous_start=oldStart;target.previous_end=oldEnd;target.edit=true;
-       if(b.start===oldStart&&b.end===oldEnd)return reply(400,{error:'Nenhum horário foi alterado.'});
+       target.previous_start=oldStart;target.previous_end=oldEnd;target.edit=true;if(deleting)target.delete=true;
+       if(!deleting&&b.start===oldStart&&b.end===oldEnd)return reply(400,{error:'Nenhum horário foi alterado.'});
       }else if(slot.start||slot.end)return reply(409,{error:'Já existem horários nesta coluna. Use Editar horas.'});
      }
      const date=C.directDay(week,target.day);if(!date)return reply(400,{error:'Dia da atividade inválido'});
-     let d;try{d=C.duration(b.start,b.end,0);}catch(e){return reply(400,{error:e.message})}
+     let d;try{d=C.duration(deleting?target.previous_start:b.start,deleting?target.previous_end:b.end,0);}catch(e){return reply(400,{error:e.message})}
      // Check hours already recorded in this unit, including across midnight. BV/DW may be duplicate views.
      const base=Date.parse(date+'T00:00:00Z')/60000, a=base+d.start_min,z=base+d.end_min;
-     const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){if(editing&&group.planned===b.planned&&C.directRowKey(item)===C.directRowKey(target))continue;const t=item.technicians.find(v=>C.directTechnician(tech,group.techs)===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(C.directTime(t.start),C.directTime(t.end),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes]);}catch{}}
-     const pending=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&week=eq.'+eq(week)+'&actor=eq.'+eq(member.google_subject)+'&state=eq.pending&order=id.asc');
+     const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){if(editing&&group.planned===b.planned&&C.directRowKey(item)===C.directRowKey(target))continue;const t=item.technicians.find(v=>C.directTechnician(name,group.techs)===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(C.directTime(t.start),C.directTime(t.end),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes]);}catch{}}
+     const pending=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&week=eq.'+eq(week)+'&technician=eq.'+eq(name)+'&state=eq.pending&order=id.asc');
      if(pending.some(j=>j.id===b.id))return reply(200,{ok:true,state:'pending'});
      if(pending.some(j=>j.planned===b.planned&&C.directRowKey(j.target)===C.directRowKey(target)))return reply(409,{error:'Esta OS já possui um apontamento aguardando sincronização para você.'});
      for(const j of pending){const day=C.directDay(week,j.target.day);if(day){const epoch=Date.parse(day+'T00:00:00Z')/60000;ranges.push([epoch+j.start_min,epoch+j.end_min,day,j.end_min-j.start_min]);}}
-     if(ranges.some(x=>x[0]<z&&a<x[1])||ranges.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0)+d.minutes>720)return reply(409,{error:'Horário sobreposto ou limite de 12 HH ultrapassado.'});
+     if(!deleting&&(ranges.some(x=>x[0]<z&&a<x[1])||ranges.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0)+d.minutes>720))return reply(409,{error:'Horário sobreposto ou limite de 12 HH ultrapassado.'});
      // Bind automatically only after identity, OS and hours have passed validation.
      // Do not change a binding while a different snapshot still has queued jobs.
      if(!binding||binding.week!==week||binding.signature!==signature){
@@ -117,7 +119,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
       if(waiting.length)return reply(409,{error:'Há horas aguardando envio da programação anterior. Confira Envios.'});
       await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});
      }
-     try{await db('vistoria_weekly_direct_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,week,planned:b.planned,actor:member.google_subject,technician:name,target,start_min:d.start_min,end_min:d.end_min,executed:b.planned&&b.executed===true,signature})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Outro apontamento foi recebido ou a programação mudou. Atualize a lista antes de tentar novamente.'});throw e;}
+     try{await db('vistoria_weekly_direct_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,week,planned:b.planned,actor:member.google_subject,technician:name,target,start_min:d.start_min,end_min:d.end_min,executed:!deleting&&b.planned&&b.executed===true,signature})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Outro apontamento foi recebido ou a programação mudou. Atualize a lista antes de tentar novamente.'});throw e;}
      return reply(200,{ok:true,...await hoursSync(b.id,{db})});
     }
    }
