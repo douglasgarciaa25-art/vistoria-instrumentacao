@@ -19,10 +19,12 @@ const C=globalThis.VistoriaWeeklyCore;
 const SOURCE='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
 const TABS=new Set(['Programadas Instrumentação BV','Corretivas Instrumentação BV','Programadas Instrumentação DW','Corretivas Instrumentação DW']);
 function exact(id){if(id!==SOURCE)throw Error('Fonte não autorizada');}
-function a1(name,range){if(!TABS.has(name)||!/^[A-Z]+[0-9]+:[A-Z]+[0-9]+$/.test(range))throw Error('Intervalo fora do escopo');return "'"+name+"'!"+range;}
+const AREA_TAB=/^(Programadas|Corretivas) Instrumentação ([A-Z0-9][A-Z0-9 _-]{0,39})$/;
+export function discoverAreaTabs(sheets){const pairs=new Map();for(const {properties:p} of sheets||[]){const m=AREA_TAB.exec(p?.title||'');if(!m||p.hidden||!p.gridProperties)continue;const unit=m[2],planned=m[1]==='Programadas',pair=pairs.get(unit)||{};pair[planned?'planned':'corrective']=p;pairs.set(unit,pair);}return [...pairs].filter(([,p])=>p.planned&&p.corrective).flatMap(([unit,p])=>[true,false].map(planned=>{const t=p[planned?'planned':'corrective'];return [t.title,t.sheetId,t.gridProperties.rowCount,weeklyCol(t.gridProperties.columnCount-1),unit,planned];}));}
+function a1(name,range){if(!(TABS.has(name)||AREA_TAB.test(name))||!/^[A-Z]+[0-9]+:[A-Z]+[0-9]+$/.test(range))throw Error('Intervalo fora do escopo');return "'"+name+"'!"+range;}
 export function googleAdapter(request=weeklyGoogleRequest){
  return {
-  mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id})=>{exact(spreadsheet_id);return {result:await request('?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)) )'))}},
+  mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id})=>{exact(spreadsheet_id);return {result:await request('?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)) )'))}},
   mcp__Google_Drive__get_spreadsheet_range:async({spreadsheet_id,sheet_name,range})=>{exact(spreadsheet_id);return {result:await request('/values/'+encodeURIComponent(a1(sheet_name,range))+'?valueRenderOption=FORMATTED_VALUE')}},
   mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{exact(spreadsheet_id);for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||a1(m[1],m[2])!==r)throw Error('Intervalo não autorizado');}return {result:await request('?includeGridData=true&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent('sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,dataValidation,effectiveValue,effectiveFormat(numberFormat,backgroundColor,backgroundColorStyle)))))'))}},
   mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);if(!Array.isArray(requests)||requests.length>3||requests.some(r=>Object.keys(r).length!==1||!r.updateCells||r.updateCells.fields!=='userEnteredValue'||![0,2093958954,1184093932,839412743].includes(r.updateCells.range.sheetId)||r.updateCells.range.startRowIndex<2))throw Error('Escrita fora do escopo');return {result:await request(':batchUpdate',{method:'POST',body:{requests}})}}
@@ -34,8 +36,8 @@ async function refreshInstrumentation(tools,db){
  const m=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
  const specs=[['Programadas Instrumentação BV',0,2003,'AH','BV',true],['Corretivas Instrumentação BV',2093958954,1000,'AC','BV',false],['Programadas Instrumentação DW',1184093932,2003,'AH','DW',true],['Corretivas Instrumentação DW',839412743,1000,'AC','DW',false]];
  const str=v=>String(v??'').trim(),num=v=>{const s=str(v).replace(',','.');return s&&Number.isFinite(Number(s))?Number(s):null},minutes=v=>{const a=str(v).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return a?Number(a[1])*60+Number(a[2])+Number(a[3]||0)/60:null;},area=t=>{const a=str(t).toUpperCase().split(/[-_]/).filter(Boolean);return /^FL\d+$/.test(a[0])?(a[1]||'Sem área'):a[0]||'Sem área'};
- const groups=[];
- for(const [name,id,rows,col,unit,planned] of specs){
+ const groups=[],extraSpecs=discoverAreaTabs(m.sheets).filter(s=>!['BV','DW'].includes(s[4])),extraGroups=new Map();
+ for(const [name,id,rows,col,unit,planned] of [...specs,...extraSpecs]){const extra=!['BV','DW'].includes(unit);try{
   const p=m.sheets.find(s=>s.properties.sheetId===id)?.properties;
   if(!p||p.title!==name||p.gridProperties.rowCount<rows)throw Error('Estrutura da planilha alterada: '+name);
   const response=await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A1:'+weeklyCol(p.gridProperties.columnCount-1)+p.gridProperties.rowCount});
@@ -43,8 +45,9 @@ async function refreshInstrumentation(tools,db){
   const {starts,total,techs,active}=weeklyLayout(v[1],planned);
   const items=v.slice(2).map((r,i)=>({r,row:i+3})).filter(x=>str(x.r[0])&&str(x.r[1])).map(({r,row})=>({row,os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),area:area(r[3]),planned_minutes:num(r[4])===null?null:Math.round(num(r[4])*60),executed:planned?str(r[5]):'',total_minutes:minutes(r[total]),technicians:starts.map((j,k)=>({name:techs[k],start:str(r[j]),end:str(r[j+1]),minutes:minutes(r[j+2])}))}));
   const manager=planned?await nativeManager(tools,spreadsheet_id,name,v,total):null;
-  groups.push({name,unit,planned,techs,active_techs:active,items,...(manager?{manager}:{})});
- }
+  const group={name,unit,planned,techs,active_techs:active,items,read_only:extra,...(manager?{manager}:{})};if(extra){if(planned&&!manager)throw Error('Painel gerencial não compatível');const pair=extraGroups.get(unit)||[];pair.push(group);extraGroups.set(unit,pair);}else groups.push(group);
+ }catch(e){if(!extra)throw e;extraGroups.delete(unit);}}
+ for(const pair of extraGroups.values())if(pair.length===2&&pair.some(g=>g.planned)&&pair.some(g=>!g.planned))groups.push(...pair);
  const all=groups.flatMap(g=>g.items),bv=groups.find(g=>g.unit==='BV'&&g.planned);
  const unique=xs=>[...new Set(xs.filter(Boolean))];
  const ref={source_id:spreadsheet_id,source_title:m.properties.title,roster:{},areas:unique(all.map(x=>x.area)),tags:unique(all.map(x=>x.tag)),orders:unique(all.map(x=>x.os)),descriptions:unique(all.map(x=>x.description))};
