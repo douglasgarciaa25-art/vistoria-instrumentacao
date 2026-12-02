@@ -61,3 +61,12 @@ test('Mostrar finalizadas na nuvem conserva seleção e revela apenas resultados
  assert.match(cloud,/finalizedLabel\.textContent=vistoriaFinalizedLabel\(finalizedCount,showFinalized\.checked\)/);
  assert.match(cloud,/const match=matchesFilters&&vistoriaVisible\(current,showFinalized\.checked\)/);
 });
+
+
+test('pastas mostram criticidade por TAG, sem duplicar registros ou sinalizar pontos corrigidos',()=>{
+ const h=readFileSync('history.js','utf8');const src=h.slice(h.indexOf('function vistoriaFolderCounts('),h.indexOf('function vistoriaTagFoldersHtml('));
+ const {vistoriaFolderCounts,vistoriaFolderSignals,vistoriaFolderTodayFirst}=new Function('today','vistoriaTechnicalTag','vistoriaPointClosed',src+';return {vistoriaFolderCounts,vistoriaFolderSignals,vistoriaFolderTodayFirst};')(()=> '2026-12-02',v=>String(v||'').trim().toUpperCase(),p=>['Corrigido','Sem pendência'].includes(p?.status));
+ const a={id:'a',document:{meta:{date:'2026-12-02'},records:[{tag:'A',priority:'Crítica',status:'Pendente'},{tag:'A',priority:'Crítica',status:'Corrigido'},{tag:'B',status:'Em acompanhamento'},{tag:'A',status:'Pendente'}]}};
+ const b={id:'b',document:{meta:{date:'2026-12-01'},records:[{tag:'A',priority:'Crítica',status:'Sem pendência'}]}};
+ assert.deepEqual(vistoriaFolderCounts([a,a,b],'A'),{critical:1,pending:1,progress:0,closed:2,other:0,today:1});assert.deepEqual(vistoriaFolderSignals([a],'B'),[['today','1 de hoje'],['progress','1 em acompanhamento']]);assert.deepEqual(vistoriaFolderSignals([b],'A'),[['done','Sem pendências']]);assert.equal(vistoriaFolderCounts([a],'A','2026-12-03').today,0);assert.equal(vistoriaFolderTodayFirst(['A',{rows:[a]}],['A',{rows:[b]}]),-1);
+});
