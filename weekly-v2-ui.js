@@ -154,7 +154,7 @@
   const operation=$('wdTeamOp').value,old_name=operation==='add'?'':$('wdTeamOld').value,new_name=operation==='remove'?'':$('wdTeamNew').value.trim();
   if(operation!=='add'&&!old_name||operation!=='remove'&&!new_name){$('wdTeamStatus').textContent='Informe o profissional e o novo nome quando necessário.';return;}
   const label=({add:'Adicionar',remove:'Excluir da equipe ativa',replace:'Substituir'})[operation];
-  if(!confirm(label+' '+[old_name,new_name].filter(Boolean).join(' → ')+' em '+g.name+'? As horas anteriores serão preservadas.'))return;
+  if(!confirm(label+' '+[old_name,new_name].filter(Boolean).join(' → ')+' em '+g.name+'? '+(operation==='remove'?'As horas deste técnico serão retiradas dos totais e as OS sem outro apontamento voltarão para NÃO. Os valores originais ficam registrados para auditoria.':'As horas anteriores serão preservadas.')))return;
   const body={action:'roster-change',unit:g.unit,planned:g.planned,operation,old_name,new_name,expected_techs:g.techs},fp=JSON.stringify([week(),body]);
   if(fp!==wdTeamFingerprint){wdTeamFingerprint=fp;wdTeamPendingId=crypto.randomUUID();}body.id=wdTeamPendingId;
   directBusy=true;$('wdTeamSave').disabled=true;$('wdTeamStatus').textContent='Enviando alteração…';
