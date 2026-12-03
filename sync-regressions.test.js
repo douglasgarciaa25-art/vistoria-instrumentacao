@@ -539,3 +539,22 @@ test('confirmação de equipamentos aguarda chamada concorrente e não declara s
  queue.push({id:'pending'});assert.notEqual(await context.syncSharedEquipment(true),true);
  assert.match(vm.runInContext('equipmentSyncError',context),/aguardando envio/);
 });
+
+test('botão de sincronização autoriza sessão persistente e agenda somente envios da conta atual',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  async function armBackgroundSync('),src.indexOf('  async function synchronizeEverything('));
+ let registered=[],jobs=[],status=200,subject='tech',confirmed=false;
+ const context={persistentSessionConfirmed:true,queueMember:{google_subject:'tech'},validToken:()=>true,navigator:{serviceWorker:{getRegistration:async()=>({sync:{register:async t=>registered.push(t)}})}},window:{VistoriaBackground:{list:async()=>jobs}},fetch:async()=>({ok:status===200,status,json:async()=>({subject})}),AbortSignal,teamRequest:async()=>({member:{google_subject:'tech'}}),sessionIndicator:v=>{confirmed=v},enablePersistent:async()=>true,historyBusy:false,busy:false};
+ vm.createContext(context);vm.runInContext(block,context);
+ const member={google_subject:'tech'};
+ jobs=[{subject:'other',state:'pending'}];assert.equal(await context.armBackgroundSync(member),true);assert.equal(registered.length,0);
+ jobs.push({subject:'tech',state:'pending'});assert.equal(await context.armBackgroundSync(member),true);assert.deepEqual(registered,['vistoria-background']);
+ context.persistentSessionConfirmed=false;assert.equal(await context.armBackgroundSync(member),false);
+ assert.equal(await context.ensurePersistentForSync(),true);assert.equal(confirmed,true);
+ subject='other';await assert.rejects(context.ensurePersistentForSync(),/diferente/);
+ status=401;assert.equal(await context.ensurePersistentForSync(),false);
+ status=503;await assert.rejects(context.ensurePersistentForSync(),/temporariamente/);
+ assert.match(src,/if\(interactive&&!await ensurePersistentForSync\(\)\)return/);
+ assert.match(src,/await queueOfflineEdits\(true\)/);
+ assert.match(file('sw.js'),/result\?\.authenticated&&result.pending>0/);
+});
