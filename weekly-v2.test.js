@@ -303,3 +303,17 @@ test('cancelar vistoria retorna ao mesmo lançamento e preserva trabalho já rea
  ctx.activeReportId='r1';ctx.weeklyVistoriaReturn=context;events.length=0;doc.records.push({tag:'TAG-A'});assert.equal(await ctx.cancelAndReturnWeeklyVistoria(),true);assert.equal(saved,1);assert.equal(moved,2);assert.equal(events[0].detail.draftPreserved,true);
  ctx.activeReportId='r1';ctx.weeklyVistoriaReturn={...context,reportId:'outro'};events.length=0;assert.equal(await ctx.cancelAndReturnWeeklyVistoria(),false);assert.equal(events.length,0);
 });
+
+test('localiza vistoria da OS exata de qualquer técnico, inclusive finalizadas e rascunhos',()=>{
+ const src=readFileSync(new URL('./history.js',import.meta.url),'utf8');
+ const fn=src.slice(src.indexOf('function weeklyLocalInspectionMatches('),src.indexOf('async function lookupWeeklyInspections('));
+ const ctx={window:{VistoriaTeamTrash:{known:id=>id==='a'}},vistoriaPointClosed:p=>['Corrigido','Sem pendência'].includes(p.status)};
+ vm.runInNewContext(fn,ctx);
+ const rows=[{id:'a',document:{meta:{workOrder:' 40539039 ',author:'Roger'},records:[{status:'Corrigido'}]}},{id:'b',document:{meta:{workOrder:'405390390'},records:[]}},{id:'c',document:{meta:{author:'Outro'},records:[{pointWorkOrder:'40539039',status:'Pendente'}]}},{id:'d',document:{meta:{},records:[],pending:{fields:{pointWorkOrder:'40539039'}}}}];
+ const matches=ctx.weeklyLocalInspectionMatches(rows,'40539039');
+ assert.equal(matches.length,3);assert.equal(matches[0].id,'a');assert.equal(matches[0].closed,true);assert.equal(matches[0].author,'Roger');assert.equal(matches[0].remote,true);assert.equal(matches[1].id,'c');assert.equal(matches[2].id,'d');assert.equal(ctx.weeklyLocalInspectionMatches(rows,'').length,0);
+ const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/Abrir vistoria existente/);assert.match(ui,/await openExistingWeeklyVistoria\(/);assert.match(ui,/await checkWeeklyInspection\(offer\)/);
+ const cloud=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.match(cloud,/match=exact&offset=/);assert.match(cloud,/await syncTeam\(true\)/);
+ assert.match(src,/activeReportId=row.id;fill\(structuredClone\(row.document\)\)/);
+ assert.match(src,/context.existing\|\|shared/);
+});

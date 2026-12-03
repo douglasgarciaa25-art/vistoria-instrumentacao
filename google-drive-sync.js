@@ -1621,5 +1621,35 @@
     return payload;
   }
   async function weeklyRequest(method,week,body){await ensureGoogleSession();const token=accessToken;const r=await fetch('/api/weekly-v2?week='+encodeURIComponent(week),{method,cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,week})}:{})});const d=await r.json().catch(()=>({error:'Serviço de apontamento indisponível.'}));if(token!==accessToken)throw Error('Conta alterada. Atualize a semana.');if(!r.ok||d.error)throw Error(d.error||'Falha no apontamento.');return d;}
-  window.VistoriaGoogleDrive={sync,disconnect,reviewTechnical,weeklyRequest,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},getState:()=>({enabled,folderId,lastStatus,hadErrors})};
+  // Busca de OS exata na equipe, sem carregar fotos nem criar cópias.
+  async function weeklyFindInspection(os){
+    await ensureGoogleSession();const token=accessToken;const {member}=await teamRequest();
+    if(member?.status!=='approved')throw Error('Acesso à equipe não aprovado.');
+    let offset=0;const found=new Map();
+    do{
+      const r=await fetch('/api/team-reports?os='+encodeURIComponent(os)+'&match=exact&offset='+offset,{cache:'no-store',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(25000)});
+      const d=await r.json().catch(()=>({}));
+      if(token!==accessToken||!validToken())throw Error('Conta alterada.');
+      if(!r.ok||!Array.isArray(d.matches))throw Error(d.error||'Não foi possível verificar as vistorias da equipe.');
+      for(const m of d.matches)if(m.report_id)found.set(m.report_id,{id:m.report_id,remote:true,revision:m.revision});
+      if(found.size)return [...found.values()];
+      if(d.truncated)throw Error('Busca incompleta. Atualize antes de criar uma vistoria.');
+      if(d.next_offset==null)return [];
+      if(!Number.isSafeInteger(d.next_offset)||d.next_offset<=offset||d.next_offset>100000)throw Error('Busca incompleta.');
+      offset=d.next_offset;
+    }while(true);
+  }
+  async function weeklyReceiveInspection(id){
+    await ensureGoogleSession();const token=accessToken;const {member}=await teamRequest();
+    if(member?.status!=='approved'||token!==accessToken)throw Error('Conta alterada ou não aprovada.');
+    const state=await teamState(id);
+    if(state.deleted_at||state.purged_at||state.report_id!==id)throw Error('Vistoria indisponível.');
+    if((await reports()).some(row=>row.id===id))return;
+    // A recepção normal preserva o mesmo ID, revisão, fotos e conflitos.
+    if(teamRunning)throw Error('Sincronização em andamento. Toque novamente após concluir.');
+    await syncTeam(true);
+    if(token!==accessToken||!validToken()||queueMember?.google_subject!==member.google_subject)throw Error('Conta alterada.');
+    if(!(await reports()).some(row=>row.id===id))throw Error('Vistoria ainda não recebida. Tente novamente.');
+  }
+  window.VistoriaGoogleDrive={sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();
