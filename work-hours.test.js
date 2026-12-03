@@ -15,3 +15,8 @@ test('cancelar registro não altera ponto e registro posterior preserva auditori
  ctx.window.confirm=()=>false;assert.equal(f.point(rec,prev,'2026-12-05'),false);assert.equal(rec.workScheduleAudit,undefined);
  ctx.window.confirm=()=>true;assert.equal(f.point(rec,prev,'2026-12-05'),true);assert.equal(rec.workScheduleAudit.length,2);assert.equal(rec.workScheduleAudit[1].note,'Registro posterior');assert.equal(prev.workScheduleAudit.length,1);
 });
+
+test('calendário de descanso de Ouvidor, datas móveis e nacionais',()=>{
+ for(const date of ['2027-10-19','2028-06-13','2027-07-26','2027-03-26','2027-05-27','2027-09-07'])assert.equal(f.inHours(new Date(date+'T15:00:00Z')),false,date);
+ assert.equal(f.inHours(new Date('2027-10-20T15:00:00Z')),true);
+});
