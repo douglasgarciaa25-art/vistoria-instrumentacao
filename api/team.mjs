@@ -1,4 +1,11 @@
 import {googleIdentity,memberFor,teamDb} from '../team-auth.mjs';
+export function summarizeSyncDevices(devices,now=Date.now()){
+ const times=devices.map(d=>Date.parse(d.checked_at)).filter(Number.isFinite);
+ const latest=times.length?new Date(Math.max(...times)).toISOString():null;
+ const hasIssues=devices.some(d=>['pending','failures','conflicts','missing'].some(k=>Number(d[k])>0));
+ const stale=devices.some(d=>!Number.isFinite(Date.parse(d.checked_at))||now-Date.parse(d.checked_at)>300000);
+ return {state:!latest?'unconfirmed':hasIssues?'pending':stale?'stale':'confirmed',checked_at:latest};
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  const reply=(s,b)=>res.status(s).json(b);
@@ -25,6 +32,15 @@ export default async function handler(req,res){
   if(typeof device!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(device)||![pending,failures,conflicts,missing].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=100000))return reply(400,{error:'Diagnóstico inválido.'});
   await teamDb('vistoria_sync_health?on_conflict=actor_subject,device_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({actor_subject:identity.subject,device_id:device,checked_at:new Date().toISOString(),pending,failures,conflicts,missing})});
   return reply(200,{ok:true});
+ }
+ if(req.method==='GET'&&req.query?.health==='summary'){
+  if(member?.status!=='approved')return reply(403,{error:'Acesso à equipe não aprovado.'});
+  const [members,health,invites]=await Promise.all([
+   teamDb('vistoria_members?status=eq.approved&select=google_subject,technician_name'),
+   teamDb('vistoria_sync_health?select=actor_subject,checked_at,pending,failures,conflicts,missing&order=checked_at.desc'),
+   teamDb('vistoria_user_invites?claimed_at=is.null&revoked_at=is.null&select=technician_name')
+  ]);
+  return reply(200,{members:[...members.map(m=>({name:m.technician_name||'Técnico sem nome',...summarizeSyncDevices(health.filter(h=>h.actor_subject===m.google_subject))})),...invites.map(m=>({name:m.technician_name||'Técnico sem nome',state:'invited',checked_at:null}))]});
  }
  if(req.method==='GET'&&req.query?.health==='1'){
   if(member?.status!=='approved'||member.role!=='admin')return reply(403,{error:'Acesso administrativo necessário.'});
