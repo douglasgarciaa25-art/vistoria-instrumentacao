@@ -47,8 +47,6 @@ test('HH confirmado usa o ícone existente, omite dados sensíveis e abre aponta
  await f.fire('push',{data:{json:()=>({kind:'hours-confirmed',jobId,technician:'Técnico Exemplo',os:'SEGREDO'})}});
  assert.equal(f.shown.length,1);
  assert.match(f.shown[0].body,/Técnico Exemplo/);assert.equal(f.shown[0].tag,'vistoria-hours-'+jobId);assert.equal(f.shown[0].icon,'/vistoria-notification-icon-v2.png');assert.equal(f.shown[0].badge,'/vistoria-notification-badge-v2.png');
- assert.equal(f.shown[0].icon,'/vistoria-notification-icon.png');
- assert.equal(f.shown[0].badge,f.shown[0].icon);
  assert.ok(!JSON.stringify(f.shown).includes('SEGREDO'));
  await f.fire('notificationclick',{notification:{tag:f.shown[0].tag,close(){}}});
  assert.deepEqual(f.opened,['/?apontamento=1']);
