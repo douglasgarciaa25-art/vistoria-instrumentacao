@@ -1448,6 +1448,41 @@
       localStorage.setItem(key,JSON.stringify(baseline));if(!existing)newReportNotice(member.google_subject,item.id,item.document,'sent');await showTeam();
     });
   }
+  function createTeamSyncSummary(host){
+   const panel=document.createElement('section');panel.className='cloud-sync-summary';panel.id='gdrive-team-health';
+   const heading=document.createElement('h4');heading.textContent='Sincronização da equipe';
+   const total=document.createElement('p');total.className='cloud-sync-total';total.setAttribute('role','status');total.textContent='Consultando confirmação dos técnicos…';
+   const list=document.createElement('div');list.className='cloud-sync-people';
+   const note=document.createElement('p');note.className='muted';note.textContent='Confirmação das vistorias compartilhadas. Diagnósticos com mais de 5 minutos não confirmam o estado atual.';
+   const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='Atualizar situação';
+   panel.append(heading,total,list,note,button);host.append(panel);
+   let running=false;
+   const labels={confirmed:'Sincronizado',pending:'Com pendências',stale:'Sem confirmação recente',unconfirmed:'Sem diagnóstico recebido',invited:'Aguardando primeiro acesso'};
+   async function refresh(){
+    if(running||!panel.isConnected||!validToken())return;
+    const token=accessToken;running=true;button.disabled=true;
+    try{
+     const response=await fetch('/api/team?health=summary',{cache:'no-store',headers:{Authorization:'Bearer '+token}});
+     const result=await response.json();if(!response.ok||!Array.isArray(result.members))throw Error('Consulta indisponível');
+     if(!panel.isConnected||token!==accessToken)return;
+     const members=result.members;
+     const count=members.filter(m=>m.state==='confirmed').length;
+     total.dataset.state=members.length&&count===members.length?'confirmed':'pending';
+     total.textContent=count+' de '+members.length+' técnicos sincronizados'+(members.length&&count===members.length?' — todos confirmados':'');
+     list.replaceChildren();
+     for(const m of members){
+      const row=document.createElement('div');row.className='cloud-sync-person';row.dataset.state=Object.hasOwn(labels,m.state)?m.state:'unconfirmed';
+      const dot=document.createElement('span');dot.className='cloud-sync-dot';dot.setAttribute('aria-hidden','true');
+      const detail=document.createElement('div');const name=document.createElement('strong');name.textContent=m.name;
+      const status=document.createElement('span');status.className='cloud-sync-label';status.textContent=labels[row.dataset.state];
+      const date=document.createElement('small');date.textContent=m.checked_at?'Última confirmação: '+new Date(m.checked_at).toLocaleString('pt-BR'):'Sem confirmação de sincronização';
+      detail.append(name,status,date);row.append(dot,detail);list.append(row);
+     }
+    }catch(e){if(panel.isConnected&&token===accessToken){total.dataset.state='unconfirmed';total.textContent='Não foi possível verificar a equipe';list.replaceChildren();}}
+    finally{running=false;button.disabled=false;}
+   }
+   panel.refreshSyncSummary=refresh;button.onclick=refresh;void refresh();
+  }
   let teamViewGeneration=0,adminPanelOpen=false;
   async function showTeam(){
     const generation=++teamViewGeneration;
@@ -1459,6 +1494,7 @@
       if(generation!==teamViewGeneration)return;
       status.textContent=member?.status==='approved'?'Equipe conectada · '+(member.technician_name||member.email||'Conta Google aprovada'):member?.status==='blocked'?'Acesso à equipe bloqueado.':'Solicitação enviada. Aguarde aprovação.';
       if(member?.status!=='approved'){setTeamSyncStatus('');return;}
+      createTeamSyncSummary(box);
       try{await showReports(member,box,status)}catch(e){status.textContent=e.message;}
       if(member.role!=='admin')return;
       const adminPanel=document.createElement('details');adminPanel.className='cloud-disclosure cloud-admin-panel';const adminTitle=document.createElement('summary');adminTitle.textContent='Administração de usuários';adminPanel.append(adminTitle);adminPanel.open=adminPanelOpen;adminPanel.addEventListener('toggle',()=>{if(adminPanel.isConnected)adminPanelOpen=adminPanel.open});box.append(adminPanel);const authorize=document.createElement('button');authorize.type='button';authorize.textContent='Autorizar Google Drive da equipe';
@@ -1623,6 +1659,7 @@
     addEventListener('offline',()=>void refreshNoticeState(true));
     navigator.permissions?.query({name:'notifications'}).then(permission=>{permission.addEventListener('change',()=>void refreshNoticeState(true));}).catch(()=>{});
     setInterval(()=>{if(document.visibilityState==='visible'&&!$('view-cloud')?.hidden)void refreshNoticeState();},30000);
+    setInterval(()=>{if(document.visibilityState==='visible'&&!$('view-cloud')?.hidden)void $('gdrive-team-health')?.refreshSyncSummary?.();},30000);
     void refreshNoticeState(true);
     const noticeActions=document.createElement('div');
     noticeActions.className='cloud-notification-actions';
