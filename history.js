@@ -458,7 +458,7 @@ function renderHistory(){const query=$('historySearch').value.trim().toLocaleLow
 function blankReport(){records=[];reset();$('title').value='Relatório de vistoria técnica';['reportArea','folderLabels','finalizedAt','reopenedAt','number','workOrder','objective','conclusion','revision','approver','approvalDate','homologator','homologDate','revisionNote'].forEach(k=>$(k).value='');$('date').value=today();activeReportId=newId();render()}
 async function guarded(action){if(busy||historyBusy)return notify('Aguarde a operação em andamento.');if(!historyReady)return notify('O armazenamento ainda não está disponível.');historyBusy=true;try{await action()}catch(e){notify('Não foi possível concluir: '+e.message)}finally{historyBusy=false}}
 async function createNew(){await guarded(async()=>{await persistCurrent();blankReport();await persistCurrent();notify('Nova vistoria aberta. A anterior permanece na lista.');($('identification')||$('meta')).scrollIntoView({behavior:'smooth'})})}
-// Explicit optional action from a confirmed hours entry: preserve the previous report first.
+// Optional action from the hours form: preserve the previous report first.
 async function createVistoriaFromWeekly(entry){
  const os=String(entry?.os??'').trim(),tag=String(entry?.tag??'').trim(),objective=String(entry?.description??'').trim(),technician=String(entry?.technician??'').trim();
  if(!os||!tag||!objective||!technician){notify('OS, TAG, descrição ou técnico indisponível.');return false;}
@@ -471,10 +471,11 @@ async function createVistoriaFromWeekly(entry){
   $('tag').value=tag;
   $('objective').value=objective;
   $('author').value=technician;
+  if(entry.area&&$('reportArea'))$('reportArea').value=entry.area;
   render();
   await persistCurrent();
   opened=true;
-  weeklyVistoriaReturn={reportId:activeReportId,week:entry.week,unit:entry.unit,planned:entry.planned,os,tag};
+  weeklyVistoriaReturn={reportId:activeReportId,week:entry.week,unit:entry.unit,planned:entry.planned,os,tag,draft:entry.draft||null};
   updateWeeklyVistoriaReturn();
   document.querySelector('button[data-view="editor"]')?.click();
   for(const id of ['workOrder','pointWorkOrder','tag','objective','author'])$(id).dispatchEvent(new Event('input',{bubbles:true}));
