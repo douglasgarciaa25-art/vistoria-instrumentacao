@@ -178,6 +178,7 @@
     if(response.ok){
      const result=await response.json();
      if(!Number.isSafeInteger(result.revision)||result.revision<=job.revision)throw Error('Recibo da revisão inválido');
+     if(result.content_sha256!==undefined&&result.content_sha256!==job.hash)throw Error('Integridade do recibo não confirmada');
      await change(job,{document:null,state:'sent',newRevision:result.revision,finishedAt:new Date().toISOString(),lease:null,leaseUntil:0},lease);
     }else if([400,403,404,409].includes(response.status))
      await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);
