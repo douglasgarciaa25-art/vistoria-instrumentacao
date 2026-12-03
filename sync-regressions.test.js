@@ -432,6 +432,7 @@ test('salvamentos consecutivos são agrupados e nenhum envio é perdido durante 
 test('lixeira compartilhada tem consulta própria e exclusão definitiva local não remove dados da equipe',()=>{const src=file('google-drive-sync.js');assert.match(src,/trash-state=1/);assert.match(src,/await syncSharedTrashIndex\(member\)/);assert.match(src,/await markTeamTrash\(row.id,account,item.revision\)/);assert.match(file('trash-actions.js'),/!r.teamTrash&&!window.VistoriaTeamTrash\?\.known\(r.id\)/);assert.match(file('enhancements.js'),/Sincronizar lixeiras/);});
 
 test('sincronização automática da equipe inclui lixeira legada sem recriar nem excluir registros ativos',async()=>{
+ const vm=await import('node:vm');
  const src=readFileSync('google-drive-sync.js','utf8');
  const fn=src.slice(src.indexOf('  async function syncLegacyLocalTrash('),src.indexOf('  let equipmentSyncRunning='));
  const row=(id,extra={})=>({id,document:{records:[{}]},deletedAt:new Date().toISOString(),...extra});
