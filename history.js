@@ -1,7 +1,7 @@
 /* Persistent multi-report history. Uses the same database to migrate the previous draft. */
 let activeReportId=null,historyItems=[],historyReady=false,historyBusy=false,saveTimer=null;
 let weeklyVistoriaReturn=null;
-function updateWeeklyVistoriaReturn(){for(const b of document.querySelectorAll('[data-weekly-vistoria-return]'))b.hidden=!(weeklyVistoriaReturn&&weeklyVistoriaReturn.reportId===activeReportId);}
+function updateWeeklyVistoriaReturn(){for(const b of document.querySelectorAll('[data-weekly-vistoria-return]'))b.hidden=!(weeklyVistoriaReturn&&weeklyVistoriaReturn.reportId===activeReportId);if(typeof window!=='undefined')window.VistoriaRefreshSavedPointPicker?.();}
 function returnFromWeeklyVistoria(id){if(!weeklyVistoriaReturn||weeklyVistoriaReturn.reportId!==id||activeReportId!==id)return false;return navigateWeeklyVistoria(weeklyVistoriaReturn);}
 function navigateWeeklyVistoria(context,options={}){if(!context||weeklyVistoriaReturn!==context)return false;const nav=document.querySelector('button[data-view="weekly"]');if(!nav)return false;weeklyVistoriaReturn=null;updateWeeklyVistoriaReturn();document.dispatchEvent(new CustomEvent('vistoria-weekly-return',{detail:{...context,...options}}));nav.click();return true;}
 function maybeReturnFinalizedWeekly(id,doc){if(weeklyVistoriaReturn?.existing&&weeklyVistoriaReturn.initialFinalized)return;if(weeklyVistoriaReturn?.reportId!==id||activeReportId!==id||!doc?.meta?.finalizedAt||!vistoriaAllPointsClosed(doc)||vistoriaHasNewDraft(doc))return;const visible=['view-editor','view-review'].some(v=>$(v)&&!$(v).hidden);if(visible)returnFromWeeklyVistoria(id);}
