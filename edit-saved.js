@@ -1,11 +1,39 @@
 /* Select an existing point across synchronized reports without copying its ID or evidence. */
 (()=>{
- const picker=document.createElement('div');picker.className='wide';
- const heading=document.createElement('label');heading.textContent='Ponto salvo para editar';
- const select=document.createElement('select');select.id='savedPointPicker';heading.append(select);
- const filterLabel=document.createElement('label');filterLabel.textContent='Buscar ponto salvo (TAG, área ou OS)';
- const search=document.createElement('input');search.type='search';search.placeholder='Todas as vistorias';filterLabel.append(search);
- picker.append(filterLabel,heading);$('formTitle').after(picker);
+ const picker=document.createElement('div');picker.className='wide';picker.id='savedPointSearchBox';
+ const heading=document.createElement('label');heading.htmlFor='savedPointSearch';heading.textContent='Editar vistoria existente';
+ const inputRow=document.createElement('div');inputRow.className='saved-point-input';
+ const search=document.createElement('input');search.id='savedPointSearch';search.type='search';search.autocomplete='off';search.placeholder='Selecionar ponto salvo';search.setAttribute('aria-controls','savedPointOptions');search.setAttribute('aria-expanded','false');
+ const toggle=document.createElement('button');toggle.type='button';toggle.textContent='▾';toggle.setAttribute('aria-label','Mostrar pontos salvos');toggle.setAttribute('aria-controls','savedPointOptions');toggle.setAttribute('aria-expanded','false');
+ inputRow.append(search,toggle);
+ const hint=document.createElement('p');hint.textContent='Pesquise por TAG, área ou OS.';
+ const options=document.createElement('div');options.id='savedPointOptions';options.hidden=true;options.setAttribute('role','group');options.setAttribute('aria-label','Pontos salvos');
+ const select=document.createElement('select');select.id='savedPointPicker';select.hidden=true;select.tabIndex=-1;select.setAttribute('aria-hidden','true');
+ picker.append(heading,inputRow,options,hint,select);$('formTitle').before(picker);
+ const style=document.createElement('style');style.textContent=`
+ #form #savedPointSearchBox{background:#f3f4f6;border:1px solid #b7bcc5;border-radius:12px;padding:12px;margin:8px 0 14px;min-width:0;color:#374151}
+ #form #savedPointSearchBox[hidden],#form #savedPointSearchBox [hidden]{display:none!important}
+ #form #savedPointSearchBox>label{color:#374151;font-size:15px;font-weight:750;margin:0 0 8px}
+ #form .saved-point-input{display:flex;align-items:stretch;background:white;border:1px solid #b7bcc5;border-radius:9px;overflow:hidden}
+ #form .saved-point-input:focus-within{outline:2px solid #68768a;outline-offset:2px}
+ #form #savedPointSearch{flex:1;min-width:0;width:100%;min-height:46px;padding:10px;margin:0;border:0;border-radius:0;background:white;color:#374151;font-size:16px}
+ #form #savedPointSearch::placeholder{color:#64748b;opacity:1}
+ #form .saved-point-input>button{flex:0 0 46px;width:46px;min-width:0;min-height:46px;padding:0;margin:0;border:0;border-left:1px solid #d8dce2;border-radius:0;background:white;color:#374151;box-shadow:none;font-size:22px}
+ #form #savedPointSearchBox>p{color:#526071;font-size:12px;margin:7px 0 0}
+ #form #savedPointOptions{max-height:250px;overflow:auto;overscroll-behavior:contain;margin-top:6px;border:1px solid #b7bcc5;border-radius:9px;background:white}
+ #form #savedPointOptions button{display:block;width:100%;min-height:46px;padding:10px 12px;margin:0;border:0;border-bottom:1px solid #e4e7ec;border-radius:0;background:white;color:#374151;text-align:left;white-space:normal;overflow-wrap:anywhere;box-shadow:none;font-size:14px}
+ #form #savedPointOptions button[aria-pressed="true"],#form #savedPointOptions button:focus-visible{background:#e5e9ef;outline:2px solid #68768a;outline-offset:-2px}
+ #form #savedPointOptions small{display:block;color:#64748b;font-size:12px;font-weight:400;margin-top:3px}
+ #form #savedPointOptions>p{padding:12px;margin:0;color:#64748b;font-size:13px}
+ `;document.head.append(style);
+ let menuOpen=false,menuQuery='';
+ function setMenu(open,refresh=true){
+  menuOpen=open;menuQuery='';options.hidden=!open;
+  search.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-label',open?'Fechar lista de pontos':'Mostrar pontos salvos');
+  if(open)search.value='';
+  if(refresh)refreshPicker();
+ }
+ function choose(key){select.value=key;setMenu(false,false);search.blur();select.onchange();refreshPicker();}
  const normalize=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
  let choices=new Map();
  const keyFor=(reportId,point,index)=>JSON.stringify([reportId,point.pointId||'',index]);
@@ -13,10 +41,10 @@
   const current={id:activeReportId,document:{meta:Object.fromEntries(metaKeys.map(k=>[k,$(k).value])),records}};
   const sources=[...(activeReportId?[current]:[]),...historyItems.filter(row=>row.id!==activeReportId)];
   picker.hidden=!sources.some(row=>row.document?.records?.length);
-  const query=normalize(search.value);choices=new Map();
+  const query=normalize(menuQuery);choices=new Map();
   const placeholder=new Option('Selecione um ponto salvo','');
   select.replaceChildren(placeholder);
-  let selectedKey='';
+  let selectedKey='';const visible=[];
   for(const row of sources){
    const doc=row.document,meta=doc?.meta||{},points=doc?.records||[];
    const group=document.createElement('optgroup');
@@ -26,12 +54,21 @@
     if(row.id===activeReportId&&editing===index)selectedKey=key;
     if(query&&!normalize([point.tag,point.area,point.equipment,point.pointWorkOrder,meta.workOrder,meta.number,meta.reportArea].join(' ')).includes(query)&&key!==selectedKey)continue;
     choices.set(key,{reportId:row.id,pointId:point.pointId||'',index,tag:point.tag,area:point.area});
-    group.append(new Option([point.tag||'Sem TAG',point.area,point.pointWorkOrder||meta.workOrder?'OS '+(point.pointWorkOrder||meta.workOrder):''].filter(Boolean).join(' — '),key));
+    const label=[point.tag||'Sem TAG',point.area,point.pointWorkOrder||meta.workOrder?'OS '+(point.pointWorkOrder||meta.workOrder):''].filter(Boolean).join(' — ');
+    group.append(new Option(label,key));visible.push({key,label,group:group.label});
    }
    if(group.children.length)select.append(group);
   }
   select.value=choices.has(selectedKey)?selectedKey:'';
   placeholder.textContent=choices.size?'Selecione um ponto salvo':'Nenhum ponto encontrado';
+  if(!menuOpen)search.value=choices.get(selectedKey)?.tag||'';
+  if(menuOpen){
+   options.replaceChildren(...visible.map(item=>{
+    const button=document.createElement('button');button.type='button';button.dataset.key=item.key;button.textContent=item.label;button.setAttribute('aria-pressed',String(item.key===selectedKey));
+    const detail=document.createElement('small');detail.textContent=item.group;button.append(detail);button.addEventListener('click',()=>choose(item.key));return button;
+   }));
+   if(!visible.length){const empty=document.createElement('p');empty.textContent='Nenhum ponto encontrado.';options.append(empty);}
+  }else options.replaceChildren();
  }
  function openPoint(i){
   if(!records[i])return false;
@@ -41,7 +78,24 @@
   select.dispatchEvent(new CustomEvent('vistoria-saved-point-opened',{bubbles:true}));
   save();return true;
  }
- search.addEventListener('input',refreshPicker);
+ search.addEventListener('focus',()=>{if(!menuOpen)setMenu(true);});
+ search.addEventListener('click',()=>{if(!menuOpen)setMenu(true);});
+ search.addEventListener('input',()=>{const value=search.value;if(!menuOpen)setMenu(true,false);search.value=value;menuQuery=value;refreshPicker();});
+ toggle.addEventListener('click',()=>{if(menuOpen)setMenu(false);else setMenu(true);});
+ picker.addEventListener('focusout',event=>{if(menuOpen&&event.relatedTarget&&!picker.contains(event.relatedTarget))setMenu(false);});
+ document.addEventListener('pointerdown',event=>{if(menuOpen&&!picker.contains(event.target))setMenu(false);});
+ picker.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&menuOpen){event.preventDefault();setMenu(false);toggle.focus();return;}
+  const buttons=[...options.querySelectorAll('button')];
+  if(event.target===search&&event.key==='Enter'){event.preventDefault();if(!menuOpen)setMenu(true);else if(buttons.length===1)buttons[0].click();return;}
+  if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+  if(!menuOpen)setMenu(true);
+  const list=[...options.querySelectorAll('button')];if(!list.length)return;
+  event.preventDefault();const i=list.indexOf(event.target);
+  if(i<0)list[event.key==='ArrowDown'?0:list.length-1].focus();
+  else if(i===0&&event.key==='ArrowUp')toggle.focus();
+  else list[Math.max(0,Math.min(list.length-1,i+(event.key==='ArrowDown'?1:-1)))].focus();
+ });
  select.onchange=()=>{
   const target=choices.get(select.value);if(!target)return;
   const locate=list=>target.pointId?list.findIndex(p=>p.pointId===target.pointId):list.findIndex((p,i)=>i===target.index&&p.tag===target.tag&&p.area===target.area);
@@ -58,8 +112,8 @@
   }).finally(refreshPicker);
  };
  const originalRender=render;render=function(){originalRender();refreshPicker()};
- const originalReset=reset;reset=function(){originalReset();refreshPicker()};
- const originalFill=fill;fill=function(d){originalFill(d);refreshPicker()};
+ const originalReset=reset;reset=function(){originalReset();setMenu(false)};
+ const originalFill=fill;fill=function(d){originalFill(d);setMenu(false)};
  window.openSavedPointEditor=function(){
   const defaults={condition:'',priority:'Média',status:'Pendente'};
   const pending=editing!==null||photos.length||itemKeys.some(k=>{const el=$(k);if(!el)return false;const value=el.value.trim();if(!value)return false;if(k==='area'&&window.VistoriaAreaDefault?.isInherited())return false;if(el.tagName==='SELECT')return value!==(el.querySelector('option[selected]')||el.options[0])?.value;return value!==(defaults[k]||'')});
