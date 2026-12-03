@@ -69,3 +69,20 @@ test('fila HH exige transição pending para synced e não notifica edição ou 
 test('HH com janela aberta oferece acesso ao apontamento sem navegar sobre rascunho',async()=>{const messages=[];const f=fixture([{url:'https://vistoria-instrumentacao.vercel.app/',postMessage:m=>messages.push(m),focus:async()=>{}}]);await f.fire('notificationclick',{notification:{tag:'vistoria-hours-12345678-1234-1234-1234-123456789abc',close(){}}});assert.equal(messages[0].type,'VISTORIA_HOURS_NOTIFICATION_OPEN');assert.equal(f.opened.length,0);});
 
 test('descrição de nova vistoria identifica o técnico quando fornecido, sem divulgar OS ou tag',async()=>{const f=fixture();await f.fire('push',{data:{json:()=>({kind:'vistoria-created',reportId:'qa-3',technician:'Técnico Exemplo',os:'SEGREDO',tag:'SEGREDO'})}});assert.match(f.shown[0].body,/Técnico Exemplo compartilhou/);assert.ok(!JSON.stringify(f.shown).includes('SEGREDO'));});
+
+test('estado azul das notificações depende de permissão e inscrição da conta confirmada no servidor',async()=>{
+ const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');
+ const fn=ui.slice(ui.indexOf('    let noticeActive=false,'),ui.indexOf('    noticeButtonState();\n    noticeButton.onclick='));
+ const btn=()=>({disabled:false,textContent:'',classList:{toggle(){}},dataset:{},style:{}});
+ const noticeButton=btn(),testNotice=btn(),noticeState={textContent:''};
+ const key=new Uint8Array([1,2,3]),sub={options:{applicationServerKey:key.buffer},toJSON:()=>({endpoint:'https://fcm.googleapis.com/test'})};
+ let response={active:true,publicKey:'AQID'},subscription=sub,fail=false,calls=0;
+ const ctx={noticeButton,testNotice,noticeState,pushSupported:()=>true,Notification:{permission:'granted'},navigator:{onLine:true,serviceWorker:{getRegistration:async()=>({pushManager:{getSubscription:async()=>subscription}})}},accessToken:'token',validToken:()=>true,Date,Uint8Array,atob:()=>String.fromCharCode(1,2,3),pushRequest:async(method,body)=>{assert.equal(method,'POST');assert.equal(body.action,'status');calls++;if(fail)throw Error('offline');return response;}};
+ vm.runInNewContext(fn,ctx);
+ await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'true');assert.equal(noticeButton.style.background,'#2456a6');assert.equal(testNotice.disabled,false);
+ response={active:false,publicKey:'AQID'};await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(testNotice.disabled,true);
+ response={active:true,publicKey:'AQID'};subscription=null;await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(calls,2);
+ subscription=sub;ctx.Notification.permission='denied';await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(calls,2);
+ ctx.Notification.permission='granted';fail=true;await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(testNotice.disabled,true);
+ const api=readFileSync(new URL('./api/team-push.mjs',import.meta.url),'utf8');assert.match(api,/owner_subject=eq\./);assert.match(api,/req.body\?\.action==='status'/);assert.match(api,/row.subscription\?\.keys\?\.auth===sub.keys.auth/);
+});

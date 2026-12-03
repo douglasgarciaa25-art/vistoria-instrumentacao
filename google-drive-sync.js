@@ -1459,20 +1459,80 @@
       assertReady();const r=await fetch('/api/team-push',{method,cache:'no-store',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
       const data=await r.json();if(!r.ok)throw Error(data.error||'Notificações indisponíveis');return data;
     }
-    function noticeButtonState(){noticeButton.disabled=!pushSupported();noticeButton.textContent=pushSupported()?'Ativar notificações em segundo plano':'Notificações do sistema indisponíveis';testNotice.disabled=!pushSupported();}
+    let noticeActive=false,noticeBusy=false,noticeCheck=0,lastNoticeCheck=0,lastNoticeToken='';
+    function noticeButtonState(active=false,message=''){
+      noticeActive=Boolean(active);
+      const supported=pushSupported();
+      noticeButton.disabled=!supported||noticeBusy;
+      noticeButton.textContent=!supported?'Notificações do sistema indisponíveis':noticeActive?'✓ Notificações ativas':'Ativar notificações em segundo plano';
+      noticeButton.classList.toggle('secondary',!noticeActive);
+      noticeButton.dataset.active=String(noticeActive);
+      noticeButton.style.background=noticeActive?'#2456a6':'';
+      noticeButton.style.color=noticeActive?'#fff':'';
+      testNotice.disabled=!supported||noticeBusy||!noticeActive;
+      if(message)noticeState.textContent=message;
+    }
+    const vapidKey=publicKey=>Uint8Array.from(atob(publicKey.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(publicKey.length/4)*4,'=')),c=>c.charCodeAt(0));
+    function matchesVapid(sub,publicKey){
+      if(!publicKey||!sub?.options?.applicationServerKey)return false;
+      const key=vapidKey(publicKey),existing=new Uint8Array(sub.options.applicationServerKey);
+      return existing.length===key.length&&!existing.some((v,i)=>v!==key[i]);
+    }
+    async function refreshNoticeState(force=false){
+      if(noticeBusy)return;
+      const token=accessToken;
+      if(!pushSupported()){++noticeCheck;noticeButtonState(false,'Este aparelho não oferece notificações em segundo plano.');return;}
+      if(Notification.permission!=='granted'){++noticeCheck;noticeButtonState(false,Notification.permission==='denied'?'Notificações bloqueadas nas configurações do aparelho.':'Notificações ainda não autorizadas neste aparelho.');return;}
+      if(!validToken()||!navigator.onLine){++noticeCheck;noticeButtonState(false,'Conecte-se à equipe para confirmar as notificações deste aparelho.');return;}
+      if(!force&&token===lastNoticeToken&&Date.now()-lastNoticeCheck<30000)return;
+      lastNoticeToken=token;lastNoticeCheck=Date.now();const check=++noticeCheck;
+      const current=()=>check===noticeCheck&&token===accessToken&&validToken()&&navigator.onLine&&Notification.permission==='granted';
+      if(!noticeActive)noticeState.textContent='Verificando notificações deste aparelho…';
+      try{
+        const reg=await navigator.serviceWorker.getRegistration(),sub=await reg?.pushManager?.getSubscription();
+        if(!current())return;
+        if(!sub){noticeButtonState(false,'Notificações ainda não ativadas neste aparelho.');return;}
+        const result=await pushRequest('POST',{action:'status',subscription:sub.toJSON()});
+        if(!current())return;
+        const active=result.active===true&&matchesVapid(sub,result.publicKey);
+        noticeButtonState(active,active?'Notificações em segundo plano ativas neste aparelho.':'Inscrição não confirmada. Ative as notificações novamente.');
+      }catch(e){if(current())noticeButtonState(false,'Não foi possível confirmar as notificações. '+(e.message||''));}
+    }
     noticeButtonState();
-    noticeButton.onclick=async()=>{noticeButton.disabled=true;try{
-      if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')throw Error('Permita notificações nas configurações do celular.');
-      const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Conta ainda não aprovada.');
-      const {publicKey}=await pushRequest(),reg=await navigator.serviceWorker.ready;
-      let sub=await reg.pushManager.getSubscription();
-      const key=Uint8Array.from(atob(publicKey.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(publicKey.length/4)*4,'=')),c=>c.charCodeAt(0));
-      if(sub&&sub.options?.applicationServerKey){const existing=new Uint8Array(sub.options.applicationServerKey);if(existing.length!==key.length||existing.some((v,i)=>v!==key[i])){await sub.unsubscribe();sub=null;}}
-      if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
-      await pushRequest('POST',{subscription:sub.toJSON()});localStorage.setItem('vistoria-push-active:'+member.google_subject,'1');
-      noticeState.textContent='Notificações em segundo plano ativadas neste aparelho.';notify(noticeState.textContent);
-    }catch(e){noticeState.textContent=e.message||'Não foi possível ativar.';notify(noticeState.textContent);}finally{noticeButtonState();}};
-    testNotice.onclick=async()=>{testNotice.disabled=true;try{const sub=await(await navigator.serviceWorker.ready).pushManager.getSubscription();if(!sub)throw Error('Ative as notificações primeiro.');await pushRequest('POST',{action:'test',subscription:sub.toJSON()});noticeState.textContent='Teste aceito pelo servidor. Confira a central de notificações.';}catch(e){noticeState.textContent=e.message||'Falha no teste.';}finally{noticeButtonState();}};
+    noticeButton.onclick=async()=>{
+      if(noticeActive){await refreshNoticeState(true);return;}
+      if(noticeBusy||!pushSupported())return;
+      ++noticeCheck;noticeBusy=true;noticeButtonState(false);
+      let success=false;
+      try{
+        if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')throw Error('Permita notificações nas configurações do celular.');
+        const token=accessToken,{member}=await teamRequest();if(member?.status!=='approved')throw Error('Conta ainda não aprovada.');
+        const {publicKey}=await pushRequest(),reg=await navigator.serviceWorker.ready;
+        let sub=await reg.pushManager.getSubscription();
+        const key=vapidKey(publicKey);
+        if(sub&&!matchesVapid(sub,publicKey)){await sub.unsubscribe();sub=null;}
+        if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+        if(token!==accessToken||!validToken())throw Error('Conta alterada. Ative novamente.');
+        await pushRequest('POST',{subscription:sub.toJSON()});
+        if(token!==accessToken||!validToken())throw Error('Conta alterada. Ative novamente.');
+        localStorage.setItem('vistoria-push-active:'+member.google_subject,'1');success=true;
+      }catch(e){noticeState.textContent=e.message||'Não foi possível ativar.';notify(noticeState.textContent);}
+      finally{noticeBusy=false;noticeButtonState(false);if(success){await refreshNoticeState(true);if(noticeActive)notify(noticeState.textContent);}}
+    };
+    testNotice.onclick=async()=>{
+      if(noticeBusy||!noticeActive)return;
+      ++noticeCheck;noticeBusy=true;noticeButtonState(noticeActive);
+      let message='';
+      try{const sub=await(await navigator.serviceWorker.ready).pushManager.getSubscription();if(!sub)throw Error('Ative as notificações primeiro.');await pushRequest('POST',{action:'test',subscription:sub.toJSON()});message='Teste aceito pelo servidor. Confira a central de notificações.';}catch(e){message=e.message||'Falha no teste.';}
+      finally{noticeBusy=false;await refreshNoticeState(true);if(noticeActive&&message)noticeState.textContent=message;}
+    };
+    document.addEventListener('vistoria-google-status',()=>void refreshNoticeState());
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void refreshNoticeState(true);});
+    addEventListener('online',()=>void refreshNoticeState(true));
+    addEventListener('offline',()=>void refreshNoticeState(true));
+    navigator.permissions?.query({name:'notifications'}).then(permission=>{permission.addEventListener('change',()=>void refreshNoticeState(true));}).catch(()=>{});
+    setInterval(()=>{if(document.visibilityState==='visible'&&!$('view-cloud')?.hidden)void refreshNoticeState();},30000);
+    void refreshNoticeState(true);
     const noticeActions=document.createElement('div');
     noticeActions.className='cloud-notification-actions';
     noticeActions.style.cssText='display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:12px 0;';

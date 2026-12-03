@@ -18,13 +18,20 @@ export default async function handler(req,res){
   let sub;try{sub=validateSubscription(req.body?.subscription)}catch{return reply(400,{error:'Inscrição de notificação inválida'})}
   const hash=endpointHash(sub),scope='vistoria_push_subscriptions?endpoint_hash=eq.'+hash+'&owner_subject=eq.'+encodeURIComponent(m.google_subject);
   if(req.method==='DELETE'){await teamDb(scope,{method:'DELETE'});return reply(200,{ok:true});}
+  // Consulta somente leitura: confirma a inscrição deste aparelho e da conta autenticada.
+  if(req.body?.action==='status'){
+   const rows=await teamDb(scope+'&select=subscription');
+   const active=Boolean(rows?.some(row=>row.subscription?.endpoint===sub.endpoint&&row.subscription?.keys?.p256dh===sub.keys.p256dh&&row.subscription?.keys?.auth===sub.keys.auth));
+   return reply(200,{active,publicKey:vapid.publicKey});
+  }
   if(req.body?.action==='test'){
    const rows=await teamDb(scope+'&select=subscription,last_test');
    if(!rows?.length)return reply(404,{error:'Ative as notificações deste aparelho primeiro'});
    const now=new Date(),cutoff=new Date(+now-60000).toISOString();
    const claim=await teamDb(scope+'&or=(last_test.is.null,last_test.lt.'+encodeURIComponent(cutoff)+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({last_test:now.toISOString()})});
    if(!claim?.length)return reply(429,{error:'Aguarde um minuto entre testes'});
-   await sendNotification(rows[0].subscription,{kind:'vistoria-push-test'},{vapid});
+   try{await sendNotification(rows[0].subscription,{kind:'vistoria-push-test'},{vapid});}
+   catch(e){if([404,410].includes(e?.statusCode)){await teamDb(scope,{method:'DELETE'});return reply(410,{error:'Inscrição expirada. Ative as notificações novamente.'});}throw e;}
    return reply(200,{ok:true});
   }
   // A inscrição fica vinculada à conta que realizou a autorização explícita.
