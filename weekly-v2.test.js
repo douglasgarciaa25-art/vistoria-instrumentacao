@@ -208,19 +208,23 @@ test('vistoria opcional dentro do lançamento, antes de salvar horas, com rascun
 test('criação a partir do apontamento preserva a vistoria anterior e preenche apenas os dados previstos',async()=>{
  const src=readFileSync(new URL('./history.js',import.meta.url),'utf8');
  const fn=src.slice(src.indexOf('async function createVistoriaFromWeekly('),src.indexOf("$('newReport').onclick=createNew"));
- const calls=[],fields=Object.fromEntries(['workOrder','pointWorkOrder','tag','objective','author','reportArea'].map(id=>[id,{value:'anterior',dispatchEvent(){}}]));
- let fail=false;
- const ctx={activeReportId:'new-report',weeklyVistoriaReturn:null,updateWeeklyVistoriaReturn(){},notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
+ const calls=[],fields=Object.fromEntries(['workOrder','pointWorkOrder','tag','objective','author','reportArea','area','date'].map(id=>[id,{value:'anterior',dispatchEvent(){}}]));
+ let fail=false,selectedMode=null;
+ const ctx={window:{VistoriaSetWeeklyInspectionMode:mode=>{selectedMode=mode;}},activeReportId:'new-report',weeklyVistoriaReturn:null,updateWeeklyVistoriaReturn(){},notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
  vm.runInNewContext(fn,ctx);
  fail=true;
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger'}),false);
  assert.equal(fields.tag.value,'anterior');
  assert.ok(!calls.includes('blank'));
  fail=false;calls.length=0;
- assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger',area:'BV',draft:{technician:'Roger',values:{wdStart:'07:00'}}}),true);
+ assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger',area:'BV',date:'2026-12-02',planned:true,inspectionMode:'routine',draft:{technician:'Roger',values:{wdStart:'07:00'}}}),true);
  assert.deepEqual(calls.slice(0,5),['persist','blank','render','persist','open']);
- assert.deepEqual(Object.values(fields).map(f=>f.value),['123','123','TAG-A','Descrição','Roger','BV']);
+ assert.deepEqual(Object.values(fields).map(f=>f.value),['123','123','TAG-A','Descrição','Roger','BV','BV','2026-12-02']);
+ assert.equal(selectedMode,true);
  assert.equal(ctx.weeklyVistoriaReturn.draft.values.wdStart,'07:00');
+ assert.equal(await ctx.createVistoriaFromWeekly({os:'321',tag:'TAG-B',description:'Corretiva',technician:'Edriel',area:'DW',date:'2026-12-03',planned:false,inspectionMode:'corrective'}),true);
+ assert.equal(selectedMode,false);
+ assert.equal(fields.area.value,'DW');assert.equal(fields.date.value,'2026-12-03');
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123'}),false);
 });
 
@@ -258,4 +262,13 @@ test('retorno da vistoria vinculada só ocorre para o relatório certo e após c
  ctx.maybeReturnFinalizedWeekly('r1',{meta:{finalizedAt:'stamp'},closed:true});
  assert.equal(events[0].type,'vistoria-weekly-return');assert.equal(events[0].detail.os,'123');assert.equal(events[0].detail.unit,'DW');assert.equal(events[1],'nav');
  assert.equal(ctx.weeklyVistoriaReturn,null);assert.equal(button.hidden,true);
+});
+
+test('contexto de vistoria mantém a área da OS, TAG, técnico e dia da programação',()=>{
+ const source={os:'10505291',tag:'FL05-MC4500',description:'Verificação',area:'MC4500',day:'QUARTA'};
+ const base={source,technician:'Roger',week:w,unit:'BV',planned:true,today:'2026-12-03'};
+ const a=C.weeklyInspectionContext(base);assert.deepEqual(a,{os:'10505291',tag:'FL05-MC4500',description:'Verificação',technician:'Roger',week:w,unit:'BV',area:'BV',planned:true,date:'2026-12-02',inspectionMode:'routine'});
+ const b=C.weeklyInspectionContext({...base,unit:'DW',planned:false,source:{...source,day:'SEXTA'}});assert.equal(b.inspectionMode,'corrective');assert.equal(b.date,'2026-12-04');assert.equal(b.area,'DW');
+ assert.equal(C.weeklyInspectionContext({...base,technician:''}),null);assert.equal(C.weeklyInspectionContext({...base,source:{...source,day:'',date:'2026-12-10'}}).date,'2026-12-03');
+ assert.equal(C.weeklyInspectionContext({...base,unit:'Nova área'}).area,'Nova área');assert.equal(source.area,'MC4500');
 });

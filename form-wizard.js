@@ -338,6 +338,12 @@
   }
   render();showRoutineUI();if(!restore)save();
  }
+ // Apenas para uma vistoria nova vinculada ao apontamento. Não bloqueia a troca manual.
+ window.VistoriaSetWeeklyInspectionMode=function(planned){
+  routine=false;routineManual=false;typeField.value='';$('checklistData').value='';$('problem').value='';routineObservation.value='';
+  if(planned){switchInspectionMode(true);routineManual=true;showRoutineUI();refreshEquipmentChoice();}
+  else{renderChecklist();switchInspectionMode(false,{restore:true});setStep(0);}
+ };
  $('routineMode').onclick=()=>switchInspectionMode(true);
  $('correctiveMode').onclick=()=>switchInspectionMode(false);
  routineSelect.onchange=()=>{

@@ -472,14 +472,17 @@ async function createVistoriaFromWeekly(entry){
   $('objective').value=objective;
   $('author').value=technician;
   if(entry.area&&$('reportArea'))$('reportArea').value=entry.area;
+  if(entry.area&&$('area'))$('area').value=entry.area;
+  if(entry.date&&$('date'))$('date').value=entry.date;
+  if(typeof window!=='undefined'&&typeof window.VistoriaSetWeeklyInspectionMode==='function')window.VistoriaSetWeeklyInspectionMode(entry.inspectionMode==='routine'||(entry.inspectionMode==null&&entry.planned===true));
   render();
   await persistCurrent();
   opened=true;
   weeklyVistoriaReturn={reportId:activeReportId,week:entry.week,unit:entry.unit,planned:entry.planned,os,tag,draft:entry.draft||null};
   updateWeeklyVistoriaReturn();
   document.querySelector('button[data-view="editor"]')?.click();
-  for(const id of ['workOrder','pointWorkOrder','tag','objective','author'])$(id).dispatchEvent(new Event('input',{bubbles:true}));
-  notify('Vistoria aberta com OS, TAG, objetivo e técnico preenchidos. Revise e complete os demais campos.');
+  for(const id of ['workOrder','pointWorkOrder','tag','objective','author','reportArea','area','date'])$(id)?.dispatchEvent(new Event('input',{bubbles:true}));
+  notify('Vistoria aberta com os dados da OS. Confira a área, a data, o técnico e o tipo de vistoria; todos podem ser alterados.');
  });
  return opened;
 }

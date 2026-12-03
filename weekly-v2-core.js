@@ -23,6 +23,15 @@
  function directTechnician(name,techs){const n=norm(name),aliases={douglasrodrigues:'douglas',douglasrodriguesgarcia:'douglas',rogeraraujo:'roger',uriaspaiva:'urias'};const key=aliases[n]||n;const matches=techs.filter(t=>norm(t)===key);return matches.length===1?matches[0]:null;}
  function directDay(week,day){const ds=['segunda','terca','quarta','quinta','sexta','sabado','domingo'],i=ds.findIndex(d=>norm(day).startsWith(d));return i<0?null:addDays(week,i);}
  function directTime(v){const m=clean(v).match(/^([01]?\d|2[0-3]):([0-5]\d)(?::00)?$/);return m?String(Number(m[1])).padStart(2,'0')+':'+m[2]:null;}
+ // A vistoria herda a área da aba da OS, não o prefixo do TAG.
+ function weeklyInspectionContext({source,technician,week,unit,planned,today}){
+  if(!source||!validDate(week)||monday(week)!==week)return null;
+  const os=clean(source.os),tag=clean(source.tag),description=clean(source.description),name=clean(technician),area=clean(unit);
+  if(!os||!tag||!description||!name||!area||typeof planned!=='boolean')return null;
+  const date=[source.date,source.scheduled,source.day,directDay(week,source.day),today].find(d=>validDate(d)&&monday(d)===week);
+  if(!date)return null;
+  return {os,tag,description,technician:name,week,unit:area,area,planned,date,inspectionMode:planned?'routine':'corrective'};
+ }
  function directRowKey(r){return JSON.stringify([clean(r.os),clean(r.description),norm(r.day),clean(r.tag)]);}
  function plannedVariance(planned,actual){if(planned===null||planned===undefined||planned===''||actual===null||actual===undefined||actual===''||!Number.isFinite(Number(planned))||!Number.isFinite(Number(actual))||Number(planned)<0||Number(actual)<0)return null;const p=Math.round(Number(planned)),a=Math.round(Number(actual)),difference=a-p;return {planned:p,actual:a,difference,state:difference>0?'excess':difference<0?'short':'match'};}
  function directTeamDone(item,planned){return planned?norm(item?.executed)==='sim':Number(item?.total_minutes||0)>0;}
@@ -48,5 +57,5 @@
  else {const rows=g.items.filter(x=>directRowKey(x)===body.row_key);if(rows.length!==1)throw Error('A OS foi alterada ou removida. Horários preservados; confira a atividade.');const slot=rows[0].technicians.find(t=>t.name===technician);if(!slot||((body.edit||body.reset)?(directTime(slot.start)!==body.previous_start||directTime(slot.end)!==body.previous_end):Boolean(slot.start||slot.end)))throw Error('Os horários desta OS foram alterados. Horários preservados; confira o registro antes de editar.');}
  return {...body,signature:fresh.signatures[body.unit]};
  }
- root.VistoriaWeeklyCore={directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directRowKey,directTime,rebaseDirectSubmission,plannedVariance,chooseDirectTechnician};
+ root.VistoriaWeeklyCore={directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,weeklyInspectionContext,directRowKey,directTime,rebaseDirectSubmission,plannedVariance,chooseDirectTechnician};
 })(globalThis);
