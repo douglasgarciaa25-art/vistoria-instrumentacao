@@ -617,7 +617,7 @@ test('retorno ao aplicativo reinicia tolerância e ignora falhas concluídas de 
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
  const block=src.slice(src.indexOf('  const FRONT_RETRY_MS='),src.indexOf('  let frontTeamOutcome='));
  let clock=0;
- const context={Date:{now:()=>clock},navigator:{onLine:true},validToken:()=>true,document:{visibilityState:'visible'},fullSyncState:'pending',fullSyncDetail:'',paintFrontSyncAlert(){},resetFrontStages(){}};
+ const context={Date:{now:()=>clock},navigator:{onLine:true},validToken:()=>true,document:{visibilityState:'visible'},fullSyncState:'pending',fullSyncDetail:'',paintFrontSyncAlert(){},resetFrontStages(){},appendSyncJournal(){}};
  vm.createContext(context);vm.runInContext(block,context);
  const exec=code=>vm.runInContext(code,context);
  exec("noteFrontFailure('offline')");clock=60000;exec("noteFrontFailure('offline')");clock=120000;exec("noteFrontFailure('offline')");
@@ -668,4 +668,33 @@ test('diagnóstico tem progresso por confirmação e limites de rede sem desbloq
  assert.match(src,/frontStages.map\(x=>x.state==='running'\?\{...x,state:'pending'\}/);
  assert.match(file('pwa.js'),/home\?\.hidden===false&&\(!hours\|\|hours.hidden===true\)/);
  assert.match(file('pwa.js'),/!window.VistoriaGoogleDrive.isSyncBusy\(\)/);
+});
+
+test('histórico técnico é limitado, isolado por conta e não grava dados das vistorias',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  function syncJournalKey('),src.indexOf('  function markFrontStage('));
+ const storage=new Map();let clock=1000;
+ const ctx={queueMember:{google_subject:'A'},frontStages:[{name:'Google Drive / fotos',state:'pending'}],Date:{now:()=>clock},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}};
+ vm.createContext(ctx);vm.runInContext(block,ctx);
+ ctx.appendSyncJournal('failed','Erro de integridade do relatório ID-secreto');
+ ctx.appendSyncJournal('failed','Erro de integridade do relatório ID-secreto');
+ assert.equal(ctx.readSyncJournal().length,1);assert.equal(ctx.readSyncJournal()[0].reason,'Integridade ou confirmação');
+ assert.doesNotMatch(JSON.stringify(ctx.readSyncJournal()),/ID-secreto/);
+ for(let i=0;i<45;i++){clock+=31000;ctx.appendSyncJournal('attempt');}
+ assert.equal(ctx.readSyncJournal().length,40);
+ ctx.queueMember={google_subject:'B'};assert.equal(ctx.readSyncJournal().length,0);
+});
+test('hash canônico inclui fotos e independe da ordem das chaves',async()=>{
+ const {reportContentHash}=await import('./team-drive.mjs');
+ const a={meta:{title:'Teste'},records:[{photos:[{src:'data:image/png;base64,AAAA',caption:'foto'}]}]};
+ const b={records:[{photos:[{caption:'foto',src:'data:image/png;base64,AAAA'}]}],meta:{title:'Teste'}};
+ assert.equal(reportContentHash(a),reportContentHash(b));
+ b.records[0].photos[0].src='data:image/png;base64,BBBB';
+ assert.notEqual(reportContentHash(a),reportContentHash(b));
+ const drive=file('team-drive.mjs'),api=file('api/team-reports.mjs'),cloud=file('google-drive-sync.js');
+ assert.match(drive,/contentSha256:reportContentHash\(document\)/);
+ assert.match(drive,/reportContentHash\(doc\)!==packet.contentSha256/);
+ assert.match(api,/content_sha256:createHash\('sha256'\)/);
+ assert.match(cloud,/await digest\(document\)!==d.content_sha256/);
+ assert.match(cloud,/result.content_sha256!==hash/);
 });
