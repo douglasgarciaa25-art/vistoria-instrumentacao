@@ -4,6 +4,8 @@ import '../weekly-v2-core.js';
 import fastSyncHandler from './weekly-fast-sync.mjs';
 import {runHoursImmediate} from '../weekly-fast-sync.mjs';
 import {runRosterImmediate,pairedRosterTargets} from '../weekly-roster-server.mjs';
+import {drainHoursPush} from '../vistoria-push-server.mjs';
+async function syncHoursAndNotify(id,options){const result=await runHoursImmediate(id,options);if(result.state==='synced'){try{await drainHoursPush(id,{db:options.db});}catch{/* Notification failure never changes confirmed HH. */}}return result;}
 const C=globalThis.VistoriaWeeklyCore;
 const roster={'edriel':['A','Eletricista'],'lawander':['A','Instrumentista'],'cristiano':['B','Eletricista'],'aley':['B','Instrumentista'],'jhonatas':['C','Eletricista'],'romulo':['C','Instrumentista'],'elies':['D','Eletricista'],'joao lucas':['D','Instrumentista']};
 const clean=(v,n=500)=>String(v??'').trim().slice(0,n);
@@ -12,7 +14,7 @@ const eq=v=>encodeURIComponent(String(v));
 export const currentProgrammingWeek=(now=new Date())=>C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now));
 const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 async function pageAll(db,path){const out=[];for(let i=0;i<20;i++){const page=await db(path+'&limit=500&offset='+(i*500));if(!Array.isArray(page))throw Error('Resposta inválida');out.push(...page);if(page.length<500)return out;}throw Error('Semana acima do limite de consulta');}
-export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=runHoursImmediate}={}){
+export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify}={}){
  return async function handler(req,res){
   res.setHeader('Cache-Control','no-store');const reply=(s,b)=>res.status(s).json(b);
   try{
