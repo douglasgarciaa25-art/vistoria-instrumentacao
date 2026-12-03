@@ -19,6 +19,18 @@ export default async function handler(req,res){
  }
  return reply(200,{member});
  }
+ if(req.method==='POST'&&req.body?.action==='sync-health'){
+  if(member?.status!=='approved')return reply(403,{error:'Acesso à equipe não aprovado.'});
+  const {device,pending,failures,conflicts,missing}=req.body;
+  if(typeof device!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(device)||![pending,failures,conflicts,missing].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=100000))return reply(400,{error:'Diagnóstico inválido.'});
+  await teamDb('vistoria_sync_health?on_conflict=actor_subject,device_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({actor_subject:identity.subject,device_id:device,checked_at:new Date().toISOString(),pending,failures,conflicts,missing})});
+  return reply(200,{ok:true});
+ }
+ if(req.method==='GET'&&req.query?.health==='1'){
+  if(member?.status!=='approved'||member.role!=='admin')return reply(403,{error:'Acesso administrativo necessário.'});
+  const [members,health]=await Promise.all([teamDb('vistoria_members?status=eq.approved&select=google_subject,technician_name'),teamDb('vistoria_sync_health?select=actor_subject,device_id,checked_at,pending,failures,conflicts,missing&order=checked_at.desc')]);
+  return reply(200,{members:members.map(m=>({name:m.technician_name||'Técnico sem nome',devices:health.filter(h=>h.actor_subject===m.google_subject).map(({checked_at,pending,failures,conflicts,missing})=>({checked_at,pending,failures,conflicts,missing}))}))});
+ }
  if(req.method==='POST'&&req.body?.action==='sync-equipment'){
   if(member?.status!=='approved')return reply(403,{error:'Acesso à equipe não aprovado.'});
   const {imports,operations}=req.body;

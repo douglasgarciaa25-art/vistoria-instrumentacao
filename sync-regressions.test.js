@@ -459,3 +459,10 @@ test('nova vistoria salva é enviada antes dos downloads e não depende de sincr
  assert.match(src,/else if\(sessionWanted\(\)&&navigator.onLine!==false\)void restoreSession\(\)/);
  assert.ok(src.indexOf('      // Enviar primeiro as vistorias locais novas')<src.indexOf('      // A revisão recebida deve atualizar'));
 });
+
+test('diagnóstico por aparelho é autenticado, administração restrita e nova OS tem proteção transacional',()=>{
+ const api=file('api/team.mjs'),reports=file('api/team-reports.mjs'),cloud=file('google-drive-sync.js');
+ assert.match(api,/action==='sync-health'/);assert.match(api,/actor_subject:identity.subject/);assert.match(api,/req.query\?\.health==='1'/);
+ assert.match(api,/member.role!=='admin'/);assert.match(reports,/rpc\/vistoria_commit_unique_os/);assert.match(reports,/revision===-1/);
+ assert.match(cloud,/function paintSyncCards/);assert.match(cloud,/Sem diagnóstico recebido/);assert.match(cloud,/function publishSyncHealth/);
+});

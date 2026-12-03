@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {createPrivateReport,readPrivateReport} from './team-drive.mjs';
 test('Drive: relatório com fotos separadas e reconstrução integral',async()=>{
  const original=globalThis.fetch;const keys=['VISTORIA_GOOGLE_CLIENT_ID','VISTORIA_DRIVE_CLIENT_SECRET','VISTORIA_DRIVE_REFRESH_TOKEN','VISTORIA_DRIVE_FOLDER_ID'];const old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
  for(const k of keys)process.env[k]='test-only';
- const files=new Map();let next=0;
+ const files=new Map();let next=0,corrupt=false;
  globalThis.fetch=async(url,opts={})=>{
   url=String(url);
   if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'fake',expires_in:3600});
   if(url.includes('fields=id,mimeType'))return Response.json({id:'folder',mimeType:'application/vnd.google-apps.folder',capabilities:{canAddChildren:true}});
-  if(url.includes('uploadType=multipart')){const parts=opts.body.split('\r\n');const payload=JSON.parse(parts[7]);const id='file'+(++next);files.set(id,payload);return Response.json({id});}
+  if(url.includes('uploadType=multipart')){const parts=opts.body.split('\r\n');const payload=JSON.parse(parts[7]);const id='file'+(++next);files.set(id,payload);return Response.json({id,md5Checksum:corrupt?'invalid':createHash('md5').update(parts[7],'utf8').digest('hex')});}
   if(url.includes('?alt=media'))return Response.json(files.get(url.split('/').pop().split('?')[0]));
   throw Error('Unexpected request');
  };
@@ -26,5 +27,6 @@ test('Drive: relatório com fotos separadas e reconstrução integral',async()=>
   const restored=await readPrivateReport(largeId);
   assert.deepEqual(restored,large,'As oito fotos, suas legendas e OS devem ser recuperadas sem perda.');
   assert.equal(files.size,14,'Oito fotos e mais um pacote criados, além do relatório anterior.');
+  corrupt=true;await assert.rejects(createPrivateReport('bad',{meta:{},records:[]}),/Integridade do arquivo/);
  }finally{globalThis.fetch=original;for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}}
 });

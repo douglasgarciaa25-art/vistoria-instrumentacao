@@ -142,9 +142,12 @@ export default async function handler(req,res){
  let events;
  try{const previous=old?.drive_file_id?await readPrivateReport(old.drive_file_id,{withPhotos:false}):null;events=pointChanges(previous,doc);}
  catch(e){return reply(400,{error:'Não foi possível validar os identificadores dos pontos'});}
+ const os=typeof doc.meta.workOrder==='string'?doc.meta.workOrder.trim():'';
+ const uniqueCreation=!old&&!importingTrash&&os.length>0&&os.length<=80;
  const file=await createPrivateReport(id,doc);
  // CAS + auditoria do relatório e dos pontos numa única transação PostgreSQL.
- const revision=importingTrash?await teamDb('rpc/vistoria_import_deleted_report',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_drive_file_id:file,p_events:events,p_deleted_at:new Date(deletedAt).toISOString()})}):await teamDb(old&&old.owner_subject!==m.google_subject&&m.role!=='admin'?'rpc/vistoria_commit_collaborative_report':'rpc/vistoria_commit_report',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_owner_subject:old?.owner_subject||m.google_subject,p_expected_revision:old?.revision||0,p_drive_file_id:file,p_events:events})});
+ const revision=importingTrash?await teamDb('rpc/vistoria_import_deleted_report',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_drive_file_id:file,p_events:events,p_deleted_at:new Date(deletedAt).toISOString()})}):uniqueCreation?await teamDb('rpc/vistoria_commit_unique_os',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_drive_file_id:file,p_events:events,p_os:os})}):await teamDb(old&&old.owner_subject!==m.google_subject&&m.role!=='admin'?'rpc/vistoria_commit_collaborative_report':'rpc/vistoria_commit_report',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_owner_subject:old?.owner_subject||m.google_subject,p_expected_revision:old?.revision||0,p_drive_file_id:file,p_events:events})});
+ if(revision===-1)return reply(409,{error:'Já existe uma vistoria ativa vinculada à OS. O registro local foi preservado para revisão.'});
  if(!Number.isSafeInteger(revision)||revision<1)return reply(409,{error:'Revisão alterada durante o envio'});
  if(req.body?.action==='upload-finish'){try{await teamDb('vistoria_upload_parts?owner_subject=eq.'+encodeURIComponent(m.google_subject)+'&report_id=eq.'+encodeURIComponent(id)+'&upload_id=eq.'+encodeURIComponent(req.body.upload_id),{method:'DELETE'});}catch{}}
  // Apenas a criação confirmada dispara o outbox; falhas de push não desfazem o registro.

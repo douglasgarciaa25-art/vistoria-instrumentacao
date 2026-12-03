@@ -245,14 +245,14 @@
   const g=wdGroup();if(mode!=='live'||!g||view.hidden||!window.VistoriaGoogleDrive?.weeklyInspectionBadges)return;
   const orders=[...new Set([...g.items.map(x=>x.os),...(direct.jobs||[]).filter(j=>j.unit===g.unit&&j.planned===g.planned&&j.target?.new_corrective&&['pending','conflict'].includes(j.state)).map(j=>j.target.os)].map(rowInspectionKey).filter(Boolean))].sort();
   const key=JSON.stringify(orders);
-  if(rowInspectionBatch.key===key&&(rowInspectionBatch.pending||Date.now()-rowInspectionBatch.at<120000))return;
+  if(rowInspectionBatch.key===key&&(rowInspectionBatch.pending||Date.now()-rowInspectionBatch.at<15000))return;
   const seq=++rowInspectionSequence;
   rowInspectionBatch={key,matches:new Set(),at:Date.now(),pending:true};paintRowInspections();
   void window.VistoriaGoogleDrive.weeklyInspectionBadges(orders,matches=>{
    if(seq!==rowInspectionSequence)return;
    for(const m of matches)if(m.os)rowInspectionBatch.matches.add(rowInspectionKey(m.os));
    paintRowInspections();
-  }).catch(()=>{}).finally(()=>{if(seq===rowInspectionSequence){rowInspectionBatch.pending=false;paintRowInspections();}});
+  }).catch(()=>{if(seq===rowInspectionSequence)rowInspectionBatch.at=0;}).finally(()=>{if(seq===rowInspectionSequence){rowInspectionBatch.pending=false;paintRowInspections();}});
  }
  function renderDirectRows(){const g=wdGroup();if(!g)return;const q=$('wdSearch').value.trim().toLowerCase(),day=$('wdDay').value,area=$('wdArea').value,filter=$('wdFilter').value;
  const showTeam=member.admin||g.planned;const teamFilter=$('wdFilter');for(const option of teamFilter.options)if(option.value.startsWith('team-'))option.hidden=!showTeam;if(!showTeam&&teamFilter.value.startsWith('team-'))teamFilter.value='';const effectiveFilter=teamFilter.value;$('wdFilterCount').textContent=[day,area,effectiveFilter].filter(Boolean).length?'· '+[day,area,effectiveFilter].filter(Boolean).length+' ativo(s)':'';

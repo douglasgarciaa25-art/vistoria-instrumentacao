@@ -574,6 +574,24 @@
     for(const row of local){const item=sharedTrashIndex.find(x=>x.report_id===row.id);if(item&&accessToken===token&&queueMember?.google_subject===account){await markTeamTrash(row.id,account,item.revision);if(item.purged_at)await expireLocalTeamTrash(item,member);}}
   }
   let queueRunning=false,queueMember=null,queueGeneration=0;
+  let syncRecordFailures=new Map(),lastHealthReport=0;
+  async function publishSyncHealth(member,counts){
+   if(!validToken()||queueMember?.google_subject!==member.google_subject)return;
+   if(Date.now()-lastHealthReport<30000)return;
+   const key='vistoria-sync-device-v1';let device=localStorage.getItem(key);if(!device){device=crypto.randomUUID();localStorage.setItem(key,device);}
+   lastHealthReport=Date.now();
+   try{await teamRequest('POST',{action:'sync-health',device,...counts});}catch{lastHealthReport=0;}
+  }
+  function paintSyncCards(states){
+   for(const card of document.querySelectorAll('[data-area-report-id]')){
+    const id=card.dataset.areaReportId;let line=card.querySelector('[data-report-sync-indicator]');
+    if(!line){line=document.createElement('p');line.dataset.reportSyncIndicator='1';line.style.cssText='font-size:12px;font-weight:700;margin:5px 0';card.querySelector('h3')?.after(line);}
+    const error=syncRecordFailures.get(id),state=states.get(id)||'Aguardando confirmação';
+    const confirmed=!error&&state.startsWith('Revisão confirmada');
+    line.style.color=error?'#b91c1c':confirmed?'#2456a6':'#9a580a';
+    line.textContent=error?'● Falha no envio · '+error:confirmed?'● Sincronizada · '+state:'● '+state;
+   }
+  }
   async function showPendingQueue(member){
     const host=$('gdrive-queue');if(!host||queueRunning||!member)return;
     const generation=queueGeneration;
@@ -588,6 +606,7 @@
         else if(item.document?.records?.length||item.document?.deletedPoints?.length){states.set(item.id,validate(item)?'Salva no aparelho · aguardando envio':'Registro local precisa de revisão para sincronizar');pending.push(item);}
       }
       if(generation!==queueGeneration)return;
+      paintSyncCards(states);
       for(const card of document.querySelectorAll('.cloud-report-card[data-report-id]')){const label=card.querySelector('[data-team-sync-status]');if(label)label.textContent=states.get(card.dataset.reportId)||'Aguardando confirmação';}
       host.replaceChildren();
       const title=document.createElement('p');title.textContent=pending.length+' vistoria(s) com alterações locais a verificar na sincronização.';host.append(title);
@@ -892,7 +911,8 @@
     const setResult=message=>{if(accessToken===runToken)setTeamSyncStatus(message);};
     let teamSent=0,teamReceived=0,teamConflicts=0,teamDeferred=0,teamRecovered=0;
     const conflictFields=[],failures=[];
-    const failed=(id,e)=>{teamDeferred++;failures.push(id+': '+(e?.message||'Falha na sincronização'));};
+    const failed=(id,e)=>{teamDeferred++;failures.push(id+': '+(e?.message||'Falha na sincronização'));if(typeof syncRecordFailures!=='undefined')syncRecordFailures.set(id,e?.message||'Falha na sincronização');};
+    if(typeof syncRecordFailures!=='undefined')syncRecordFailures.clear();
     try{
       const {member}=await teamRequest();
       if(accessToken!==runToken)return;
@@ -1118,6 +1138,7 @@
       if(typeof window.refreshTrash==='function')await window.refreshTrash();
       const finalLocal=await reports(),localIds=new Set(finalLocal.map(row=>row.id));
       const missing=[...remoteIdsForTrash].filter(id=>!localIds.has(id)).length;
+      if(typeof publishSyncHealth==='function')void publishSyncHealth(member,{pending:teamDeferred,failures:failures.length,conflicts:teamConflicts,missing});
       const moment=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
       setResult((teamConflicts||teamDeferred||missing?'Sincronização parcial':'Equipe sincronizada')+' às '+moment+
         '. Neste aparelho: '+finalLocal.length+'; na equipe: '+remoteIdsForTrash.size+'; ainda não recebidas: '+missing+
@@ -1462,6 +1483,8 @@
       const inviteStatus=document.createElement('p');inviteStatus.setAttribute('role','status');inviteForm.append(inviteStatus);
       addUser.onclick=()=>{inviteForm.hidden=!inviteForm.hidden;if(!inviteForm.hidden)emailInput.focus()};
       inviteForm.onsubmit=async e=>{e.preventDefault();inviteSubmit.disabled=true;try{await teamRequest('POST',{action:'invite',email:emailInput.value,name:nameInput.value});adminPanelOpen=true;await showTeam();status.textContent='Usuário pré-autorizado. Basta entrar com a conta Google cadastrada.';}catch(err){inviteStatus.textContent=err.message}finally{inviteSubmit.disabled=false}};
+      const healthPanel=document.createElement('details');healthPanel.className='cloud-disclosure';const healthTitle=document.createElement('summary');healthTitle.textContent='Sincronização por técnico';healthPanel.append(healthTitle);const healthBody=document.createElement('div');healthPanel.append(healthBody);adminPanel.append(healthPanel);
+      healthPanel.addEventListener('toggle',async()=>{if(!healthPanel.open)return;healthBody.textContent='Consultando…';try{const response=await fetch('/api/team?health=1',{cache:'no-store',headers:{Authorization:'Bearer '+accessToken}});const result=await response.json();if(!response.ok)throw Error(result.error||'Consulta indisponível');healthBody.replaceChildren();for(const m of result.members){const row=document.createElement('p');row.textContent=m.name+' — '+(!m.devices.length?'Sem diagnóstico recebido':m.devices.map(d=>new Date(d.checked_at).toLocaleString('pt-BR')+' · '+d.pending+' pendências, '+d.failures+' falhas, '+d.conflicts+' conflitos, '+d.missing+' não recebidas'+(Date.now()-Date.parse(d.checked_at)>300000?' (último diagnóstico antigo)':'')).join(' | '));healthBody.append(row);}}catch(e){healthBody.textContent=e.message;}});
       const {members,invites=[]}=await teamRequest('GET',null,true);
       for(const inv of invites){
         const row=document.createElement('div');row.className='cloud-member-row';const info=document.createElement('p');info.textContent=inv.technician_name+' — '+inv.email+' — Pré-autorizado · aguardando primeiro acesso';row.append(info);
@@ -1634,6 +1657,7 @@
     addEventListener('online',resume);
     addEventListener('offline',()=>{stopTeamLive();if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-saved',()=>{if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
+    document.addEventListener('vistoria-history-refreshed',()=>{if(queueMember)void showPendingQueue(queueMember);});
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){resume();void connectTeamLive()}else stopTeamLive()});
     if(new URLSearchParams(location.search).get('drivePersonal')==='authorized')localStorage.setItem(CONNECTED_KEY,'1');
     resume();

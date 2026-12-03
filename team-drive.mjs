@@ -34,9 +34,13 @@ async function createJsonFile(reportId,document,folder){
  folder=folder||await checkCentralDrive();
  const boundary='vistoria_'+crypto.randomUUID();
  const metadata={name:'vistoria_'+reportId+'.json',mimeType:'application/json',parents:[folder]};
- const body='--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/json\r\n\r\n'+JSON.stringify(document)+'\r\n--'+boundary+'--\r\n';
- const r=await drive('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
- return (await r.json()).id;
+ const json=JSON.stringify(document);
+ const body='--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/json\r\n\r\n' +json+'\r\n--'+boundary+'--\r\n';
+ const r=await drive('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,md5Checksum',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
+ const receipt=await r.json();
+ const expected=createHash('md5').update(json,'utf8').digest('hex');
+ if(!receipt.id||receipt.md5Checksum!==expected)throw Error('Integridade do arquivo no Drive não confirmada');
+ return receipt.id;
 }
 async function readJsonFile(fileId){
  const r=await drive(API+'/'+encodeURIComponent(fileId)+'?alt=media');return r.json();
