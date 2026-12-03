@@ -861,7 +861,7 @@
       if(member?.status!=='approved'){queueMember=null;++queueGeneration;$('gdrive-queue')?.replaceChildren();if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();setResult('Sincronização indisponível: conta não aprovada.');return;}
       if(queueMember?.google_subject!==member.google_subject){++queueGeneration;if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();}
       queueMember=member;
-      void syncSharedAreas();
+      if(typeof syncSharedAreas==='function')void syncSharedAreas();
       let {reports:remote}=await reportRequest();
       if(accessToken!==runToken)return;
       rememberTeamIds(remote);
