@@ -511,7 +511,7 @@ test('alerta frontal exige confirmação de todos os serviços e preserva pendê
 
 test('alerta frontal sai após equipe confirmar sem ocultar conflitos ou pendências dos demais serviços',async()=>{
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
- const block=src.slice(src.indexOf("  let fullSyncState="),src.indexOf("  function notifyOwnSyncPending"));
+ const block=src.slice(src.indexOf("  let fullSyncState="),src.indexOf("  async function notifyOwnSyncPending"));
  const context={accessToken:'t',validToken:()=>true,navigator:{onLine:true},document:{visibilityState:'visible'},$:()=>null,clearTimeout(){},setTimeout(){return 1;}};
  vm.createContext(context);vm.runInContext(block,context);
  const check=code=>vm.runInContext(code,context);
@@ -522,7 +522,20 @@ test('alerta frontal sai após equipe confirmar sem ocultar conflitos ou pendên
  check("rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'confirmed');
  check("rememberFrontTeamOutcome({...ok,conflicts:1},'t')");assert.equal(check('fullSyncState'),'pending');
  check("frontOtherConfirmation.ok=false;rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
- check("frontOtherConfirmation.ok=true;invalidateFullSync();rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
+ check("invalidateFullSync();rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
  assert.match(src,/teamDeferred\+=\[\.\.\.queued\]\.filter\(id=>!held.has\(id\)\).length/);
  assert.match(src,/frontTeamOutcome=null;team=await syncTeam\(\)/);
+});
+
+test('confirmação de equipamentos aguarda chamada concorrente e não declara sucesso com fila pendente',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  let equipmentSyncRunning='),src.indexOf('  async function syncTeam('));
+ const queue=[];let calls=0,release;
+ const first=new Promise(resolve=>{release=resolve;});
+ const context={accessToken:'t',validToken:()=>true,navigator:{onLine:true},fullSyncRunning:false,console:{warn(){}},setTimeout,window:{VistoriaEquipmentSync:{snapshot:async()=>({imports:[{tag:'T',area:'BV'}],operations:[...queue]}),apply:async()=>{}}},teamRequest:async()=>{calls++;if(calls===1)await first;return {equipment:[]};}};
+ vm.createContext(context);vm.runInContext(block,context);
+ const a=context.syncSharedEquipment(true),b=context.syncSharedEquipment(true);release();
+ assert.equal(await a,true);assert.equal(await b,true);assert.equal(calls,2);
+ queue.push({id:'pending'});assert.notEqual(await context.syncSharedEquipment(true),true);
+ assert.match(vm.runInContext('equipmentSyncError',context),/aguardando envio/);
 });
