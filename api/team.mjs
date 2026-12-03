@@ -2,9 +2,12 @@ import {googleIdentity,memberFor,teamDb} from '../team-auth.mjs';
 export function summarizeSyncDevices(devices,now=Date.now()){
  const times=devices.map(d=>Date.parse(d.checked_at)).filter(Number.isFinite);
  const latest=times.length?new Date(Math.max(...times)).toISOString():null;
- const hasIssues=devices.some(d=>['pending','failures','conflicts','missing'].some(k=>Number(d[k])>0));
- const stale=devices.some(d=>!Number.isFinite(Date.parse(d.checked_at))||now-Date.parse(d.checked_at)>300000);
- return {state:!latest?'unconfirmed':hasIssues?'pending':stale?'stale':'confirmed',checked_at:latest};
+ const hasIssues=d=>['pending','failures','conflicts','missing'].some(k=>Number(d[k])>0);
+ const recent=d=>Number.isFinite(Date.parse(d.checked_at))&&now-Date.parse(d.checked_at)<=300000;
+ const entries=devices.map((d,index)=>({name:'Aparelho '+(index+1),checked_at:d.checked_at||null,state:!recent(d)?'stale':hasIssues(d)?'pending':'confirmed',last_pending:hasIssues(d)}));
+ const current=devices.filter(recent);
+ const oldIssues=devices.some(d=>!recent(d)&&hasIssues(d));
+ return {state:!latest?'unconfirmed':current.some(hasIssues)?'pending':devices.some(d=>!recent(d))?'stale':'confirmed',checked_at:latest,devices:entries,old_pending:oldIssues};
 }
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
