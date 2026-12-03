@@ -386,7 +386,7 @@
    const matches=routineCatalog.filter(r=>normalizeTag(r.tag)===tag||normalizeTag([r.tag,r.area,r.equipment].join(' ')).includes(query));
    routineSelect.replaceChildren(new Option('Selecionar equipamento',''),...matches.map(r=>new Option(r.tag+' — '+r.area+(r.equipment?' · '+r.equipment:''),r.tag)));
   routineSelect.value=routineCatalog.find(r=>normalizeTag(r.tag)===tag)?.tag||'';
-  if(!tagMenuOpen)routineTagSearch.value='';
+  if(!tagMenuOpen)routineTagSearch.value=$('tag').value.trim();
   if(tagMenuOpen){
    const list=routineCatalog.filter(r=>normalizeTag([r.tag,r.area,r.equipment].join(' ')).includes(query));
    tagOptions.replaceChildren(...list.map(r=>{
