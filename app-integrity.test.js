@@ -627,3 +627,25 @@ test('cadastro compartilhado de equipamentos mantém alterações explícitas e 
  assert.match(src,/window\.VistoriaEquipmentSync=/);assert.match(src,/await writeCatalog\(row\)/);assert.match(src,/for\(const \{id,\.\.\.row\} of pending\)/);
  assert.match(api,/rpc\/vistoria_sync_equipment/);assert.match(cloud,/action:'sync-equipment'/);
 });
+
+
+test('TAG da OS não equivale a cadastro: abre identificação somente quando ausência é confirmada',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ const normalizeTag=v=>String(v||'').trim().toUpperCase().replace(/\s+/g,' ');
+ const ctx={normalizeTag};
+ vm.runInNewContext(source.slice(source.indexOf(' function routineEquipmentChoices('),source.indexOf(' function currentRoutineChoices(')),ctx);
+ const known=[{tag:'FL05-MC4530-ML28B',area:'BV',equipment:'Motor'}],current={tag:'FL05-MC4530-ML03C',area:'BV',equipment:''};
+ assert.equal(ctx.routineRegistrationState(known,known[0].tag.toLowerCase(),'ready'),'registered');
+ assert.equal(ctx.routineRegistrationState(known,current.tag,'ready'),'new');
+ assert.equal(ctx.routineRegistrationState(known,current.tag,'loading'),'unknown');
+ assert.equal(ctx.routineRegistrationState(known,current.tag,'error'),'unknown');
+ assert.equal(ctx.routineRegistrationState(known,'','ready'),'empty');
+ assert.equal(ctx.routineEquipmentChoices(known,current)[0].fromCurrent,true);
+ assert.equal(ctx.routineEquipmentChoices(known,known[0]).length,1);
+ const fields={tag:{value:current.tag},area:{value:'BV'},equipment:{value:''}};
+ const flow={normalizeTag,routine:true,weeklyCatalogTag:current.tag,routineCatalog:known,catalogState:'loading',routineManual:false,$:id=>fields[id],profileSelect:{value:'Geral'},checklistValues:()=>[],setRoutineProfile(){},inferRoutineProfile(){return 'Geral'},drawRoutine(){},fillScaleFromTag(){},updateRoutineFields(){},showRoutineUI(){},save(){}};
+ vm.runInNewContext(source.slice(source.indexOf(' function applyWeeklyRegisteredTag('),source.indexOf(' function drawRoutine(')),flow);
+ flow.applyWeeklyRegisteredTag();assert.equal(flow.routineManual,false);
+ flow.catalogState='ready';flow.applyWeeklyRegisteredTag();assert.equal(flow.routineManual,true);
+ flow.routineCatalog=[...known,{...current,equipment:'Motor'}];flow.applyWeeklyRegisteredTag();assert.equal(flow.routineManual,false);assert.equal(fields.equipment.value,'Motor');
+});
