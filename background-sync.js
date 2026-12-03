@@ -108,7 +108,7 @@
  const successStatus=s=>s>=200&&s<300;
  async function run(expectedSubject=null,foregroundSession=null){
   const jobs=(await list()).filter(j=>j.state==='pending');
-  if(!jobs.length)return;
+  if(!jobs.length)return {authenticated:false,pending:0};
   const session=async()=>{if(foregroundSession)return await foregroundSession();const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin'});return response.ok?await response.json():null;};
   const auth=await session();if(!auth)return;
   if(!auth.subject||!auth.access_token||(expectedSubject!==null&&auth.subject!==expectedSubject))return;
@@ -193,6 +193,7 @@
     await change(job,{lease:null,leaseUntil:0},lease).catch(()=>{});
    }
   }
+  return {authenticated:true,pending:(await list()).filter(j=>j.subject===auth.subject&&j.state==='pending').length};
  }
  root.VistoriaBackground={list,put,putIfAbsent,confirmConflict,cancel,clearFor,run};
 })(globalThis);
