@@ -1546,8 +1546,8 @@
      try{await Notification.requestPermission();}catch{}
     }
     // Check the actual registration, not merely the presence of the API.
-    void checkBackgroundPermissions(true);
     await synchronizeEverything(true);
+    await checkBackgroundPermissions(true);
     if(typeof Notification!=='undefined'&&Notification.permission==='granted'&&validToken()&&frontEnableNotices)void frontEnableNotices();
    }finally{frontPermissionBusy=false;paintFrontSyncAlert();}
   }
