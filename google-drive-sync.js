@@ -499,7 +499,7 @@
   function saveNoticeIds(account,ids){noticeMemory.set(account,ids);try{localStorage.setItem(noticeKey(account),JSON.stringify([...ids]));}catch{}}
   function seedNoticeIds(account,remote,baseline){if(noticeIds(account)!==null)return;saveNoticeIds(account,new Set([...remote.map(x=>x.report_id),...Object.keys(baseline),...(sharedTrashAccount===account?sharedTrashIndex.map(x=>x.report_id):[])]));}
   function newReportNotice(account,id,doc,direction){
-    const ids=noticeIds(account)||new Set();if(ids.has(id))return;ids.add(id);saveNoticeIds(account,ids);
+    const ids=noticeIds(account)||new Set();if(ids.has(id))return;ids.add(id);saveNoticeIds(account,ids);if(window.VistoriaWorkHours&&!window.VistoriaWorkHours.inHours())return;
     const tags=[...new Set((doc?.records||[]).map(p=>p.tag).filter(Boolean))].slice(0,3);
     const detail=[tags.join(' · ')||doc?.meta?.title||'Vistoria',doc?.meta?.author].filter(Boolean).join(' — ');
     const title=direction==='sent'?'Nova vistoria enviada à equipe':'Nova vistoria sincronizada';

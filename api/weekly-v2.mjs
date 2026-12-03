@@ -104,6 +104,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
      }
      const date=C.directDay(week,target.day);if(!date)return reply(400,{error:'Dia da atividade inválido'});
      let d;try{d=C.duration(resetting?target.previous_start:b.start,resetting?target.previous_end:b.end,0);}catch(e){return reply(400,{error:e.message})}
+     const submittedAt=new Date();target.work_schedule={recorded_at:submittedAt.toISOString(),activity_date:date,outside_recording_window:!admInHours(submittedAt),outside_activity_window:admActivityOutside(date,d.start_min,d.end_min),note:clean(b.work_schedule_note,1000)};
      // Check hours already recorded in this unit, including across midnight. BV/DW may be duplicate views.
      const base=Date.parse(date+'T00:00:00Z')/60000, a=base+d.start_min,z=base+d.end_min;
      const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){if(editing&&group.planned===b.planned&&C.directRowKey(item)===C.directRowKey(target))continue;const t=item.technicians.find(v=>name===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(C.directTime(t.start),C.directTime(t.end),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes]);}catch{}}
@@ -179,3 +180,19 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
 const weeklyHandler=makeHandler();
 export default async function handler(req,res){if(req.query?.fast==='1')return fastSyncHandler(req,res);return weeklyHandler(req,res);}
 
+
+function admDateTime(now=new Date()){
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now).map(x=>[x.type,x.value]));
+ return {date:p.year+'-'+p.month+'-'+p.day,minutes:Number(p.hour)*60+Number(p.minute)};
+}
+function admWorkday(date){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+ const day=new Date(date+'T12:00:00Z').getUTCDay();
+ return day>=1&&day<=5&&!['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'].includes(date.slice(5));
+}
+function admInHours(now=new Date()){
+ const t=admDateTime(now);return admWorkday(t.date)&&t.minutes>=390&&t.minutes<1050;
+}
+function admActivityOutside(date,start,end){
+ return !admWorkday(date)||start<390||end>1050;
+}

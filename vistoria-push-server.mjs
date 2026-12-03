@@ -21,8 +21,9 @@ export async function sendNotification(subscription,payload,{vapid=config(),send
  if(!vapid)throw Error('Push não configurado');
  return send(validateSubscription(subscription),JSON.stringify(payload),{vapidDetails:vapid,TTL:86400,urgency:'normal',timeout:5000,...(payload.reportId?{topic:createHash('sha256').update(payload.reportId).digest('base64url').slice(0,32)}:{})});
 }
-export async function drainPush(reportId=null,{db=teamDb,send=sendNotification,vapid=config()}={}){
+export async function drainPush(reportId=null,{db=teamDb,send=sendNotification,vapid=config(),now=new Date()}={}){
  if(!vapid)return {sent:0,configured:false};
+ if(!admInHours(now))return {sent:0,configured:true,deferred:true};
  const rows=await db('rpc/vistoria_claim_push',{method:'POST',body:JSON.stringify({p_report_id:reportId})});
  const result=await Promise.allSettled((rows||[]).map(async r=>{
   const e=encodeURIComponent;
@@ -44,8 +45,9 @@ export async function drainPush(reportId=null,{db=teamDb,send=sendNotification,v
  return {configured:true,sent:result.filter(r=>r.status==='fulfilled'&&r.value===true).length};
 }
 
-export async function drainHoursPush(jobId=null,{db=teamDb,send=sendNotification,vapid=config()}={}){
+export async function drainHoursPush(jobId=null,{db=teamDb,send=sendNotification,vapid=config(),now=new Date()}={}){
  if(!vapid)return {sent:0,configured:false};
+ if(!admInHours(now))return {sent:0,configured:true,deferred:true};
  const rows=await db('rpc/vistoria_claim_hours_push',{method:'POST',body:JSON.stringify({p_job_id:jobId})});
  const result=await Promise.allSettled((rows||[]).map(async r=>{
   const e=encodeURIComponent;
@@ -62,4 +64,20 @@ export async function drainHoursPush(jobId=null,{db=teamDb,send=sendNotification
   return true;
  }));
  return {configured:true,sent:result.filter(r=>r.status==='fulfilled'&&r.value===true).length};
+}
+
+function admDateTime(now=new Date()){
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now).map(x=>[x.type,x.value]));
+ return {date:p.year+'-'+p.month+'-'+p.day,minutes:Number(p.hour)*60+Number(p.minute)};
+}
+function admWorkday(date){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+ const day=new Date(date+'T12:00:00Z').getUTCDay();
+ return day>=1&&day<=5&&!['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'].includes(date.slice(5));
+}
+function admInHours(now=new Date()){
+ const t=admDateTime(now);return admWorkday(t.date)&&t.minutes>=390&&t.minutes<1050;
+}
+function admActivityOutside(date,start,end){
+ return !admWorkday(date)||start<390||end>1050;
 }

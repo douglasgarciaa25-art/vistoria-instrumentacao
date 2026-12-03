@@ -1,6 +1,6 @@
-const CACHE='vistoria-shell-v186-sync-health-queue';
+const CACHE='vistoria-shell-v187-adm-work-hours';
 importScripts('/background-sync.js');
-const FILES=['/weekly-v2-core.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
+const FILES=['/work-hours.js','/weekly-v2-core.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
 const PDF_ASSETS=['/pdf-preview-assets/5.4.624/engine.mjs','/pdf-preview-assets/5.4.624/worker.mjs'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll(FILES);try{const assets=await caches.open(PDF_ASSET_CACHE);await Promise.allSettled(PDF_ASSETS.map(path=>assets.add(path)))}catch{}})()));
@@ -48,7 +48,7 @@ self.addEventListener('push',event=>{
    await self.registration.showNotification('Novo apontamento de horas',{
     body:technician?'Horas de '+technician+' confirmadas na planilha. Toque para consultar.':'Horas lançadas e confirmadas na planilha. Toque para consultar.',
     icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',
-    tag:'vistoria-hours-'+id,renotify:false
+    tag:'vistoria-hours-'+id,renotify:false,silent:!admInHours()
    });
    return;
   }
@@ -59,7 +59,7 @@ self.addEventListener('push',event=>{
   await self.registration.showNotification(test?'Vistoria Técnica • Teste':'Nova vistoria na equipe',{
    body:test?'Notificação de teste recebida com sucesso.':technician?technician+' compartilhou uma nova vistoria. Toque para consultar.':'Uma nova vistoria foi compartilhada. Toque para consultar.',
    icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',
-   tag:test?'vistoria-push-test':'vistoria-new-'+id,renotify:false,
+   tag:test?'vistoria-push-test':'vistoria-new-'+id,renotify:false,silent:!test&&!admInHours(),
    data:{reportId:test?null:id}
   });
  })());
@@ -83,3 +83,19 @@ self.addEventListener('notificationclick',event=>{
   return self.clients.openWindow(target);
  })());
 });
+
+function admDateTime(now=new Date()){
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now).map(x=>[x.type,x.value]));
+ return {date:p.year+'-'+p.month+'-'+p.day,minutes:Number(p.hour)*60+Number(p.minute)};
+}
+function admWorkday(date){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+ const day=new Date(date+'T12:00:00Z').getUTCDay();
+ return day>=1&&day<=5&&!['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'].includes(date.slice(5));
+}
+function admInHours(now=new Date()){
+ const t=admDateTime(now);return admWorkday(t.date)&&t.minutes>=390&&t.minutes<1050;
+}
+function admActivityOutside(date,start,end){
+ return !admWorkday(date)||start<390||end>1050;
+}

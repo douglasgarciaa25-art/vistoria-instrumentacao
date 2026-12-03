@@ -198,7 +198,7 @@
     },
     {
       "path": "/api/team-push?retry=1",
-      "schedule": "0 7 * * *"
+      "schedule": "0 10 * * *"
     }
   ]
 }
