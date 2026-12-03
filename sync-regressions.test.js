@@ -635,3 +635,13 @@ test('retorno ao aplicativo reinicia tolerância e ignora falhas concluídas de 
  assert.match(src,/visibilitychange',\(\)=>\{resetFrontVisit\(\)/);
  assert.match(src,/pageshow',event=>\{if\(event.persisted/);
 });
+
+test('diagnóstico integral não confirma registros incompatíveis nem operações de áreas não recebidas',()=>{
+ const src=file('google-drive-sync.js');
+ const drive=src.slice(src.indexOf('  async function sync(receiveOnly=false)'),src.indexOf('  function schedule('));
+ assert.match(drive,/if \(!validate\(row\)\)\{invalid\+\+;continue;\}/);
+ assert.match(drive,/hadErrors=conflicts>0\|\|invalid>0/);
+ assert.match(src,/vistoriaAreaSyncSnapshot\(\).operations.length\)throw Error/);
+ assert.match(src,/if\(!await waitIdle\(\)\|\|historyBusy\|\|busy\)return;\s*enabled=true;const drive=await sync\(\)/);
+ assert.match(src,/if\(!fullSyncRunning&&!teamRunning&&teamSyncTimer===null/);
+});
