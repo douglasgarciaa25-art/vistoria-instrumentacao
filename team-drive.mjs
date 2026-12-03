@@ -1,5 +1,7 @@
 import {createDecipheriv,createHash} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
+import {canonicalReport} from './team-merge.mjs';
+export const reportContentHash=document=>createHash('sha256').update(canonicalReport(document),'utf8').digest('hex');
 async function config(){const rows=await teamDb('vistoria_drive_config?id=eq.1&select=folder_id,credential');return rows[0];}
 const API='https://www.googleapis.com/drive/v3/files';
 let cached=null;
@@ -56,7 +58,7 @@ export async function createPrivateReport(reportId,document){
   const file=await createJsonFile(reportId+'_foto',{src:photo.src},folder);
   refs.push(file);delete photo.src;photo.teamPhotoIndex=refs.length-1;
  }
- return createJsonFile(reportId,{format:'vistoria-team-v2',document:copy,photos:refs},folder);
+ return createJsonFile(reportId,{format:'vistoria-team-v2',document:copy,photos:refs,contentSha256:reportContentHash(document)},folder);
 }
 export async function readPrivateReport(fileId,{withPhotos=true}={}){
  const packet=await readJsonFile(fileId);
@@ -71,6 +73,7 @@ export async function readPrivateReport(fileId,{withPhotos=true}={}){
   if(typeof data.src!=='string')throw Error('Foto inválida');
   photo.src=data.src;delete photo.teamPhotoIndex;
  }
+ if(withPhotos&&packet.contentSha256!==undefined&&reportContentHash(doc)!==packet.contentSha256)throw Error('Integridade SHA-256 da vistoria ou das fotos não confirmada');
  return doc;
 }
 
