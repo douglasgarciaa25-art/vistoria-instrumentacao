@@ -591,3 +591,17 @@ test('rotina incompleta ou não conforme salva o ponto sem bloquear nem concluir
  assert.match(saved.problem,/Evidência registrada/);
  fields.tag.value='';listener({preventDefault(){blocked++},stopImmediatePropagation(){blocked++}});assert.equal(blocked,2);
 });
+
+test('painel retirado: todos os itens não aplicáveis permitem encerrar sem declarar equipamento conforme',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ const ctx={observationPrefix:'Observação: '};
+ vm.runInNewContext(source.slice(source.indexOf(' function routineResult('),source.indexOf(' function updateRoutineFields(')),ctx);
+ const items=[{label:'Alimentação',value:'Não se aplica'},{label:'Aterramento',value:'Não se aplica'}];
+ const run=(chosen='Corrigido',values=items,access='available',assessment={})=>ctx.routineResult(values,'Painel retirado',access,'Não se aplica',chosen,assessment);
+ const fixed=run();assert.equal(fixed.status,'Corrigido');assert.equal(fixed.open,false);assert.equal(fixed.condition,'Não se aplica');assert.match(fixed.problem,/todos os itens marcados como não aplicáveis/);assert.match(fixed.problem,/Painel retirado/);
+ assert.equal(run('Sem pendência').status,'Sem pendência');assert.equal(run('Não executado').status,'Pendente');
+ assert.equal(run('Corrigido',[...items,{value:'Não verificado'}]).status,'Pendente');assert.equal(run('Corrigido',[...items,{value:'Não conforme'}]).status,'Pendente');
+ assert.equal(run('Corrigido',items,'blocked').status,'Pendente');assert.equal(run('Corrigido',[]).status,'Pendente');assert.equal(run('Corrigido',items,'available',{outside:true}).status,'Pendente');assert.equal(run('Corrigido',items,'available',{unassessed:true}).status,'Pendente');
+ assert.equal(run('Sem pendência',[...items,{value:'Conforme'}]).status,'Sem pendência');
+ assert.match(readFileSync('index.html','utf8'),/<select id="condition">[^]*?<option>Não se aplica<\/option><\/select>/);
+});
