@@ -379,46 +379,43 @@
   $('routineOutcome').textContent='Situação registrada: '+(result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
   $('routineFollowup').hidden=!result.abnormal||access.value==='blocked';
  }
- // A TAG da OS pode ser exibida, mas não comprova cadastro no catálogo.
- function routineEquipmentChoices(catalog,current){
-  const key=normalizeTag(current.tag);
-  if(!key||!current.area||catalog.some(row=>normalizeTag(row.tag)===key))return catalog;
-  return [{tag:current.tag,area:current.area,equipment:current.equipment||'',fromCurrent:true},...catalog];
- }
+ // Somente registros confirmados no catálogo aparecem no seletor azul.
  function routineRegistrationState(catalog,tag,state){
   const key=normalizeTag(tag);
   if(!key)return 'empty';
   if(catalog.some(row=>normalizeTag(row.tag)===key))return 'registered';
   return state==='ready'?'new':'unknown';
  }
- function currentRoutineChoices(){
-  return routineEquipmentChoices(routineCatalog,{tag:$('tag').value.trim(),area:$('area').value.trim(),equipment:$('equipment').value.trim()});
+ function routineSelectedTag(catalog,tag){
+  const key=normalizeTag(tag);
+  return key?(catalog.find(row=>normalizeTag(row.tag)===key)?.tag||''):'';
  }
  function routineSearchText(value){return normalizeTag(value).replace(/[\s\-_.\/]+/g,'');}
  function refreshEquipmentChoice(){
   const tag=normalizeTag($('tag').value);
-  const query=routineSearchText(tagMenuQuery),available=currentRoutineChoices();
+  const query=routineSearchText(tagMenuQuery),available=routineCatalog;
   const matches=available.filter(r=>normalizeTag(r.tag)===tag||routineSearchText([r.tag,r.area,r.equipment].join(' ')).includes(query));
    routineSelect.replaceChildren(new Option('Selecionar equipamento',''),...matches.map(r=>new Option(r.tag+' — '+r.area+(r.equipment?' · '+r.equipment:''),r.tag)));
   const registered=routineCatalog.find(r=>normalizeTag(r.tag)===tag);
-  const identified=available.find(r=>normalizeTag(r.tag)===tag);
-  routineSelect.value=identified?.tag||'';
+  const selectedTag=routineSelectedTag(routineCatalog,tag);
+  routineSelect.value=selectedTag;
   const registration=routineRegistrationState(routineCatalog,tag,catalogState);
   $('routineOtherEquipment').textContent=registration==='registered'?'Editar identificação':registration==='new'?'Cadastrar esta TAG':registration==='unknown'?'Editar identificação / conferir cadastro':'Cadastrar nova TAG';
   const hint=$('routineNewTagHint');hint.hidden=registration==='registered';
   hint.textContent=registration==='new'?'TAG ainda não cadastrada. Confira os dados abaixo. O cadastro será criado ao salvar a vistoria.':registration==='unknown'?(catalogState==='error'?'Não foi possível conferir o cadastro. Abra a lista para tentar novamente.':'Conferindo se a TAG já está cadastrada…'):'Uma nova TAG será cadastrada ao salvar a vistoria com TAG e área.';
-  if(!tagMenuOpen)routineTagSearch.value=$('tag').value.trim();
+  if(!tagMenuOpen)routineTagSearch.value=selectedTag;
   if(tagMenuOpen){
    const list=available.filter(r=>routineSearchText([r.tag,r.area,r.equipment].join(' ')).includes(query));
    tagOptions.replaceChildren(...list.map(r=>{
     const button=document.createElement('button');button.type='button';button.className='routine-tag-option';button.dataset.tag=r.tag;
     button.setAttribute('aria-pressed',String(normalizeTag(r.tag)===tag));button.textContent=r.tag;
-    const detail=document.createElement('small');detail.textContent=[r.area,r.equipment,r.fromCurrent?(registration==='new'?'TAG ainda não cadastrada':'TAG da OS — cadastro não confirmado'):''].filter(Boolean).join(' · ');button.append(detail);
+    const detail=document.createElement('small');detail.textContent=[r.area,r.equipment].filter(Boolean).join(' · ');button.append(detail);
     button.addEventListener('click',()=>chooseRoutineTag(r.tag));return button;
    }));
    if(!list.length){const empty=document.createElement('p');empty.textContent=catalogState==='loading'?'Carregando TAGs cadastradas…':catalogState==='error'?'Cadastro indisponível. Tente novamente.':'Nenhuma TAG encontrada. Confira a pesquisa ou informe uma nova TAG.';tagOptions.append(empty);}
   }else tagOptions.replaceChildren();
-  routineInfo.textContent=[$('tag').value,$('area').value,$('equipment').value,registered?'Cadastro localizado':identified&&$('pointWorkOrder').value?'TAG importada da OS':''].filter(Boolean).join(' · ');
+  routineInfo.hidden=!registered;
+  routineInfo.textContent=registered?[registered.tag,$('area').value,$('equipment').value,'Cadastro localizado'].filter(Boolean).join(' · '):'';
  }
  async function loadRoutineCatalog(){
   if(!historyReady||!window.exportEquipmentCatalog){catalogState='idle';refreshEquipmentChoice();return;}
@@ -491,10 +488,10 @@
  $('routineMode').onclick=()=>switchInspectionMode(true);
  $('correctiveMode').onclick=()=>switchInspectionMode(false);
  routineSelect.onchange=()=>{
-  const row=currentRoutineChoices().find(r=>r.tag===routineSelect.value);if(!row)return;
+  const row=routineCatalog.find(r=>r.tag===routineSelect.value);if(!row)return;
   if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento? As marcações e observações serão reiniciadas. Revise as fotos antes de salvar.')){refreshEquipmentChoice();return;}
   const changed=normalizeTag($('tag').value)!==normalizeTag(row.tag);if(changed){$('checklistData').value='';routineObservation.value='';resetRoutineExtras();legacyRoutineLabels=null;setRoutineProfile(inferRoutineProfile(row.equipment));}
-  weeklyCatalogTag='';$('tag').value=row.tag;$('area').value=row.area||(!changed?$('area').value:'')||$('reportArea').value.trim();$('equipment').value=row.equipment||(!changed?$('equipment').value:'')||'';inheritedArea=row.area?'':$('area').value;routineManual=Boolean(row.fromCurrent)||!$('area').value.trim();fillScaleFromTag();drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
+  weeklyCatalogTag='';$('tag').value=row.tag;$('area').value=row.area||(!changed?$('area').value:'')||$('reportArea').value.trim();$('equipment').value=row.equipment||(!changed?$('equipment').value:'')||'';inheritedArea=row.area?'':$('area').value;routineManual=!$('area').value.trim();fillScaleFromTag();drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
  };
  profileSelect.onchange=()=>{if(checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Trocar o tipo de equipamento e reiniciar as marcações?')){setRoutineProfile(checklistValues()[0]?.profile||'Geral');return;}legacyRoutineLabels=null;$('checklistData').value='';scaleError.value='';reference.value='';indicated.value='';limit.value='';fillScaleDetails();fillScaleFromTag();drawRoutine();updateRoutineFields();save();};
  for(const el of [scaleError,reference,indicated,unit,limit,priorityChoice,statusChoice,...Object.values(scaleFields).map(id=>$(id))])el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{updateRoutineFields();save()});
