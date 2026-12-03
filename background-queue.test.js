@@ -675,3 +675,9 @@ test('criação local removida antes do envio não é ressuscitada pela fila',as
  indexedDB.getStore('reports').delete('removed-local');indexedDB.getStore('draft').set('deleted-report:removed-local',true);
  await queue.run();assert.equal(calls.filter(c=>c.url.startsWith('/api/team-reports')).length,0);assert.equal((await queue.list()).length,0);
 });
+
+test('recibo com hash divergente preserva o documento e não confirma o envio',async()=>{
+ const {queue}=setup({handler:()=>Response.json({revision:2,content_sha256:'0'.repeat(64)})});
+ await queue.put(fixture('hash-divergente','conta-A',1));await queue.run();
+ const job=(await queue.list())[0];assert.equal(job.state,'pending');assert.ok(job.document);assert.equal(job.newRevision,undefined);
+});
