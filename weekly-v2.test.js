@@ -272,3 +272,20 @@ test('contexto de vistoria mantém a área da OS, TAG, técnico e dia da program
  assert.equal(C.weeklyInspectionContext({...base,technician:''}),null);assert.equal(C.weeklyInspectionContext({...base,source:{...source,day:'',date:'2026-12-10'}}).date,'2026-12-03');
  assert.equal(C.weeklyInspectionContext({...base,unit:'Nova área'}).area,'Nova área');assert.equal(source.area,'MC4500');
 });
+
+test('nova corretiva aparece somente na aba Corretivas e respeita a disponibilidade da equipe',()=>{
+ const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ const visibility=ui.split('\n').find(l=>l.includes("const corrective=direct?.groups?.find")&&l.includes("$('wdNew').hidden="));
+ const handler=ui.split('\n').find(l=>l.includes("$('wdNew').onclick="));
+ assert.ok(visibility&&handler);
+ const fields={wdNew:{},wdType:{value:'planned'},wdUnit:{value:'BV'}};
+ const g={unit:'BV',planned:false,techs:['Roger']};let opened=0;
+ const ctx={$:id=>fields[id],unit:'BV',direct:{groups:[g]},valid:true,wdActiveNames:x=>x?.techs||[],directBusy:false,wdValid:()=>ctx.valid,wdGroup:()=>g,directForm:(row,isNew)=>{assert.equal(row,null);assert.equal(isNew,true);opened++;}};
+ const render=()=>vm.runInNewContext('{'+visibility+'}',ctx);
+ vm.runInNewContext(handler,ctx);
+ render();assert.equal(fields.wdNew.hidden,true);fields.wdNew.onclick();assert.equal(opened,0);
+ fields.wdType.value='corrective';render();assert.equal(fields.wdNew.hidden,false);fields.wdNew.onclick();assert.equal(opened,1);
+ ctx.valid=false;render();assert.equal(fields.wdNew.hidden,true);fields.wdNew.onclick();assert.equal(opened,1);
+ ctx.valid=true;g.techs=[];render();assert.equal(fields.wdNew.hidden,true);fields.wdNew.onclick();assert.equal(opened,1);
+ fields.wdType.value='planned';g.techs=['Roger'];render();assert.equal(fields.wdNew.hidden,true);
+});
