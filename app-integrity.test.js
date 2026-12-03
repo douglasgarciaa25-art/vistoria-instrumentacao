@@ -652,3 +652,17 @@ test('TAG da OS não equivale a cadastro: abre identificação somente quando au
  flow.catalogState='ready';flow.applyWeeklyRegisteredTag();assert.equal(flow.routineManual,true);
  flow.routineCatalog=[...known,{...current,equipment:'Motor'}];flow.applyWeeklyRegisteredTag();assert.equal(flow.routineManual,false);assert.equal(fields.equipment.value,'Motor');
 });
+
+
+test('seletor de vistorias existentes fica oculto apenas no relatório aberto pelo apontamento',()=>{
+ const source=readFileSync('edit-saved.js','utf8'),history=readFileSync('history.js','utf8');
+ const predicate=source.slice(source.indexOf(' function isWeeklyReport('),source.indexOf(' function refreshPicker('));
+ const ctx={};vm.runInNewContext(predicate,ctx);
+ assert.equal(ctx.isWeeklyReport({reportId:'a'},'a'),true);
+ assert.equal(ctx.isWeeklyReport({reportId:'a',existing:true},'a'),true);
+ assert.equal(ctx.isWeeklyReport({reportId:'a'},'b'),false);
+ assert.equal(ctx.isWeeklyReport(null,'a'),false);
+ assert.equal(ctx.isWeeklyReport({reportId:null},null),false);
+ assert.match(source,/if\(isWeeklyReport\(weeklyVistoriaReturn,activeReportId\)\)\{\s*picker.hidden=true/);
+ assert.match(history,/window\.VistoriaRefreshSavedPointPicker\?\.\(\)/);
+});
