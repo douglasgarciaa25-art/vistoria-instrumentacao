@@ -1,6 +1,6 @@
-const CACHE='vistoria-shell-v170-notification-icon';
+const CACHE='vistoria-shell-v171-notification-badge';
 importScripts('/background-sync.js');
-const FILES=['/weekly-v2-core.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png'];
+const FILES=['/weekly-v2-core.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
 const PDF_ASSETS=['/pdf-preview-assets/5.4.624/engine.mjs','/pdf-preview-assets/5.4.624/worker.mjs'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll(FILES);try{const assets=await caches.open(PDF_ASSET_CACHE);await Promise.allSettled(PDF_ASSETS.map(path=>assets.add(path)))}catch{}})()));
@@ -47,7 +47,7 @@ self.addEventListener('push',event=>{
   if(!test&&!/^[a-zA-Z0-9_-]{1,100}$/.test(id))return;
   await self.registration.showNotification(test?'Vistoria Técnica • Teste':'Nova vistoria na equipe',{
    body:test?'Notificação de teste recebida.':'Uma nova vistoria foi compartilhada. Toque para consultar.',
-   icon:'/vistoria-notification-icon.png',badge:'/vistoria-notification-icon.png',
+   icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',
    tag:test?'vistoria-push-test':'vistoria-new-'+id,renotify:false,
    data:{reportId:test?null:id}
   });

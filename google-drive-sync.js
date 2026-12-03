@@ -511,7 +511,7 @@
       while(host.children.length>5)host.lastElementChild.remove();setTimeout(()=>row.remove(),12000);
     }else if(typeof notify==='function')notify(title+' · '+detail);
     // Sem dados industriais na tela bloqueada.
-    if(!localStorage.getItem('vistoria-push-active:'+account)&&'Notification' in window&&Notification.permission==='granted'&&'serviceWorker' in navigator)void navigator.serviceWorker.getRegistration().then(reg=>reg?.showNotification(title,{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-notification-icon.png',badge:'/vistoria-notification-icon.png',tag:'vistoria-new-'+id,renotify:false})).catch(()=>{});
+    if(!localStorage.getItem('vistoria-push-active:'+account)&&'Notification' in window&&Notification.permission==='granted'&&'serviceWorker' in navigator)void navigator.serviceWorker.getRegistration().then(reg=>reg?.showNotification(title,{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-new-'+id,renotify:false})).catch(()=>{});
   }
   let teamRunning=false;
   // Um salvamento ocorrido durante a sincronização não pode perder seu envio.

@@ -13,7 +13,7 @@ function fixture(windows=[]){
 test('nova vistoria gera aviso identificado, sem conteúdo industrial na tela bloqueada',async()=>{
  const f=fixture();
  await f.fire('push',{data:{json:()=>({kind:'vistoria-created',reportId:'qa-1',title:'SEGREDO',tag:'SEGREDO'})}});
- assert.equal(f.shown.length,1);assert.equal(f.shown[0].icon,'/vistoria-notification-icon.png');assert.equal(f.shown[0].badge,f.shown[0].icon);
+ assert.equal(f.shown.length,1);assert.equal(f.shown[0].icon,'/vistoria-notification-icon-v2.png');assert.equal(f.shown[0].badge,'/vistoria-notification-badge-v2.png');
  assert.equal(f.shown[0].tag,'vistoria-new-qa-1');assert.equal(f.shown[0].renotify,false);
  assert.ok(!JSON.stringify(f.shown).includes('SEGREDO'));
 });
@@ -40,4 +40,4 @@ test('toque com edição aberta mantém a janela e envia a identificação',asyn
  test('push utiliza a função existente e respeita o limite Hobby',()=>{const v=JSON.parse(readFileSync(new URL('./vercel.json',import.meta.url),'utf8'));assert.equal(v.builds.filter(b=>b.use==='@vercel/node').length,12);assert.equal(v.routes.find(r=>r.src==='/api/team-push').dest,'/api/team-events.mjs?push=1');assert.match(readFileSync(new URL('./api/team-events.mjs',import.meta.url),'utf8'),/req\.query\?\.push==='1'/);});
  test('link de notificação exige sessão e preserva edição',()=>{const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.match(ui,/VISTORIA_NOTIFICATION_OPEN/);assert.match(ui,/notificationTarget\(notified\)/);assert.match(ui,/const state=await teamState\(id\)/);assert.match(ui,/Salvar a edição atual antes de abrir a nova vistoria/);});
 
- test('ícone de notificação monocromático PNG RGBA, cacheado e compartilhado pelo fallback',()=>{const name='/vistoria-notification-icon.png';const png=readFileSync(new URL('.'+name,import.meta.url));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),96);assert.equal(png.readUInt32BE(20),96);assert.equal(png[25],6);assert.ok(source.includes("'"+name+"'"));const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.ok(ui.includes("icon:'"+name+"',badge:'"+name+"'"));});
+ test('ícone e badge versionados, PNG RGBA e usados também no fallback',()=>{for(const name of ['/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png']){const png=readFileSync(new URL('.'+name,import.meta.url));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),96);assert.equal(png.readUInt32BE(20),96);assert.equal(png[25],6);assert.ok(source.includes("'"+name+"'"));}const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.ok(ui.includes("icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png'"));});
