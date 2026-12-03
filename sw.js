@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v194-team-sync-summary';
+const CACHE='vistoria-shell-v195-front-sync';
 importScripts('/background-sync.js');
 const FILES=['/work-hours.js','/weekly-v2-core.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -67,15 +67,17 @@ self.addEventListener('push',event=>{
 self.addEventListener('notificationclick',event=>{
  const tag=event.notification.tag||'';
  const hours=tag.startsWith('vistoria-hours-');
- if(!hours&&!tag.startsWith('vistoria-new-')&&tag!=='vistoria-push-test')return;
+ const syncPending=tag==='vistoria-sync-pending';
+ if(!syncPending&&!hours&&!tag.startsWith('vistoria-new-')&&tag!=='vistoria-push-test')return;
  event.notification.close();
  event.waitUntil((async()=>{
   const id=event.notification.data?.reportId||tag.slice('vistoria-new-'.length);
-  const target=hours?'/?apontamento=1':tag!=='vistoria-push-test'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id)?'/?vistoria='+encodeURIComponent(id):'/';
+  const target=syncPending?'/?sync=1':hours?'/?apontamento=1':tag!=='vistoria-push-test'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id)?'/?vistoria='+encodeURIComponent(id):'/';
   const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
   for(const client of windows){
    if(new URL(client.url).origin!==self.location.origin||!('focus' in client))continue;
    // Não navegar sobre uma edição aberta: avisar a janela e manter o rascunho.
+   if(syncPending){client.postMessage({type:'VISTORIA_SYNC_NOTIFICATION_OPEN'});return client.focus();}
    if(hours){client.postMessage({type:'VISTORIA_HOURS_NOTIFICATION_OPEN'});return client.focus();}
    client.postMessage({type:'VISTORIA_NOTIFICATION_OPEN',reportId:tag==='vistoria-push-test'?null:id});
    return client.focus();
