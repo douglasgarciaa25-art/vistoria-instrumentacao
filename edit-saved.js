@@ -1,6 +1,7 @@
 /* Select an existing point across synchronized reports without copying its ID or evidence. */
 (()=>{
- const picker=document.createElement('div');picker.className='wide';
+ const picker=document.createElement('details');picker.className='wide';picker.id='savedPointSearchPanel';
+ const summary=document.createElement('summary');summary.textContent='Buscar vistoria para edição';picker.append(summary);
  const heading=document.createElement('label');heading.textContent='Ponto salvo para editar';
  const select=document.createElement('select');select.id='savedPointPicker';heading.append(select);
  const filterLabel=document.createElement('label');filterLabel.textContent='Buscar ponto salvo (TAG, área ou OS)';
@@ -38,6 +39,7 @@
   if(editing!==i)$('entries').onclick({target:{dataset:{edit:String(i)}}});
   refreshPicker();
   if(editing!==i)return false;
+  picker.open=false;
   select.dispatchEvent(new CustomEvent('vistoria-saved-point-opened',{bubbles:true}));
   save();return true;
  }
@@ -58,8 +60,8 @@
   }).finally(refreshPicker);
  };
  const originalRender=render;render=function(){originalRender();refreshPicker()};
- const originalReset=reset;reset=function(){originalReset();refreshPicker()};
- const originalFill=fill;fill=function(d){originalFill(d);refreshPicker()};
+ const originalReset=reset;reset=function(){originalReset();picker.open=false;refreshPicker()};
+ const originalFill=fill;fill=function(d){originalFill(d);picker.open=false;refreshPicker()};
  window.openSavedPointEditor=function(){
   const defaults={condition:'',priority:'Média',status:'Pendente'};
   const pending=editing!==null||photos.length||itemKeys.some(k=>{const el=$(k);if(!el)return false;const value=el.value.trim();if(!value)return false;if(k==='area'&&window.VistoriaAreaDefault?.isInherited())return false;if(el.tagName==='SELECT')return value!==(el.querySelector('option[selected]')||el.options[0])?.value;return value!==(defaults[k]||'')});
