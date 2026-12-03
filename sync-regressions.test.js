@@ -507,3 +507,22 @@ test('alerta frontal exige confirmação de todos os serviços e preserva pendê
  assert.match(api,/actor=eq\.'\+eq\(member.google_subject\)/);
  assert.match(sw,/syncPending=tag==='vistoria-sync-pending'/);
 });
+
+
+test('alerta frontal sai após equipe confirmar sem ocultar conflitos ou pendências dos demais serviços',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf("  let fullSyncState="),src.indexOf("  function notifyOwnSyncPending"));
+ const context={accessToken:'t',validToken:()=>true,navigator:{onLine:true},document:{visibilityState:'visible'},$:()=>null,clearTimeout(){},setTimeout(){return 1;}};
+ vm.createContext(context);vm.runInContext(block,context);
+ const check=code=>vm.runInContext(code,context);
+ const ok={pending:0,failures:0,conflicts:0,missing:0};
+ context.ok=ok;
+ check("frontOtherConfirmation={token:'t',epoch:fullSyncEpoch,at:Date.now(),ok:true};rememberFrontTeamOutcome({...ok,pending:1},'t')");
+ assert.equal(check('fullSyncState'),'pending');
+ check("rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'confirmed');
+ check("rememberFrontTeamOutcome({...ok,conflicts:1},'t')");assert.equal(check('fullSyncState'),'pending');
+ check("frontOtherConfirmation.ok=false;rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
+ check("frontOtherConfirmation.ok=true;invalidateFullSync();rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
+ assert.match(src,/teamDeferred\+=\[\.\.\.queued\]\.filter\(id=>!held.has\(id\)\).length/);
+ assert.match(src,/frontTeamOutcome=null;team=await syncTeam\(\)/);
+});
