@@ -163,7 +163,7 @@ test('renovação automática consulta equipe a cada cinco segundos e usa fluxo 
  const src=file('google-drive-sync.js');
  assert.match(src,/const TEAM_SYNC_INTERVAL=5000/);
  assert.match(src,/void connectTeamLive\(\)/);
- assert.match(src,/Date\.now\(\)-lastTeamPoll>=30000/);
+ assert.match(src,/Date\.now\(\)-lastTeamPoll>=syncPollDelay/);
  assert.match(src,/TEAM_SYNC_INTERVAL\);/);
  assert.match(src,/if\(validToken\(\)\)scheduleTeamSync\(500\)/);
  const manual=src.slice(src.indexOf("button(menu,'Atualizar da nuvem (mesmo ID)'"),src.indexOf("button(menu,'Revisar conflitos desta vistoria'"));
@@ -488,7 +488,7 @@ test('resumo da nuvem distingue confirmações, pendências e aparelhos sem diag
  assert.equal(summarizeSyncDevices([clean,{...clean,checked_at:'2026-12-03T19:00:00Z'}],now).state,'stale');
  const api=file('api/team.mjs'),cloud=file('google-drive-sync.js');
  const route=api.slice(api.indexOf("req.query?.health==='summary'"),api.indexOf("req.query?.health==='1'"));
- assert.match(route,/member\?\.status!=='approved'/);assert.doesNotMatch(route,/member.role/);
+ assert.match(route,/member\?\.status!=='approved'/);assert.match(route,/member.role==='admin'/);
  assert.match(route,/state:'invited'/);assert.match(route,/name:m.technician_name/);
  assert.ok(cloud.indexOf('createTeamSyncSummary(box);')<cloud.indexOf("if(member.role!=='admin')return;"));
 });
@@ -697,4 +697,46 @@ test('hash canônico inclui fotos e independe da ordem das chaves',async()=>{
  assert.match(api,/content_sha256:createHash\('sha256'\)/);
  assert.match(cloud,/await digest\(document\)!==d.content_sha256/);
  assert.match(cloud,/result.content_sha256!==hash/);
+});
+
+test('lixeira exige índice válido e identifica registros excluídos ainda ativos sem apagá-los',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  function validTrashIndex('),src.indexOf('  async function syncSharedTrashIndex('));
+ const ctx={};vm.createContext(ctx);vm.runInContext(block,ctx);
+ const deleted={report_id:'abc-123',revision:2,deleted_at:'2026-12-03T12:00:00Z'};
+ assert.equal(ctx.validTrashIndex([deleted]),true);assert.equal(ctx.validTrashIndex([deleted,deleted]),false);
+ assert.equal(ctx.validTrashIndex([{...deleted,revision:0}]),false);assert.equal(ctx.validTrashIndex([{...deleted,deleted_at:'inválida'}]),false);
+ const local=[{id:'abc-123',document:{meta:{title:'Preservar'}}},{id:'def'}];
+ assert.equal(ctx.unresolvedTrashCount([deleted],local),1);assert.equal(local.length,2);
+ assert.equal(ctx.unresolvedTrashCount([deleted],[local[1]]),0);
+});
+test('consultas ociosas usam intervalos maiores e apontamentos precedem relatórios pesados',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  function syncPollDelay('),src.indexOf('  let teamLive='));
+ const ctx={fullSyncState:'confirmed'};vm.createContext(ctx);vm.runInContext(block,ctx);
+ assert.equal(ctx.syncPollDelay(true,true),60000);assert.equal(ctx.syncPollDelay(true,false),30000);
+ assert.equal(ctx.syncPollDelay(false,false),5000);assert.equal(ctx.catalogPollDelay(),60000);
+ ctx.fullSyncState='pending';assert.equal(ctx.catalogPollDelay(),15000);
+ const cycle=src.slice(src.indexOf('  async function synchronizeEverything('),src.indexOf('  async function checkFrontSync('));
+ assert.ok(cycle.indexOf("weeklyRequest('POST'")<cycle.indexOf('let team=await syncTeam()'));
+ assert.match(src,/vistoria-sync-version:/);
+ assert.match(src,/void checkFrontSync\(\)/);
+});
+test('diagnóstico detalhado por aparelho é reservado à administração',async()=>{
+ const {summarizeSyncDevices}=await import('./api/team.mjs');const now=Date.parse('2026-12-03T20:00:00Z');
+ const d={checked_at:'2026-12-03T19:59:00Z',pending:2,failures:1,conflicts:0,missing:3,device_id:'private'};
+ assert.equal(summarizeSyncDevices([d],now).devices[0].counts,undefined);
+ const admin=summarizeSyncDevices([d],now,true).devices[0];
+ assert.deepEqual(admin.counts,{pending:2,failures:1,conflicts:0,missing:3});
+ assert.doesNotMatch(JSON.stringify(admin),/private|device_id/);
+});
+test('envio grande consulta bytes confirmados antes de retomar após falha de rede',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  async function resumableUpload('),src.indexOf('  async function createData('));
+ const ranges=[];let calls=0;
+ const ctx={Blob,AbortSignal,UPLOAD:'https://example.invalid',accessToken:'test',assertReady(){},request:async()=>({headers:{get:()=> 'https://example.invalid/session'}}),
+ fetch:async(url,opts)=>{ranges.push(opts.headers['Content-Range']);calls++;if(calls===1)throw Error('network');if(calls===2)return {ok:false,status:308,headers:{get:()=> 'bytes=0-4194303'}};return {ok:true,json:async()=>({id:'stored'})};}};
+ vm.createContext(ctx);vm.runInContext(block,ctx);
+ const result=await ctx.resumableUpload(null,new Blob([new Uint8Array(5000000)]),'image/png',{});
+ assert.equal(result.id,'stored');assert.deepEqual(ranges,['bytes 0-4194303/5000000','bytes */5000000','bytes 4194304-4999999/5000000']);
 });
