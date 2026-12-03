@@ -1452,10 +1452,11 @@
    const panel=document.createElement('section');panel.className='cloud-sync-summary';panel.id='gdrive-team-health';
    const heading=document.createElement('h4');heading.textContent='Sincronização da equipe';
    const total=document.createElement('p');total.className='cloud-sync-total';total.setAttribute('role','status');total.textContent='Consultando confirmação dos técnicos…';
+   const progress=document.createElement('progress');progress.className='cloud-sync-progress';progress.max=1;progress.value=0;progress.setAttribute('aria-label','Proporção de técnicos sincronizados');
    const list=document.createElement('div');list.className='cloud-sync-people';
    const note=document.createElement('p');note.className='muted';note.textContent='Confirmação das vistorias compartilhadas. Diagnósticos com mais de 5 minutos não confirmam o estado atual.';
    const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='Atualizar situação';
-   panel.append(heading,total,list,note,button);host.append(panel);
+   panel.append(heading,total,progress,list,note,button);host.append(panel);
    let running=false;
    const labels={confirmed:'Sincronizado',pending:'Com pendências',stale:'Sem confirmação recente',unconfirmed:'Sem diagnóstico recebido',invited:'Aguardando primeiro acesso'};
    async function refresh(){
@@ -1467,6 +1468,7 @@
      if(!panel.isConnected||token!==accessToken)return;
      const members=result.members;
      const count=members.filter(m=>m.state==='confirmed').length;
+     progress.max=Math.max(1,members.length);progress.value=count;
      total.dataset.state=members.length&&count===members.length?'confirmed':'pending';
      total.textContent=count+' de '+members.length+' técnicos sincronizados'+(members.length&&count===members.length?' — todos confirmados':'');
      list.replaceChildren();
@@ -1478,7 +1480,7 @@
       const date=document.createElement('small');date.textContent=m.checked_at?'Última confirmação: '+new Date(m.checked_at).toLocaleString('pt-BR'):'Sem confirmação de sincronização';
       detail.append(name,status,date);row.append(dot,detail);list.append(row);
      }
-    }catch(e){if(panel.isConnected&&token===accessToken){total.dataset.state='unconfirmed';total.textContent='Não foi possível verificar a equipe';list.replaceChildren();}}
+    }catch(e){if(panel.isConnected&&token===accessToken){total.dataset.state='unconfirmed';total.textContent='Não foi possível verificar a equipe';progress.value=0;list.replaceChildren();}}
     finally{running=false;button.disabled=false;}
    }
    panel.refreshSyncSummary=refresh;button.onclick=refresh;void refresh();
