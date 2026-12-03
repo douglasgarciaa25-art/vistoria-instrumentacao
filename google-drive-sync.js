@@ -1507,7 +1507,7 @@
    if(token!==accessToken||!validToken())return;
    frontTeamOutcome={team,token,at:Date.now()};
    if(fullSyncRunning)return;
-   if(!frontTeamOK(team)){fullSyncState='pending';fullSyncDetail=frontTeamDescription(team);paintFrontSyncAlert();return;}
+   if(!frontTeamOK(team)){fullSyncState='pending';fullSyncDetail=frontTeamDescription(team);markFrontStage(1,'pending');return;}
    const other=frontOtherConfirmation;
    if(other&&other.token===token&&other.epoch===fullSyncEpoch&&Date.now()-other.at<=300000&&other.ok){confirmFrontSync();paintFrontSyncAlert();}
   }
@@ -1578,7 +1578,7 @@
   }
   async function synchronizeFromButton(){
    if(frontPermissionBusy||fullSyncRunning)return;
-   frontPermissionBusy=true;paintFrontSyncAlert();
+   frontPermissionBusy=true;for(const id of ['front-sync-diagnostics','gdrive-sync-diagnostics']){const el=$(id);if(el)el.open=true;}paintFrontSyncAlert();
    try{
     // Must be invoked directly by the user's click, before any asynchronous network request.
     if(typeof Notification!=='undefined'&&Notification.permission==='default'&&typeof Notification.requestPermission==='function'){
@@ -1679,7 +1679,7 @@
     if(missing.length)throw Error('Aguardando: '+missing.join(', ')+'.');
     confirmFrontSync();
     if(interactive)notify('Sincronização confirmada neste aparelho.');
-   }catch(e){if(token===accessToken&&visit===frontVisit){noteFrontFailure(e.message||'Sincronização não confirmada.',visit);void notifyOwnSyncPending();}}
+   }catch(e){if(token===accessToken&&visit===frontVisit){frontStages=frontStages.map(x=>x.state==='running'?{...x,state:'pending'}:x);noteFrontFailure(e.message||'Sincronização não confirmada.',visit);void notifyOwnSyncPending();}}
    finally{fullSyncRunning=false;frontStages=frontStages.map(x=>x.state==='running'?{...x,state:'waiting'}:x);paintFrontSyncAlert();if(interactive&&validToken())void showTeam();}
   }
   // Um ciclo de diagnóstico por vez; não contar consultas parciais, operações em curso
