@@ -289,3 +289,17 @@ test('nova corretiva aparece somente na aba Corretivas e respeita a disponibilid
  ctx.valid=true;g.techs=[];render();assert.equal(fields.wdNew.hidden,true);fields.wdNew.onclick();assert.equal(opened,1);
  fields.wdType.value='planned';g.techs=['Roger'];render();assert.equal(fields.wdNew.hidden,true);
 });
+
+test('cancelar vistoria retorna ao mesmo lançamento e preserva trabalho já realizado',async()=>{
+ const src=readFileSync(new URL('./history.js',import.meta.url),'utf8');
+ const fn=src.slice(src.indexOf('function updateWeeklyVistoriaReturn('),src.indexOf('function savedEvent()'));
+ const doc={records:[],pending:{photos:[],fields:{tag:'TAG-A'}}},context={reportId:'r1',week:w,unit:'BV',planned:true,os:'123',draft:{technician:'Roger',values:{wdStart:'07:00',wdEnd:'08:00'}},initialDocument:JSON.stringify(doc)};
+ const events=[],button={hidden:false};let confirm=true,moved=0,saved=0,remaining=false;
+ const ctx={activeReportId:'r1',weeklyVistoriaReturn:context,busy:false,historyBusy:false,data:()=>doc,notify(){},document:{querySelectorAll:()=>[button],querySelector:()=>({click:()=>events.push('nav')}),dispatchEvent:e=>events.push(e)},CustomEvent:class{constructor(type,o){this.type=type;this.detail=o.detail}},window:{confirm:()=>confirm,VistoriaTeamTrash:{known:()=>false},VistoriaLocalTrash:{move:async(id,opts)=>{assert.equal(id,'r1');assert.equal(opts.confirmed,true);moved++;if(!remaining)ctx.activeReportId='blank';}}},persistCurrent:async()=>{saved++;},db:{transaction:()=>({objectStore:()=>({get:()=>remaining?{}:undefined})})},requestResult:async x=>x};
+ vm.runInNewContext(fn,ctx);
+ confirm=false;assert.equal(await ctx.cancelAndReturnWeeklyVistoria(),false);assert.equal(moved,0);assert.equal(events.length,0);
+ confirm=true;remaining=true;assert.equal(await ctx.cancelAndReturnWeeklyVistoria(),false);assert.equal(events.length,0);assert.equal(ctx.weeklyVistoriaReturn,context);
+ remaining=false;assert.equal(await ctx.cancelAndReturnWeeklyVistoria(),true);assert.equal(moved,2);assert.equal(saved,0);assert.equal(events[0].detail.cancelled,true);assert.equal(events[0].detail.os,'123');assert.equal(events[0].detail.draft.values.wdStart,'07:00');assert.equal(events[0].detail.draft.values.wdEnd,'08:00');assert.equal(events[1],'nav');
+ ctx.activeReportId='r1';ctx.weeklyVistoriaReturn=context;events.length=0;doc.records.push({tag:'TAG-A'});assert.equal(await ctx.cancelAndReturnWeeklyVistoria(),true);assert.equal(saved,1);assert.equal(moved,2);assert.equal(events[0].detail.draftPreserved,true);
+ ctx.activeReportId='r1';ctx.weeklyVistoriaReturn={...context,reportId:'outro'};events.length=0;assert.equal(await ctx.cancelAndReturnWeeklyVistoria(),false);assert.equal(events.length,0);
+});

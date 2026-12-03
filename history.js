@@ -2,9 +2,37 @@
 let activeReportId=null,historyItems=[],historyReady=false,historyBusy=false,saveTimer=null;
 let weeklyVistoriaReturn=null;
 function updateWeeklyVistoriaReturn(){for(const b of document.querySelectorAll('[data-weekly-vistoria-return]'))b.hidden=!(weeklyVistoriaReturn&&weeklyVistoriaReturn.reportId===activeReportId);}
-function returnFromWeeklyVistoria(id){if(!weeklyVistoriaReturn||weeklyVistoriaReturn.reportId!==id||activeReportId!==id)return false;const nav=document.querySelector('button[data-view="weekly"]');if(!nav)return false;const context=weeklyVistoriaReturn;weeklyVistoriaReturn=null;updateWeeklyVistoriaReturn();document.dispatchEvent(new CustomEvent('vistoria-weekly-return',{detail:context}));nav.click();return true;}
+function returnFromWeeklyVistoria(id){if(!weeklyVistoriaReturn||weeklyVistoriaReturn.reportId!==id||activeReportId!==id)return false;return navigateWeeklyVistoria(weeklyVistoriaReturn);}
+function navigateWeeklyVistoria(context,options={}){if(!context||weeklyVistoriaReturn!==context)return false;const nav=document.querySelector('button[data-view="weekly"]');if(!nav)return false;weeklyVistoriaReturn=null;updateWeeklyVistoriaReturn();document.dispatchEvent(new CustomEvent('vistoria-weekly-return',{detail:{...context,...options}}));nav.click();return true;}
 function maybeReturnFinalizedWeekly(id,doc){if(weeklyVistoriaReturn?.reportId!==id||activeReportId!==id||!doc?.meta?.finalizedAt||!vistoriaAllPointsClosed(doc)||vistoriaHasNewDraft(doc))return;const visible=['view-editor','view-review'].some(v=>$(v)&&!$(v).hidden);if(visible)returnFromWeeklyVistoria(id);}
 async function saveAndReturnWeeklyVistoria(){await guarded(async()=>{const id=activeReportId;if(weeklyVistoriaReturn?.reportId!==id)return;const doc=data();if(!doc.records.length||vistoriaHasNewDraft(doc)||doc.pending?.editing!=null)throw Error('Adicione ou salve o ponto antes de voltar ao apontamento.');await persistCurrent();if(returnFromWeeklyVistoria(id))notify('Vistoria salva. Você voltou ao apontamento.');});}
+// Cancelar não altera horas nem finaliza a vistoria. Rascunhos com trabalho já realizado são preservados.
+let weeklyVistoriaCancelling=false;
+async function cancelAndReturnWeeklyVistoria(){
+ const context=weeklyVistoriaReturn,id=activeReportId;
+ if(!context||context.reportId!==id||weeklyVistoriaCancelling||busy||historyBusy)return false;
+ const doc=data(),shared=!!window.VistoriaTeamTrash?.known(id);
+ const preserve=shared||!!doc.records?.length||!!doc.pending?.photos?.length||!context.initialDocument||JSON.stringify(doc)!==context.initialDocument;
+ if(!window.confirm(preserve?'Cancelar a vistoria e voltar ao apontamento? O rascunho e os pontos já registrados serão preservados.':'Cancelar esta nova vistoria e voltar ao apontamento? A vistoria não iniciada será movida para a lixeira.'))return false;
+ weeklyVistoriaCancelling=true;
+ try{
+  if(preserve){
+   await persistCurrent();
+   if(activeReportId!==id)return false;
+  }else{
+   // A vistoria vazia não é enviada automaticamente à equipe. Usar a lixeira existente.
+   await window.VistoriaLocalTrash.move(id,{confirmed:true});
+   const remaining=await requestResult(db.transaction('reports').objectStore('reports').get(id));
+   if(remaining||activeReportId===id)throw Error('Não foi possível cancelar a vistoria. Tente novamente.');
+  }
+  if(navigateWeeklyVistoria(context,{cancelled:true,draftPreserved:preserve})){
+   notify(preserve?'Vistoria cancelada. Rascunho preservado; continue o apontamento.':'Vistoria cancelada. Continue o apontamento.');
+   return true;
+  }
+  return false;
+ }catch(e){notify('Não foi possível cancelar: '+e.message);return false;}
+ finally{weeklyVistoriaCancelling=false;}
+}
 function savedEvent(){if(typeof document.dispatchEvent==='function')document.dispatchEvent(new CustomEvent('vistoria-saved'))}
 const newId=()=>crypto.randomUUID();
 const hasContent=d=>d.records.length||(d.meta.number&&!/^RV-\d{4}-[A-F0-9]+$/i.test(d.meta.number))||d.meta.workOrder||d.pending?.fields?.pointWorkOrder||d.meta.objective||d.meta.conclusion||d.pending?.fields?.tag||d.pending?.fields?.problem||d.pending?.photos?.length;
@@ -482,6 +510,7 @@ async function createVistoriaFromWeekly(entry){
   updateWeeklyVistoriaReturn();
   document.querySelector('button[data-view="editor"]')?.click();
   for(const id of ['workOrder','pointWorkOrder','tag','objective','author','reportArea','area','date'])$(id)?.dispatchEvent(new Event('input',{bubbles:true}));
+  if(typeof data==='function')weeklyVistoriaReturn.initialDocument=JSON.stringify(data());
   notify('Vistoria aberta com os dados da OS. Confira a área, a data, o técnico e o tipo de vistoria; todos podem ser alterados.');
  });
  return opened;
