@@ -1812,7 +1812,7 @@
       }catch(e){label.textContent=e.message||'Não foi possível abrir a vistoria.';}finally{open.disabled=false;}};
       row.append(label,open,close);host.prepend(row);
     }
-    navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type==='VISTORIA_RESUME')resume();if(event.data?.type==='VISTORIA_NOTIFICATION_OPEN')notificationTarget(event.data.reportId);});
+    navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type==='VISTORIA_SYNC_NOTIFICATION_OPEN'){paintFrontSyncAlert();if(!historyBusy&&!busy&&editing===null)document.querySelector('[data-view="home"]')?.click();}if(event.data?.type==='VISTORIA_RESUME')resume();if(event.data?.type==='VISTORIA_NOTIFICATION_OPEN')notificationTarget(event.data.reportId);});
     const notified=new URLSearchParams(location.search).get('vistoria');if(notified){notificationTarget(notified);const url=new URL(location.href);url.searchParams.delete('vistoria');history.replaceState(history.state,'',url.href);}
     if(typeof window.download==='function') {
       const original=window.download;
