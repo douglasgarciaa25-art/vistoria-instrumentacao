@@ -96,6 +96,15 @@
  async function checkpoint(job,lease,patch){
   if(!await change(job,{...patch,leaseUntil:Date.now()+120000},lease))throw Error('Fila alterada ou cancelada');
  }
+ // Before a new report is sent, verify it still exists outside the local trash.
+ async function creationStillLive(id){
+  const db=await new Promise((resolve,reject)=>{const q=indexedDB.open('vistoria-douglas-v1');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);q.onupgradeneeded=()=>q.transaction.abort();});
+  try{return await new Promise((resolve,reject)=>{
+   const t=db.transaction(['reports','draft'],'readonly');
+   const report=t.objectStore('reports').get(id),marker=t.objectStore('draft').get('deleted-report:'+id);
+   t.oncomplete=()=>resolve(!!report.result&&!marker.result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error);
+  });}finally{db.close();}
+ }
  const successStatus=s=>s>=200&&s<300;
  async function run(expectedSubject=null,foregroundSession=null){
   const jobs=(await list()).filter(j=>j.state==='pending');
@@ -118,6 +127,7 @@
      if(fresh.subject!==job.subject||fresh.subject!==auth.subject||!fresh.access_token)
       throw Error('Conta alterada durante o envio');
      if(!await active(job,lease))throw Error('Fila cancelada durante a verificação da sessão');
+     if(job.revision===0&&!await creationStillLive(job.id)){await change(job,null,lease);throw Error('Vistoria não está mais ativa no aparelho');}
      return fetch('/api/team-reports?id='+encodeURIComponent(job.id),{method:'POST',cache:'no-store',
       headers:{Authorization:'Bearer '+fresh.access_token,'Content-Type':'application/json'},body:JSON.stringify(body)});
     };

@@ -466,3 +466,11 @@ test('diagnóstico por aparelho é autenticado, administração restrita e nova 
  assert.match(api,/member.role!=='admin'/);assert.match(reports,/rpc\/vistoria_commit_unique_os/);assert.match(reports,/revision===-1/);
  assert.match(cloud,/function paintSyncCards/);assert.match(cloud,/Sem diagnóstico recebido/);assert.match(cloud,/function publishSyncHealth/);
 });
+
+test('fila automática contempla vistoria nova e verifica lixeira antes do envio em segundo plano',()=>{
+ const src=file('google-drive-sync.js'),worker=file('background-sync.js');
+ assert.match(src,/enqueueSharedSnapshot\(account,row,\{revision:0\},hash\)/);
+ assert.match(src,/job.revision===0&&remote.some/);
+ assert.match(worker,/job.revision===0&&!await creationStillLive\(job.id\)/);
+ assert.match(worker,/objectStore\('draft'\).get\('deleted-report:'/);
+});

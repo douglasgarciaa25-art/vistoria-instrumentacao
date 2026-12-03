@@ -820,12 +820,19 @@
     return saved;
   }
   async function queueOfflineEdits(){
-    if(navigator.onLine!==false||!queueMember?.google_subject||!window.VistoriaBackground?.putIfAbsent)return;
+    if(!queueMember?.google_subject||!window.VistoriaBackground?.putIfAbsent)return;
     const account=queueMember.google_subject,base=JSON.parse(localStorage.getItem('vistoria-team-baseline:'+account)||'{}');
     for(const row of await reports()){
-      if(queueMember?.google_subject!==account||navigator.onLine!==false)return;
-      const previous=base[row.id];if(!previous)continue;
-      const hash=await digest(row.document);if(hash!==previous.hash)await enqueueSharedSnapshot(account,row,previous,hash);
+      if(queueMember?.google_subject!==account)return;
+      const previous=base[row.id];
+      if(!previous){
+       if(isTeamReport(row.id)||!validate(row)||!row.document.records?.length)continue;
+       const marker=await idbReq(db.transaction('draft').objectStore('draft').get('deleted-report:'+row.id));if(marker)continue;
+       const hash=await digest(row.document);if(queueMember?.google_subject!==account)return;
+       await enqueueSharedSnapshot(account,row,{revision:0},hash);
+      }else if(navigator.onLine===false){
+       const hash=await digest(row.document);if(hash!==previous.hash)await enqueueSharedSnapshot(account,row,previous,hash);
+      }
     }
   }
   async function sendTeamRevision(account,row,previous,hash){
@@ -938,7 +945,7 @@
       }
       if(accessToken!==runToken||!validToken())return;
       const background=window.VistoriaBackground?await window.VistoriaBackground.list():[];
-      for(const job of background)if(job.subject===member.google_subject&&job.state==='sent'&&baseline[job.id]?.revision===job.revision){baseline[job.id]={revision:job.newRevision,hash:job.hash};localStorage.setItem(key,JSON.stringify(baseline));}
+      for(const job of background)if(job.subject===member.google_subject&&job.state==='sent'&&(baseline[job.id]?.revision===job.revision||(!baseline[job.id]&&job.revision===0&&remote.some(x=>x.report_id===job.id&&x.revision>=job.newRevision)))){baseline[job.id]={revision:job.newRevision,hash:job.hash};localStorage.setItem(key,JSON.stringify(baseline));}
       const queued=new Set(background.filter(j=>j.subject===member.google_subject&&j.state==='pending').map(j=>j.id));
       let queuedConflicts=background.filter(j=>j.subject===member.google_subject&&j.state==='conflict');
       if(receiveOnly!==true&&window.VistoriaBackground?.confirmConflict){
@@ -958,7 +965,7 @@
       // até um membro aprovado restaurar a vistoria; nunca apagar o documento pendente.
       const held=typeof sharedTrashIndex!=='undefined'&&sharedTrashAccount===member.google_subject?new Set(sharedTrashIndex.map(x=>x.report_id)):new Set();
       const visibleConflicts=queuedConflicts.filter(j=>!held.has(j.id));
-      if(visibleConflicts.length){teamConflicts+=visibleConflicts.length;conflictFields.push('Fila: '+visibleConflicts.length+' envio(s) exigem revisão; versões preservadas');}
+      if(visibleConflicts.length){if(typeof syncRecordFailures!=='undefined')for(const job of visibleConflicts)syncRecordFailures.set(job.id,'Envio em conflito; registro preservado');teamConflicts+=visibleConflicts.length;conflictFields.push('Fila: '+visibleConflicts.length+' envio(s) exigem revisão; versões preservadas');}
       let local=await reports();
       const remoteIdsForTrash=new Set(remote.map(x=>x.report_id));
       for(const row of local){
@@ -977,7 +984,7 @@
         const remoteIds=new Set(remote.map(x=>x.report_id));
         for(const item of local){
           if(queueMember?.google_subject!==member.google_subject||!validToken()||accessToken!==runToken)break;
-          if(remoteIds.has(item.id)||held.has(item.id)||queued.has(item.id)||isTeamReport(item.id)||baseline[item.id])continue;
+          if(remoteIds.has(item.id)||held.has(item.id)||queued.has(item.id)||(typeof queuedConflicts!=='undefined'&&queuedConflicts.some(j=>j.id===item.id))||isTeamReport(item.id)||baseline[item.id])continue;
           if(!item.document?.records?.length&&!item.document?.deletedPoints?.length)continue;
           if(!validate(item)){failed(item.id,Error('Vistoria local incompatível. Dados preservados para revisão.'));continue;}
           try{
