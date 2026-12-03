@@ -492,3 +492,18 @@ test('resumo da nuvem distingue confirmações, pendências e aparelhos sem diag
  assert.match(route,/state:'invited'/);assert.match(route,/name:m.technician_name/);
  assert.ok(cloud.indexOf('createTeamSyncSummary(box);')<cloud.indexOf("if(member.role!=='admin')return;"));
 });
+
+
+test('alerta frontal exige confirmação de todos os serviços e preserva pendências',async()=>{
+ const cloud=file('google-drive-sync.js'),api=file('api/weekly-v2.mjs'),sw=file('sw.js');
+ assert.match(cloud,/function synchronizeEverything\(interactive=false\)/);
+ assert.match(cloud,/const areas=await syncSharedAreas\(true\),equipment=await syncSharedEquipment\(true\)/);
+ assert.match(cloud,/const drive=await sync\(\)/);
+ assert.match(cloud,/action:'sync-own-status',retry:interactive/);
+ assert.match(cloud,/if\(missing.length\)throw Error/);
+ assert.match(cloud,/if\(panel\)panel.hidden=ok;if\(mark\)mark.hidden=ok/);
+ assert.match(cloud,/VistoriaWorkHours\?\.inHours\(\)/);
+ assert.match(api,/action==='sync-own-status'/);
+ assert.match(api,/actor=eq\.'\+eq\(member.google_subject\)/);
+ assert.match(sw,/syncPending=tag==='vistoria-sync-pending'/);
+});
