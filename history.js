@@ -1,5 +1,10 @@
 /* Persistent multi-report history. Uses the same database to migrate the previous draft. */
 let activeReportId=null,historyItems=[],historyReady=false,historyBusy=false,saveTimer=null;
+let weeklyVistoriaReturn=null;
+function updateWeeklyVistoriaReturn(){for(const b of document.querySelectorAll('[data-weekly-vistoria-return]'))b.hidden=!(weeklyVistoriaReturn&&weeklyVistoriaReturn.reportId===activeReportId);}
+function returnFromWeeklyVistoria(id){if(!weeklyVistoriaReturn||weeklyVistoriaReturn.reportId!==id||activeReportId!==id)return false;const nav=document.querySelector('button[data-view="weekly"]');if(!nav)return false;const context=weeklyVistoriaReturn;weeklyVistoriaReturn=null;updateWeeklyVistoriaReturn();document.dispatchEvent(new CustomEvent('vistoria-weekly-return',{detail:context}));nav.click();return true;}
+function maybeReturnFinalizedWeekly(id,doc){if(weeklyVistoriaReturn?.reportId!==id||activeReportId!==id||!doc?.meta?.finalizedAt||!vistoriaAllPointsClosed(doc)||vistoriaHasNewDraft(doc))return;const visible=['view-editor','view-review'].some(v=>$(v)&&!$(v).hidden);if(visible)returnFromWeeklyVistoria(id);}
+async function saveAndReturnWeeklyVistoria(){await guarded(async()=>{const id=activeReportId;if(weeklyVistoriaReturn?.reportId!==id)return;const doc=data();if(!doc.records.length||vistoriaHasNewDraft(doc)||doc.pending?.editing!=null)throw Error('Adicione ou salve o ponto antes de voltar ao apontamento.');await persistCurrent();if(returnFromWeeklyVistoria(id))notify('Vistoria salva. Você voltou ao apontamento.');});}
 function savedEvent(){if(typeof document.dispatchEvent==='function')document.dispatchEvent(new CustomEvent('vistoria-saved'))}
 const newId=()=>crypto.randomUUID();
 const hasContent=d=>d.records.length||(d.meta.number&&!/^RV-\d{4}-[A-F0-9]+$/i.test(d.meta.number))||d.meta.workOrder||d.pending?.fields?.pointWorkOrder||d.meta.objective||d.meta.conclusion||d.pending?.fields?.tag||d.pending?.fields?.problem||d.pending?.photos?.length;
@@ -26,6 +31,8 @@ async function persistCurrent(){
   if(savingId===activeReportId&&!saveTimer)$('saveState').textContent='Formulário salvo automaticamente neste navegador.';
   await refreshHistory();
   savedEvent();
+  updateWeeklyVistoriaReturn();
+  maybeReturnFinalizedWeekly(savingId,snapshot);
  };
  const pending=persistQueue.catch(()=>{}).then(task);
  persistQueue=pending;
@@ -443,6 +450,7 @@ async function setVistoriaFinalized(id){
   if(activeReportId===id){reset();fill(next);}
   await refreshHistory();savedEvent();
   notify('Vistoria finalizada e pontos marcados como corrigidos. Use Mostrar finalizadas para consultá-la.');
+  maybeReturnFinalizedWeekly(id,next);
  });
 }
 async function refreshHistory(){const rows=await requestResult(db.transaction('reports').objectStore('reports').getAll());historyItems=rows.sort((a,b)=>b.updated.localeCompare(a.updated));renderHistory();vistoriaRefreshAreaOptions();refreshVistoriaCloudStatuses();document.dispatchEvent(new CustomEvent('vistoria-history-refreshed'))}
@@ -450,6 +458,31 @@ function renderHistory(){const query=$('historySearch').value.trim().toLocaleLow
 function blankReport(){records=[];reset();$('title').value='Relatório de vistoria técnica';['reportArea','folderLabels','finalizedAt','reopenedAt','number','workOrder','objective','conclusion','revision','approver','approvalDate','homologator','homologDate','revisionNote'].forEach(k=>$(k).value='');$('date').value=today();activeReportId=newId();render()}
 async function guarded(action){if(busy||historyBusy)return notify('Aguarde a operação em andamento.');if(!historyReady)return notify('O armazenamento ainda não está disponível.');historyBusy=true;try{await action()}catch(e){notify('Não foi possível concluir: '+e.message)}finally{historyBusy=false}}
 async function createNew(){await guarded(async()=>{await persistCurrent();blankReport();await persistCurrent();notify('Nova vistoria aberta. A anterior permanece na lista.');($('identification')||$('meta')).scrollIntoView({behavior:'smooth'})})}
+// Optional action from the hours form: preserve the previous report first.
+async function createVistoriaFromWeekly(entry){
+ const os=String(entry?.os??'').trim(),tag=String(entry?.tag??'').trim(),objective=String(entry?.description??'').trim(),technician=String(entry?.technician??'').trim();
+ if(!os||!tag||!objective||!technician){notify('OS, TAG, descrição ou técnico indisponível.');return false;}
+ let opened=false;
+ await guarded(async()=>{
+  await persistCurrent();
+  blankReport();
+  $('workOrder').value=os;
+  $('pointWorkOrder').value=os;
+  $('tag').value=tag;
+  $('objective').value=objective;
+  $('author').value=technician;
+  if(entry.area&&$('reportArea'))$('reportArea').value=entry.area;
+  render();
+  await persistCurrent();
+  opened=true;
+  weeklyVistoriaReturn={reportId:activeReportId,week:entry.week,unit:entry.unit,planned:entry.planned,os,tag,draft:entry.draft||null};
+  updateWeeklyVistoriaReturn();
+  document.querySelector('button[data-view="editor"]')?.click();
+  for(const id of ['workOrder','pointWorkOrder','tag','objective','author'])$(id).dispatchEvent(new Event('input',{bubbles:true}));
+  notify('Vistoria aberta com OS, TAG, objetivo e técnico preenchidos. Revise e complete os demais campos.');
+ });
+ return opened;
+}
 $('newReport').onclick=createNew;$('clear').onclick=createNew;
 $('saveReport').onclick=()=>guarded(async()=>{await persistCurrent();notify('Formulário salvo.')});
 const finalFilter=document.createElement('label');finalFilter.className='vistoria-finalized-filter';finalFilter.innerHTML='<input type="checkbox" id="showFinalizedReports"><span id="finalizedReportsLabel" aria-live="polite">Mostrar finalizadas (0)</span>';$('historyList').before(finalFilter);
