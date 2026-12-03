@@ -213,3 +213,15 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 
 /* Status compactos por equipamento e área: contagem dos pontos não encerrados. */
 .vistoria-folder-signals{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px;line-height:1.35;font-weight:600}.vistoria-folder-signals:empty{display:none}.vistoria-folder-signal{display:inline-flex;align-items:center;gap:5px;font-size:11px;flex:0 0 auto!important;max-width:100%;white-space:normal;color:#475569}.vistoria-folder-signal:before{content:'';width:8px;height:8px;flex:none;border-radius:50%;background:currentColor}.vistoria-folder-signal[data-signal=critical]{color:#b91c1c}.vistoria-folder-signal[data-signal=pending]{color:#b45309}.vistoria-folder-signal[data-signal=progress]{color:#876400}.vistoria-folder-signal[data-signal=done]{color:#166534}.vistoria-folder-signal[data-signal=today]{color:#1d4ed8;background:#dbeafe;border-radius:4px;padding:3px 5px}.vistoria-tag-group.vistoria-folder-today{border-color:#60a5fa!important;background:#eff6ff}.vistoria-tag-group>summary{overflow-wrap:anywhere;cursor:pointer}.vistoria-area-summary-title{min-width:0}.vistoria-area-group>summary .vistoria-folder-signal{flex:0 0 auto;overflow-wrap:normal}
+
+
+/* Aviso individual de sincronização na página inicial e na navegação. */
+.front-sync-alert{background:#fff5e5;border:1px solid #e5b24e;border-radius:14px;padding:14px;margin:0 0 14px}
+.front-sync-alert[hidden],#front-sync-mark[hidden]{display:none!important}
+.front-sync-head{display:flex;align-items:flex-start;gap:10px}
+.front-sync-symbol{display:grid;place-items:center;flex:0 0 30px;height:30px;border:2px solid #a86b13;border-radius:50%;color:#925b0c;font-weight:800;font-size:20px}
+.front-sync-head strong{font-size:15px;color:#795411}
+.front-sync-head p{font-size:13px;color:#795411;line-height:1.4;margin:4px 0 10px;overflow-wrap:anywhere}
+.front-sync-alert>button{width:100%;min-height:46px;background:#a86b13;color:white}
+.app-nav button[data-view="cloud"]{position:relative}
+.app-nav #front-sync-mark{position:absolute;right:5px;top:4px;display:grid;place-items:center;min-width:17px;height:17px;border-radius:50%;background:#a86b13;color:white;font-size:12px;font-weight:800;line-height:1}
