@@ -582,7 +582,7 @@ let vistoriaLastDay=today();function vistoriaRefreshDay(){const day=today();if(d
 setInterval(vistoriaRefreshDay,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)vistoriaRefreshDay();});window.addEventListener('focus',vistoriaRefreshDay);
 const areaTools=document.createElement('div');areaTools.className='vistoria-area-tools';
 const createAreaButton=document.createElement('button');createAreaButton.type='button';createAreaButton.className='secondary';createAreaButton.textContent='+ Criar área';createAreaButton.onclick=vistoriaCreateArea;
-const areaHint=document.createElement('small');areaHint.className='muted';areaHint.textContent='Áreas vazias ficam neste aparelho; áreas atribuídas acompanham a sincronização.';
+const areaHint=document.createElement('small');areaHint.className='muted';areaHint.textContent='Áreas e vistorias são compartilhadas automaticamente com a equipe conectada.';
 areaTools.append(createAreaButton,areaHint);$('historyList').before(areaTools);
 const areaHistory=$('historyList');
 areaHistory.addEventListener('click',ev=>{const b=ev.target.closest('[data-folder-delete]');if(!b)return;ev.preventDefault();ev.stopImmediatePropagation();const [area,tag]=JSON.parse(b.dataset.folderDelete);vistoriaDeleteFolder(area,tag);},true);

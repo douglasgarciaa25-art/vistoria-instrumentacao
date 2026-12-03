@@ -445,3 +445,17 @@ test('sincronização automática da equipe inclui lixeira legada sem recriar ne
  const api=readFileSync('api/team-reports.mjs','utf8');assert.match(api,/rpc\/vistoria_import_deleted_report/);assert.match(api,/!importingTrash&&!old&&revision===1/);
  assert.match(src,/Compartilhamento automático de vistorias de trabalho e lixeira da equipe ativo/);
 });
+
+test('nova vistoria salva é enviada antes dos downloads e não depende de sincronização pessoal',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const fn=src.slice(src.indexOf('      // Enviar primeiro as vistorias locais novas'),src.indexOf('      // A revisão recebida deve atualizar'));
+ const doc={meta:{workOrder:'40512301'},records:[{tag:'FL05-MC5025'}]},row={id:'new',document:doc};
+ const local=[row,{id:'bad',document:doc},{id:'empty',document:{records:[]}},{id:'trash',document:doc},{id:'already',document:doc}];
+ const uploaded=[],errors=[],base={},notices=[],known=[],snapshots=[];
+ const ctx={receiveOnly:false,remote:[{report_id:'already'}],local,held:new Set(['trash']),queued:new Set(),isTeamReport:()=>false,baseline:base,member:{google_subject:'alex'},queueMember:{google_subject:'alex'},validToken:()=>true,accessToken:'t',runToken:'t',validate:r=>r.id!=='bad',digest:async d=>JSON.stringify(d),db:{transaction:store=>({objectStore:()=>({get:id=>store==='reports'?local.find(r=>r.id===id):null})})},idbReq:async v=>v,activeMatchesSaved:async()=>true,reportRequest:async(method,id,body)=>{uploaded.push({method,id,body});return {revision:1}},rememberTeamIds:v=>known.push(v),remoteIdsForTrash:new Set(),localStorage:{setItem(){}},key:'base',teamSent:0,teamDeferred:0,rememberTeamSnapshot:async(...a)=>snapshots.push(a),newReportNotice:(...a)=>notices.push(a),failed:(...a)=>errors.push(a)};
+ await vm.runInNewContext('(async()=>{'+fn+'})()',ctx);
+ assert.equal(uploaded.length,1);assert.equal(uploaded[0].id,'new');assert.equal(uploaded[0].body.revision,0);assert.equal(base.new.revision,1);assert.equal(snapshots.length,1);assert.equal(notices.length,1);assert.equal(errors.length,1);assert.equal(errors[0][0],'bad');
+ assert.match(src,/await syncTeam\(\);\s*await showTeam\(\);\s*void sync\(\)/);
+ assert.match(src,/else if\(sessionWanted\(\)&&navigator.onLine!==false\)void restoreSession\(\)/);
+ assert.ok(src.indexOf('      // Enviar primeiro as vistorias locais novas')<src.indexOf('      // A revisão recebida deve atualizar'));
+});
