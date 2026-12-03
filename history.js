@@ -263,7 +263,7 @@ async function vistoriaEditFolder(action,area,tag){
   const current=changes.find(r=>r.id===activeReportId);if(current){$('reportArea').value=current.document.meta.reportArea||'';$('folderLabels').value=current.document.meta.folderLabels||'';}
   if(moving||!tag){
    if(!tag&&!moving){let saved=[];try{saved=JSON.parse(localStorage.getItem(VISTORIA_AREA_KEY)||'[]')}catch{};localStorage.setItem(VISTORIA_AREA_KEY,JSON.stringify((Array.isArray(saved)?saved:[]).filter(a=>vistoriaAreaKey(a)!==area)));vistoriaAreaOpen.delete(area);}
-   vistoriaRememberArea(name);vistoriaAreaOpen.set(destination,true);
+   vistoriaRememberArea(name);if(!tag&&!moving&&destination!==area)vistoriaQueueAreaChange('delete',currentName||area);vistoriaQueueAreaChange('add',name);vistoriaAreaOpen.set(destination,true);
   }
   await refreshHistory();savedEvent();notify(moving?'Pasta movida.':'Pasta renomeada.');
  });
@@ -271,6 +271,29 @@ async function vistoriaEditFolder(action,area,tag){
 function vistoriaRefreshAreaOptions(){
  const list=$('vistoriaAreaOptions');if(!list)return;
  list.replaceChildren(...vistoriaAreaCatalog().map(name=>{const o=document.createElement('option');o.value=name;return o;}));
+}
+const VISTORIA_AREA_PENDING_KEY='vistoria-shared-area-operations-v1';
+function vistoriaReadAreaArray(key){try{const rows=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(rows)?rows:[];}catch{return [];}}
+function vistoriaQueueAreaChange(action,value){
+ const name=vistoriaAreaName(value);if(!name)return;
+ const pending=vistoriaReadAreaArray(VISTORIA_AREA_PENDING_KEY);
+ pending.push({id:crypto.randomUUID(),action,name});
+ localStorage.setItem(VISTORIA_AREA_PENDING_KEY,JSON.stringify(pending));
+ document.dispatchEvent(new CustomEvent('vistoria-areas-dirty'));
+}
+function vistoriaAreaSyncSnapshot(){return {imports:vistoriaReadAreaArray(VISTORIA_AREA_KEY),operations:vistoriaReadAreaArray(VISTORIA_AREA_PENDING_KEY).slice(0,100)};}
+function vistoriaApplySharedAreas(remote,sent){
+ if(!Array.isArray(remote))throw Error('Catálogo compartilhado inválido.');
+ const done=new Set(sent.operations.map(o=>o.id)),pending=vistoriaReadAreaArray(VISTORIA_AREA_PENDING_KEY).filter(o=>!done.has(o.id));
+ const known=new Set(sent.imports.map(vistoriaAreaKey)),merged=new Map();
+ for(const row of remote)if(!row.deleted&&vistoriaAreaKey(row.name))merged.set(vistoriaAreaKey(row.name),vistoriaAreaName(row.name));
+ // Preserve local changes made while the request was in flight.
+ for(const name of vistoriaReadAreaArray(VISTORIA_AREA_KEY))if(!known.has(vistoriaAreaKey(name)))merged.set(vistoriaAreaKey(name),vistoriaAreaName(name));
+ for(const op of pending){const key=vistoriaAreaKey(op.name);if(op.action==='delete')merged.delete(key);else if(key)merged.set(key,op.name);}
+ const names=[...merged.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+ localStorage.setItem(VISTORIA_AREA_PENDING_KEY,JSON.stringify(pending));
+ const next=JSON.stringify(names);
+ if(localStorage.getItem(VISTORIA_AREA_KEY)!==next){localStorage.setItem(VISTORIA_AREA_KEY,next);vistoriaRefreshAreaOptions();if(historyReady){renderHistory();refreshVistoriaCloudStatuses();}}
 }
 function vistoriaRememberArea(value){
  const name=vistoriaAreaName(value);if(!name)throw Error('Informe o nome da área.');
@@ -282,7 +305,7 @@ function vistoriaRememberArea(value){
 }
 function vistoriaCreateArea(){
  const value=prompt('Nome da nova área (ex.: Britagem, Moagem, Flotação):');if(value===null)return;
- try{const name=vistoriaRememberArea(value);renderHistory();refreshVistoriaCloudStatuses();notify('Área disponível: '+name);}catch(e){notify(e.message);}
+ try{const name=vistoriaRememberArea(value);vistoriaQueueAreaChange('add',name);renderHistory();refreshVistoriaCloudStatuses();notify('Área disponível: '+name+' · sincronização com a equipe.');}catch(e){notify(e.message);}
 }
 // Excluir uma pasta significa mover suas vistorias para a lixeira, nunca apagar definitivamente.
 let vistoriaFolderDeleteBusy=false;
@@ -316,7 +339,7 @@ async function vistoriaDeleteFolder(area,tag=''){
   if(!tag&&!remaining.length&&!failed.length){
    let saved=[];try{saved=JSON.parse(localStorage.getItem(VISTORIA_AREA_KEY)||'[]')}catch{}
    localStorage.setItem(VISTORIA_AREA_KEY,JSON.stringify((Array.isArray(saved)?saved:[]).filter(a=>vistoriaAreaKey(a)!==area)));
-   vistoriaAreaOpen.delete(area);
+   vistoriaAreaOpen.delete(area);vistoriaQueueAreaChange('delete',name);
   }
   renderHistory();refreshVistoriaCloudStatuses();await window.refreshTrash?.();
   notify(failed.length||remaining.length?'Exclusão parcial: '+remaining.length+' vistoria(s) ainda nesta pasta. Confira a sincronização e tente novamente.':'Pasta excluída. '+selected.length+' vistoria(s) encaminhadas à lixeira.');

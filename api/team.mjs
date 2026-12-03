@@ -19,6 +19,20 @@ export default async function handler(req,res){
  }
  return reply(200,{member});
  }
+ if(req.method==='POST'&&req.body?.action==='sync-areas'){
+  if(member?.status!=='approved')return reply(403,{error:'Acesso à equipe não aprovado.'});
+  const imports=req.body.imports,operations=req.body.operations;
+  const name=v=>typeof v==='string'?v.normalize('NFC').trim().replace(/\s+/g,' '):'';
+  const clean=v=>{const n=name(v);if(!n||n.length>80||/[\x00-\x1f<>]/.test(n))throw Error('Área inválida.');return {key:n.toLocaleLowerCase('pt-BR'),name:n};};
+  let incoming,ops;
+  try{
+   if(!Array.isArray(imports)||imports.length>500||!Array.isArray(operations)||operations.length>100)throw Error('Lista inválida.');
+   incoming=imports.map(clean);
+   ops=operations.map(o=>{if(!o||!['add','delete'].includes(o.action)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o.id||''))throw Error('Operação inválida.');return {...clean(o.name),id:o.id,action:o.action};});
+  }catch(e){return reply(400,{error:e.message});}
+  const areas=await teamDb('rpc/vistoria_sync_areas',{method:'POST',body:JSON.stringify({p_actor:identity.subject,p_imports:incoming,p_operations:ops})});
+  return reply(200,{areas});
+ }
  if(req.method==='GET'&&req.query?.list!=='1')return reply(200,{member});
  if(member?.status!=='approved'||member.role!=='admin')return reply(403,{error:'Acesso administrativo necessário.'});
  if(req.method==='GET'){

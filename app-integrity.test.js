@@ -605,3 +605,19 @@ test('painel retirado: todos os itens não aplicáveis permitem encerrar sem dec
  assert.equal(run('Sem pendência',[...items,{value:'Conforme'}]).status,'Sem pendência');
  assert.match(readFileSync('index.html','utf8'),/<select id="condition">[^]*?<option>Não se aplica<\/option><\/select>/);
 });
+
+test('catálogo de áreas compartilhado recebe pastas vazias, preserva fila local e não ressuscita exclusões',()=>{
+ const source=readFileSync('history.js','utf8');
+ const fn=source.slice(source.indexOf('const VISTORIA_AREA_PENDING_KEY='),source.indexOf('function vistoriaRememberArea('));
+ const store=new Map([['areas',JSON.stringify(['BV','BRIT BVFR'])]]),events=[];let refresh=0,n=0;
+ const ctx={VISTORIA_AREA_KEY:'areas',localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)},vistoriaAreaName:v=>String(v||'').trim(),vistoriaAreaKey:v=>String(v||'').trim().toLowerCase(),crypto:{randomUUID:()=>String(++n)},document:{dispatchEvent:e=>events.push(e)},CustomEvent:class{},historyReady:true,vistoriaRefreshAreaOptions(){refresh++},renderHistory(){},refreshVistoriaCloudStatuses(){}};
+ vm.runInNewContext(fn,ctx);
+ const snapshot=ctx.vistoriaAreaSyncSnapshot();
+ ctx.vistoriaApplySharedAreas([{name:'BV',deleted:false},{name:'BRIT BVFR',deleted:true},{name:'DW',deleted:false}],snapshot);
+ assert.deepEqual(JSON.parse(store.get('areas')),['BV','DW']);assert.equal(refresh,1);
+ ctx.vistoriaQueueAreaChange('add','LX');const sent=ctx.vistoriaAreaSyncSnapshot();ctx.vistoriaQueueAreaChange('delete','BV');
+ ctx.vistoriaApplySharedAreas([{name:'BV',deleted:false},{name:'DW',deleted:false},{name:'LX',deleted:false}],sent);
+ assert.deepEqual(JSON.parse(store.get('areas')),['DW','LX']);assert.equal(ctx.vistoriaAreaSyncSnapshot().operations.length,1);assert.equal(ctx.vistoriaAreaSyncSnapshot().operations[0].action,'delete');
+ assert.equal(events.length,2);assert.match(source,/vistoriaQueueAreaChange\('add',name\)/);
+ const api=readFileSync('api/team.mjs','utf8');assert.match(api,/rpc\/vistoria_sync_areas/);assert.match(api,/if\(member\?\.status!=='approved'\)return reply\(403/);
+});

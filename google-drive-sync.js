@@ -834,6 +834,19 @@
     const repaired=repairLegacyReport(packet.document,metaKeys,itemKeys);
     if(repaired&&validate({id,document:repaired})){packet.originalDocument=packet.document;packet.document=repaired;}
   }
+  let areaSyncRunning=false,areaSyncAgain=false,lastAreaSync=0;
+  async function syncSharedAreas(force=false){
+   if(!validToken()||navigator.onLine===false||typeof vistoriaAreaSyncSnapshot!=='function')return;
+   if(areaSyncRunning){if(force)areaSyncAgain=true;return;}
+   if(!force&&Date.now()-lastAreaSync<15000)return;
+   areaSyncRunning=true;lastAreaSync=Date.now();const token=accessToken;
+   try{
+    const sent=vistoriaAreaSyncSnapshot();
+    const result=await teamRequest('POST',{action:'sync-areas',...sent});
+    if(token===accessToken&&validToken())vistoriaApplySharedAreas(result.areas,sent);
+   }catch(e){console.warn('Catálogo de áreas: sincronização pendente',e.message);}
+   finally{areaSyncRunning=false;if(areaSyncAgain){areaSyncAgain=false;void syncSharedAreas(true);}}
+  }
   async function syncTeam(receiveOnly=false){
     if(teamRunning||!validToken()||navigator.onLine===false)return;
     teamRunning=true;
@@ -848,6 +861,7 @@
       if(member?.status!=='approved'){queueMember=null;++queueGeneration;$('gdrive-queue')?.replaceChildren();if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();setResult('Sincronização indisponível: conta não aprovada.');return;}
       if(queueMember?.google_subject!==member.google_subject){++queueGeneration;if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();}
       queueMember=member;
+      void syncSharedAreas();
       let {reports:remote}=await reportRequest();
       if(accessToken!==runToken)return;
       rememberTeamIds(remote);
@@ -1564,6 +1578,10 @@
         void restoreSession();
       }
     }
+    document.addEventListener('vistoria-areas-dirty',()=>void syncSharedAreas(true));
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void syncSharedAreas(true);});
+    addEventListener('online',()=>void syncSharedAreas(true));
+    setInterval(()=>{if(document.visibilityState==='visible')void syncSharedAreas();},5000);
     addEventListener('online',resume);
     addEventListener('offline',()=>{stopTeamLive();if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-saved',()=>{if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
