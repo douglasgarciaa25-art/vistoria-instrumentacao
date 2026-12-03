@@ -1735,7 +1735,13 @@
       const detail=document.createElement('div');const name=document.createElement('strong');name.textContent=m.name;
       const status=document.createElement('span');status.className='cloud-sync-label';status.textContent=labels[row.dataset.state];
       const date=document.createElement('small');date.textContent=m.checked_at?'Última confirmação: '+new Date(m.checked_at).toLocaleString('pt-BR'):'Sem confirmação de sincronização';
-      detail.append(name,status,date);row.append(dot,detail);list.append(row);
+      detail.append(name,status,date);
+      if(Array.isArray(m.devices)&&m.devices.length){
+       const devices=document.createElement('details');devices.className='cloud-disclosure sync-device-details';const summary=document.createElement('summary');summary.textContent=m.devices.length+' aparelho(s) · '+m.devices.filter(d=>d.state==='confirmed').length+' confirmado(s)';devices.append(summary);
+       for(const d of m.devices){const line=document.createElement('p');line.className='muted';line.textContent=d.name+' — '+(d.state==='stale'?(d.last_pending?'Sem confirmação recente; última leitura com pendências':'Sem confirmação recente'):labels[d.state]||'Sem diagnóstico')+(d.checked_at?' · '+new Date(d.checked_at).toLocaleString('pt-BR'):'');devices.append(line);}
+       detail.append(devices);
+      }
+      row.append(dot,detail);list.append(row);
      }
     }catch(e){if(panel.isConnected&&token===accessToken){total.dataset.state='unconfirmed';total.textContent='Não foi possível verificar a equipe';progress.value=0;list.replaceChildren();}}
     finally{running=false;button.disabled=false;}
