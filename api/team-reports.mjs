@@ -82,8 +82,9 @@ export default async function handler(req,res){
  if(req.query?.version){const version=String(req.query.version);if(!/^\d{1,12}$/.test(version))return reply(400,{error:'Revisão inválida'});const requested=Number(version);if(requested===old.revision&&old.drive_file_id){fileId=old.drive_file_id;}else{const events=await teamDb('vistoria_audit?report_id=eq.'+encodeURIComponent(id)+'&revision=eq.'+version+'&select=drive_file_id');const file=events.find(e=>e.drive_file_id)?.drive_file_id;if(!file)return reply(404,{error:'Conteúdo desta revisão não está indexado'});fileId=file;}selectedRevision=requested;}
  const document=await readPrivateReport(fileId);
  const bytes=Buffer.from(JSON.stringify(document),'utf8');
+ const content_sha256=createHash('sha256').update(bytes).digest('hex');
  if(req.query?.part!==undefined){const part=Number(req.query.part);const total=Math.ceil(bytes.length/750000);if(String(req.query.revision)!==String(selectedRevision))return reply(409,{error:'Revisão alterada durante download'});if(!Number.isInteger(part)||part<0||part>=total)return reply(400,{error:'Parte inválida'});return reply(200,{payload:bytes.subarray(part*750000,(part+1)*750000).toString('base64'),part,total,revision:selectedRevision});}
- if(bytes.length>3000000)return reply(200,{segmented:true,total:Math.ceil(bytes.length/750000),revision:selectedRevision,owner:old.owner_subject});
+ if(bytes.length>3000000)return reply(200,{segmented:true,total:Math.ceil(bytes.length/750000),revision:selectedRevision,owner:old.owner_subject,content_sha256});
  return reply(200,{document,revision:selectedRevision,owner:old.owner_subject});
  }
  // A equipe aprovada pode revisar; a criação mantém o autor autenticado e exclusão/restauração exigem conta aprovada e revisão confirmada.
@@ -152,6 +153,6 @@ export default async function handler(req,res){
  if(req.body?.action==='upload-finish'){try{await teamDb('vistoria_upload_parts?owner_subject=eq.'+encodeURIComponent(m.google_subject)+'&report_id=eq.'+encodeURIComponent(id)+'&upload_id=eq.'+encodeURIComponent(req.body.upload_id),{method:'DELETE'});}catch{}}
  // Apenas a criação confirmada dispara o outbox; falhas de push não desfazem o registro.
  if(!importingTrash&&!old&&revision===1){try{await drainPush(id);}catch{}}
- return reply(200,deltaReceipt?{revision,hash:deltaReceipt}:{revision});
+ return reply(200,{revision,...(deltaReceipt?{hash:deltaReceipt}:{}),content_sha256:createHash('sha256').update(JSON.stringify(doc),'utf8').digest('hex')});
  }catch{return reply(503,{error:'Não foi possível concluir a operação da equipe'});}
 }
