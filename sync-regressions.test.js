@@ -474,3 +474,21 @@ test('fila automática contempla vistoria nova e verifica lixeira antes do envio
  assert.match(worker,/job.revision===0&&!await creationStillLive\(job.id\)/);
  assert.match(worker,/objectStore\('draft'\).get\('deleted-report:'/);
 });
+
+
+test('resumo da nuvem distingue confirmações, pendências e aparelhos sem diagnóstico recente',async()=>{
+ const {summarizeSyncDevices}=await import('./api/team.mjs');
+ const now=Date.parse('2026-12-03T20:00:00Z');
+ const clean={checked_at:'2026-12-03T19:59:00Z',pending:0,failures:0,conflicts:0,missing:0};
+ assert.equal(summarizeSyncDevices([],now).state,'unconfirmed');
+ assert.equal(summarizeSyncDevices([clean],now).state,'confirmed');
+ assert.equal(summarizeSyncDevices([{...clean,pending:1}],now).state,'pending');
+ assert.equal(summarizeSyncDevices([{...clean,checked_at:'2026-12-03T19:00:00Z'}],now).state,'stale');
+ assert.equal(summarizeSyncDevices([clean,{...clean,missing:1}],now).state,'pending');
+ assert.equal(summarizeSyncDevices([clean,{...clean,checked_at:'2026-12-03T19:00:00Z'}],now).state,'stale');
+ const api=file('api/team.mjs'),cloud=file('google-drive-sync.js');
+ const route=api.slice(api.indexOf("req.query?.health==='summary'"),api.indexOf("req.query?.health==='1'"));
+ assert.match(route,/member\?\.status!=='approved'/);assert.doesNotMatch(route,/member.role/);
+ assert.match(route,/state:'invited'/);assert.match(route,/name:m.technician_name/);
+ assert.ok(cloud.indexOf('createTeamSyncSummary(box);')<cloud.indexOf("if(member.role!=='admin')return;"));
+});
