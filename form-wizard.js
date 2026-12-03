@@ -221,13 +221,12 @@
   tagOptions.hidden=!open;routineTagSearch.setAttribute('aria-expanded',String(open));tagToggle.setAttribute('aria-expanded',String(open));
   tagToggle.setAttribute('aria-label',open?'Fechar lista de TAGs':'Mostrar TAGs cadastradas');
   refreshEquipmentChoice();
-  if(open)routineTagSearch.select();
+  if(open){routineTagSearch.select();void loadRoutineCatalog();}
  }
  function chooseRoutineTag(tag){
   routineSelect.value=tag;
   routineSelect.onchange();
-  if(document.activeElement!==routineTagSearch)routineTagSearch.focus({preventScroll:true});
-  setTagMenu(false);
+  setTagMenu(false);routineTagSearch.blur();
  }
  routineTagSearch.addEventListener('focus',()=>{if(!tagMenuOpen)setTagMenu(true);});
  routineTagSearch.addEventListener('click',()=>{if(!tagMenuOpen)setTagMenu(true);});
@@ -256,7 +255,7 @@
   else options[Math.max(0,Math.min(options.length-1,i+(event.key==='ArrowDown'?1:-1)))].focus();
  });
  const access=$('routineAccess'),priorityChoice=$('routinePriority'),statusChoice=$('routineStatus'),reference=$('routineReference'),indicated=$('routineIndicated'),unit=$('routineUnit'),limit=$('routineLimit');
- let routine=false,routineManual=false,routineCatalog=[],catalogRequest=0,legacyRoutineLabels=null,followupRequested=false,weeklyCatalogTag='';
+ let routine=false,routineManual=false,routineCatalog=[],catalogRequest=0,legacyRoutineLabels=null,followupRequested=false,weeklyCatalogTag='',catalogState='idle';
  const scaleFields={name:'scaleName',model:'scaleModel',activity:'scaleActivity',zeroBefore:'scaleZeroBefore',zeroAfter:'scaleZeroAfter',spanBefore:'scaleSpanBefore',spanAfter:'scaleSpanAfter',initialZero:'scaleInitialZero',finalZero:'scaleFinalZero'};
  let scalePrefillTag='';
  const scalePrefill=document.createElement('div');scalePrefill.className='muted';scalePrefill.setAttribute('role','status');
@@ -380,32 +379,43 @@
   $('routineOutcome').textContent='Situação registrada: '+(result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
   $('routineFollowup').hidden=!result.abnormal||access.value==='blocked';
  }
+ // A TAG importada da OS é uma identificação válida mesmo antes de entrar no catálogo.
+ function routineEquipmentChoices(catalog,current){
+  const key=normalizeTag(current.tag);
+  if(!key||!current.area||catalog.some(row=>normalizeTag(row.tag)===key))return catalog;
+  return [{tag:current.tag,area:current.area,equipment:current.equipment||'',fromCurrent:true},...catalog];
+ }
+ function currentRoutineChoices(){
+  return routineEquipmentChoices(routineCatalog,{tag:$('tag').value.trim(),area:$('area').value.trim(),equipment:$('equipment').value.trim()});
+ }
+ function routineSearchText(value){return normalizeTag(value).replace(/[\s\-_.\/]+/g,'');}
  function refreshEquipmentChoice(){
   const tag=normalizeTag($('tag').value);
-  const query=normalizeTag(tagMenuQuery);
-   const matches=routineCatalog.filter(r=>normalizeTag(r.tag)===tag||normalizeTag([r.tag,r.area,r.equipment].join(' ')).includes(query));
+  const query=routineSearchText(tagMenuQuery),available=currentRoutineChoices();
+  const matches=available.filter(r=>normalizeTag(r.tag)===tag||routineSearchText([r.tag,r.area,r.equipment].join(' ')).includes(query));
    routineSelect.replaceChildren(new Option('Selecionar equipamento',''),...matches.map(r=>new Option(r.tag+' — '+r.area+(r.equipment?' · '+r.equipment:''),r.tag)));
   const registered=routineCatalog.find(r=>normalizeTag(r.tag)===tag);
-  routineSelect.value=registered?.tag||'';
-  $('routineOtherEquipment').textContent=registered?'Editar identificação':'Cadastrar nova TAG / editar identificação';
-  $('routineNewTagHint').hidden=Boolean(registered);
+  const identified=available.find(r=>normalizeTag(r.tag)===tag);
+  routineSelect.value=identified?.tag||'';
+  $('routineOtherEquipment').textContent=identified?'Editar identificação':'Cadastrar nova TAG / editar identificação';
+  $('routineNewTagHint').hidden=Boolean(identified);
   if(!tagMenuOpen)routineTagSearch.value=$('tag').value.trim();
   if(tagMenuOpen){
-   const list=routineCatalog.filter(r=>normalizeTag([r.tag,r.area,r.equipment].join(' ')).includes(query));
+   const list=available.filter(r=>routineSearchText([r.tag,r.area,r.equipment].join(' ')).includes(query));
    tagOptions.replaceChildren(...list.map(r=>{
     const button=document.createElement('button');button.type='button';button.className='routine-tag-option';button.dataset.tag=r.tag;
     button.setAttribute('aria-pressed',String(normalizeTag(r.tag)===tag));button.textContent=r.tag;
-    const detail=document.createElement('small');detail.textContent=[r.area,r.equipment].filter(Boolean).join(' · ');button.append(detail);
+    const detail=document.createElement('small');detail.textContent=[r.area,r.equipment,r.fromCurrent?'TAG da vistoria atual':''].filter(Boolean).join(' · ');button.append(detail);
     button.addEventListener('click',()=>chooseRoutineTag(r.tag));return button;
    }));
-   if(!list.length){const empty=document.createElement('p');empty.textContent='Nenhuma TAG encontrada. Use o cadastro de nova TAG abaixo.';tagOptions.append(empty);}
+   if(!list.length){const empty=document.createElement('p');empty.textContent=catalogState==='loading'?'Carregando TAGs cadastradas…':catalogState==='error'?'Cadastro indisponível. Tente novamente.':'Nenhuma TAG encontrada. Confira a pesquisa ou informe uma nova TAG.';tagOptions.append(empty);}
   }else tagOptions.replaceChildren();
-  routineInfo.textContent=[$('tag').value,$('area').value,$('equipment').value].filter(Boolean).join(' · ');
+  routineInfo.textContent=[$('tag').value,$('area').value,$('equipment').value,registered?'Cadastro localizado':identified&&$('pointWorkOrder').value?'TAG importada da OS':''].filter(Boolean).join(' · ');
  }
  async function loadRoutineCatalog(){
   if(!historyReady||!window.exportEquipmentCatalog)return;
-  const request=++catalogRequest;
-  try{const result=await window.exportEquipmentCatalog();if(request!==catalogRequest)return;routineCatalog=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));applyWeeklyRegisteredTag();refreshEquipmentChoice();}catch{routineInfo.textContent='Cadastro indisponível. Use a identificação manual.';}
+  const request=++catalogRequest;catalogState='loading';refreshEquipmentChoice();
+  try{const result=await window.exportEquipmentCatalog();if(request!==catalogRequest)return;routineCatalog=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));catalogState='ready';applyWeeklyRegisteredTag();refreshEquipmentChoice();}catch{if(request!==catalogRequest)return;catalogState='error';refreshEquipmentChoice();}
  }
  function applyWeeklyRegisteredTag(){
   if(!routine||!weeklyCatalogTag||normalizeTag($('tag').value)!==weeklyCatalogTag)return;
@@ -472,7 +482,7 @@
  $('routineMode').onclick=()=>switchInspectionMode(true);
  $('correctiveMode').onclick=()=>switchInspectionMode(false);
  routineSelect.onchange=()=>{
-  const row=routineCatalog.find(r=>r.tag===routineSelect.value);if(!row)return;
+  const row=currentRoutineChoices().find(r=>r.tag===routineSelect.value);if(!row)return;
   if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento? As marcações e observações serão reiniciadas. Revise as fotos antes de salvar.')){refreshEquipmentChoice();return;}
   const changed=normalizeTag($('tag').value)!==normalizeTag(row.tag);if(changed){$('checklistData').value='';routineObservation.value='';resetRoutineExtras();legacyRoutineLabels=null;setRoutineProfile(inferRoutineProfile(row.equipment));}
   weeklyCatalogTag='';$('tag').value=row.tag;$('area').value=row.area||(!changed?$('area').value:'')||$('reportArea').value.trim();$('equipment').value=row.equipment||(!changed?$('equipment').value:'')||'';inheritedArea=row.area?'':$('area').value;routineManual=!$('area').value.trim();fillScaleFromTag();drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
@@ -511,7 +521,7 @@
  });
  $('equipment').addEventListener('change',()=>{if(routine&&!checklistValues().some(x=>x.value!=='Não verificado')){legacyRoutineLabels=null;setRoutineProfile(inferRoutineProfile($('equipment').value));$('checklistData').value='';scaleError.value='';fillScaleFromTag();drawRoutine();updateRoutineFields();save();}});
  document.addEventListener('equipment-saved',()=>{if(routine)void loadRoutineCatalog();});
- document.addEventListener('vistoria-history-refreshed',()=>{if(routine&&!routineCatalog.length)void loadRoutineCatalog();});
+ document.addEventListener('vistoria-history-refreshed',()=>{if(routine)void loadRoutineCatalog();});
  style.textContent+='\n#form [hidden]{display:none!important}#form #routinePanel{margin:12px 0;display:grid;gap:10px}#form .routine-check{border:1px solid #ddd4e5;border-radius:10px;padding:10px;margin:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}#form .routine-check legend{font-size:13px;font-weight:700;padding:0 5px}#form .routine-check label{display:flex;align-items:center;gap:5px;font-size:12px;min-height:40px}#form .routine-check input{width:18px;height:18px;margin:0;accent-color:#351463}#form[data-inspection-mode="routine"]>.fields{display:none!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields{display:grid!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>*{display:none!important}#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#tag),#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#area),#form[data-inspection-mode="routine"][data-routine-manual="true"]>.fields>label:has(#equipment){display:block!important}#form[data-inspection-mode="routine"]>.wide:has(#inspectionType),#form[data-inspection-mode="routine"]>.completion{display:none!important}';
  style.textContent+=`
 #form #routineTagBox{background:#edf5ff;border:1px solid #4385d4;border-radius:12px;padding:14px;min-width:0;color:#174b92}
