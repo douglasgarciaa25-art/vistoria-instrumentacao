@@ -35,7 +35,7 @@
   async function apply(){
    if(updating)return;
    if(typeof historyReady==='undefined'||!historyReady||typeof persistCurrent!=='function'){message('Aguarde o carregamento das vistorias antes de atualizar.');return;}
-   if((typeof busy!=='undefined'&&busy)||(typeof historyBusy!=='undefined'&&historyBusy)||(typeof cloudWorking!=='undefined'&&cloudWorking)){message('Conclua a operação em andamento e tente novamente.');return;}
+   if((typeof busy!=='undefined'&&busy)||(typeof historyBusy!=='undefined'&&historyBusy)||(typeof cloudWorking!=='undefined'&&cloudWorking)||(typeof window!=='undefined'&&window.VistoriaGoogleDrive?.isSyncBusy?.())){message('Conclua a operação em andamento e tente novamente.');return;}
    const main=document.querySelector('main'),wasInert=main?.inert;
    updating=true;action.disabled=true;action.textContent='Salvando…';if(main)main.inert=true;
    let reloading=false;
@@ -51,7 +51,22 @@
    finally{if(!reloading){updating=false;action.disabled=false;if(main)main.inert=wasInert;}}
   }
   const watch=()=>{const worker=reg.installing;if(worker&&worker!==observed){observed=worker;worker.addEventListener('statechange',ready);}ready();};
+  // Automatic updates only from the home screen, after the editor and sync are idle.
+  // Never reload an open inspection or hours entry.
+  function autoUpdateSafe(){
+   const home=document.getElementById('view-home');
+   return document.visibilityState==='visible'&&navigator.onLine!==false&&home?.hidden===false&&
+    typeof historyReady!=='undefined'&&historyReady&&
+    typeof saveTimer!=='undefined'&&!saveTimer&&typeof busy!=='undefined'&&!busy&&
+    typeof historyBusy!=='undefined'&&!historyBusy&&typeof editing!=='undefined'&&editing===null&&
+    typeof window!=='undefined'&&typeof window.VistoriaGoogleDrive?.isSyncBusy==='function'&&
+    !window.VistoriaGoogleDrive.isSyncBusy();
+  }
+  function autoApply(){
+   if(reg.waiting&&!updating&&action&&autoUpdateSafe())void apply();
+  }
   reg.addEventListener('updatefound',watch);watch();
+  if(typeof setInterval==='function')setInterval(autoApply,15000);
   // Detecta atualizações instaladas enquanto o usuário estava em outro aplicativo.
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){watch();if(navigator.onLine!==false)void reg.update().catch(()=>{});}});
  }).catch(()=>{state.textContent='Modo offline indisponível. O aplicativo funciona com internet.'});
