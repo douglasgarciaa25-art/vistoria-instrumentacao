@@ -109,7 +109,7 @@
  async function run(expectedSubject=null,foregroundSession=null){
   const jobs=(await list()).filter(j=>j.state==='pending');
   if(!jobs.length)return {authenticated:false,pending:0};
-  const session=async()=>{if(foregroundSession)return await foregroundSession();const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin'});return response.ok?await response.json():null;};
+  const session=async()=>{if(foregroundSession)return await foregroundSession();const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(20000):undefined});return response.ok?await response.json():null;};
   const auth=await session();if(!auth)return;
   if(!auth.subject||!auth.access_token||(expectedSubject!==null&&auth.subject!==expectedSubject))return;
   for(const job of jobs){
@@ -128,7 +128,7 @@
       throw Error('Conta alterada durante o envio');
      if(!await active(job,lease))throw Error('Fila cancelada durante a verificação da sessão');
      if(job.revision===0&&!await creationStillLive(job.id)){await change(job,null,lease);throw Error('Vistoria não está mais ativa no aparelho');}
-     return fetch('/api/team-reports?id='+encodeURIComponent(job.id),{method:'POST',cache:'no-store',
+     return fetch('/api/team-reports?id='+encodeURIComponent(job.id),{method:'POST',cache:'no-store',signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(60000):undefined,
       headers:{Authorization:'Bearer '+fresh.access_token,'Content-Type':'application/json'},body:JSON.stringify(body)});
     };
     let response;
