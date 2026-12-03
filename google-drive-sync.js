@@ -863,17 +863,18 @@
     const repaired=repairLegacyReport(packet.document,metaKeys,itemKeys);
     if(repaired&&validate({id,document:repaired})){packet.originalDocument=packet.document;packet.document=repaired;}
   }
-  let areaSyncRunning=false,areaSyncAgain=false,lastAreaSync=0;
+  let areaSyncRunning=false,areaSyncAgain=false,lastAreaSync=0,areaSyncError='';
   async function syncSharedAreas(force=false){
    if(!validToken()||navigator.onLine===false||typeof vistoriaAreaSyncSnapshot!=='function')return;
-   if(areaSyncRunning){if(force)areaSyncAgain=true;return;}
+   if(!force&&fullSyncRunning)return;
+   if(areaSyncRunning){if(!force)return;const token=accessToken;for(let i=0;i<150&&areaSyncRunning;i++)await new Promise(resolve=>setTimeout(resolve,200));if(areaSyncRunning||token!==accessToken||!validToken())return false;return syncSharedAreas(true);}
    if(!force&&Date.now()-lastAreaSync<15000)return;
-   areaSyncRunning=true;lastAreaSync=Date.now();const token=accessToken;
+   areaSyncRunning=true;lastAreaSync=Date.now();areaSyncError='';const token=accessToken;
    try{
     const sent=vistoriaAreaSyncSnapshot();
     const result=await teamRequest('POST',{action:'sync-areas',...sent});
     if(token===accessToken&&validToken()){vistoriaApplySharedAreas(result.areas,sent);return true;}
-   }catch(e){console.warn('Catálogo de áreas: sincronização pendente',e.message);}
+   }catch(e){areaSyncError=e.message;console.warn('Catálogo de áreas: sincronização pendente',e.message);}
    finally{areaSyncRunning=false;if(areaSyncAgain){areaSyncAgain=false;void syncSharedAreas(true);}}
   }
   // Importação segura de lixeira antiga: nunca sobrescrever ou excluir um ID já ativo no servidor.
@@ -897,22 +898,26 @@
    }
    if(changed)await syncSharedTrashIndex(member);
   }
-  let equipmentSyncRunning=false,equipmentSyncAgain=false,lastEquipmentSync=0;
+  let equipmentSyncRunning=false,equipmentSyncAgain=false,lastEquipmentSync=0,equipmentSyncError='';
   async function syncSharedEquipment(force=false){
    if(!validToken()||navigator.onLine===false||!window.VistoriaEquipmentSync)return;
-   if(equipmentSyncRunning){if(force)equipmentSyncAgain=true;return;}
+   if(!force&&fullSyncRunning)return;
+   if(equipmentSyncRunning){if(!force)return;const token=accessToken;for(let i=0;i<150&&equipmentSyncRunning;i++)await new Promise(resolve=>setTimeout(resolve,200));if(equipmentSyncRunning||token!==accessToken||!validToken())return false;return syncSharedEquipment(true);}
    if(!force&&Date.now()-lastEquipmentSync<15000)return;
-   equipmentSyncRunning=true;lastEquipmentSync=Date.now();const token=accessToken;
+   equipmentSyncRunning=true;lastEquipmentSync=Date.now();equipmentSyncError='';const token=accessToken;
    try{
-    const sent=await window.VistoriaEquipmentSync.snapshot();if(!sent)return;
+    const sent=await window.VistoriaEquipmentSync.snapshot();if(!sent)throw Error('Cadastro local ainda não carregado');
     for(let i=0;i<Math.max(1,sent.imports.length);i+=500){
      if(token!==accessToken||!validToken())return;
      const part={imports:sent.imports.slice(i,i+500),operations:i===0?sent.operations:[]};
      const result=await teamRequest('POST',{action:'sync-equipment',...part});
+     if(!Array.isArray(result.equipment))throw Error('Servidor não confirmou o cadastro');
      if(token===accessToken&&validToken())await window.VistoriaEquipmentSync.apply(result.equipment,part);
     }
+    const remaining=await window.VistoriaEquipmentSync.snapshot();
+    if(!remaining||remaining.operations.length)throw Error('Ainda há alterações de cadastro aguardando envio');
     return token===accessToken&&validToken();
-   }catch(e){console.warn('Cadastro de equipamentos: sincronização pendente',e.message);}
+   }catch(e){equipmentSyncError=e.message;console.warn('Cadastro de equipamentos: sincronização pendente',e.message);}
    finally{equipmentSyncRunning=false;if(equipmentSyncAgain){equipmentSyncAgain=false;void syncSharedEquipment(true);}}
   }
   async function syncTeam(receiveOnly=false){
@@ -1539,7 +1544,7 @@
     if(frontTeamOutcome?.token===token)team=frontTeamOutcome.team;
     const teamOk=frontTeamOK(team);
     frontOtherConfirmation={token,epoch,at:Date.now(),ok:!!(areas&&equipment&&drive&&weeklyOk)};
-    const missing=[!teamOk?frontTeamDescription(team):null,!areas?'Áreas':null,!equipment?'TAGs/equipamentos':null,!drive?'Google Drive/fotos':null,!weeklyOk?'Apontamentos':null].filter(Boolean);
+    const missing=[!teamOk?frontTeamDescription(team):null,!areas?'Áreas'+(areaSyncError?' — '+areaSyncError:''):null,!equipment?'TAGs/equipamentos'+(equipmentSyncError?' — '+equipmentSyncError:''):null,!drive?'Google Drive/fotos':null,!weeklyOk?'Apontamentos':null].filter(Boolean);
     if(token!==accessToken||epoch!==fullSyncEpoch||!validToken())throw Error('Houve novas alterações. A confirmação será atualizada.');
     if(missing.length)throw Error('Aguardando: '+missing.join(', ')+'.');
     confirmFrontSync();
