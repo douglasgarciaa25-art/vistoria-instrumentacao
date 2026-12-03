@@ -476,7 +476,7 @@
     $('gdrive-connect').textContent='Conectar Google';
     googleAccount='';folderId='';photosId='';pdfsId='';syncScope='';syncMap={};photoSynced={};remoteItems=[];
     setTeamSyncStatus('');
-    fullSyncState='pending';fullSyncRequested=false;paintFrontSyncAlert();
+    fullSyncState='pending';fullSyncRequested=false;frontTeamOutcome=null;frontOtherConfirmation=null;paintFrontSyncAlert();
     ++teamViewGeneration;$('gdrive-team-users')?.replaceChildren();if($('gdrive-team-status'))$('gdrive-team-status').textContent='Conta desconectada';
     if(token&&window.google?.accounts?.oauth2)window.google.accounts.oauth2.revoke(token,()=>{});
     display('Desconectado. Arquivos já enviados continuam no Google Drive.');
@@ -964,10 +964,11 @@
           }}catch{}outstanding.push(job);
         }queuedConflicts=outstanding;
       }
-      if(queued.size)teamDeferred+=queued.size;
       // Uma exclusão confirmada não é um conflito de envio: manter a fila arquivada
       // até um membro aprovado restaurar a vistoria; nunca apagar o documento pendente.
       const held=typeof sharedTrashIndex!=='undefined'&&sharedTrashAccount===member.google_subject?new Set(sharedTrashIndex.map(x=>x.report_id)):new Set();
+      // Envios retidos por exclusão confirmada não são pendências ativas.
+      teamDeferred+=[...queued].filter(id=>!held.has(id)).length;
       const visibleConflicts=queuedConflicts.filter(j=>!held.has(j.id));
       if(visibleConflicts.length){if(typeof syncRecordFailures!=='undefined')for(const job of visibleConflicts)syncRecordFailures.set(job.id,'Envio em conflito; registro preservado');teamConflicts+=visibleConflicts.length;conflictFields.push('Fila: '+visibleConflicts.length+' envio(s) exigem revisão; versões preservadas');}
       let local=await reports();
@@ -1157,8 +1158,10 @@
          (teamRecovered?' Resolvidas automaticamente: '+teamRecovered+'. Versões originais disponíveis no histórico local.':'')+
         (failures.length?' Falhas (nova tentativa automática): '+failures.slice(0,8).join(' | ')+(failures.length>8?' | e outras '+(failures.length-8):'')+'.':'')+
         (conflictFields.length?' Campos em conflito: '+conflictFields.join(' | ')+'. Versões preservadas.':''));
-      return {member,pending:teamDeferred,failures:failures.length,conflicts:teamConflicts,missing};
-    }catch(e){setResult('Equipe: sincronização pendente — '+e.message);}
+      const outcome={member,pending:teamDeferred,failures:failures.length,conflicts:teamConflicts,missing,details:[...failures,...conflictFields].slice(0,3)};
+      if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(outcome,runToken);
+      return outcome;
+    }catch(e){setResult('Equipe: sincronização pendente — '+e.message);if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(null,runToken);}
     finally{teamRunning=false;}
   }
   window.addEventListener('online',()=>{if(validToken())void syncTeam();else void restoreSession();});
@@ -1454,8 +1457,23 @@
     });
   }
   let fullSyncState='pending',fullSyncRequested=false,fullSyncRunning=false,fullSyncEpoch=0,fullSyncAt=0,fullSyncTimer=null,fullSyncDetail='';
+  let frontTeamOutcome=null,frontOtherConfirmation=null;
+  const frontTeamOK=team=>Boolean(team&&[team.pending,team.failures,team.conflicts,team.missing].every(n=>n===0));
+  function frontTeamDescription(team){return team?'Equipe: '+team.pending+' pendência(s), '+team.failures+' falha(s), '+team.conflicts+' conflito(s), '+team.missing+' não recebida(s).'+(team.details?.length?' Consulte os detalhes na Nuvem.':''):'Equipe: confirmação ainda indisponível. Confira a Nuvem.';}
+  function rememberFrontTeamOutcome(team,token){
+   if(token!==accessToken||!validToken())return;
+   frontTeamOutcome={team,token,at:Date.now()};
+   if(fullSyncRunning)return;
+   if(!frontTeamOK(team)){fullSyncState='pending';fullSyncDetail=frontTeamDescription(team);paintFrontSyncAlert();return;}
+   const other=frontOtherConfirmation;
+   if(other&&other.token===token&&other.epoch===fullSyncEpoch&&Date.now()-other.at<=300000&&other.ok){confirmFrontSync();paintFrontSyncAlert();}
+  }
+  function confirmFrontSync(){
+   fullSyncState='confirmed';fullSyncAt=Date.now();fullSyncDetail='';
+   if(navigator.serviceWorker)void navigator.serviceWorker.getRegistration().then(async reg=>{for(const notice of await reg?.getNotifications({tag:'vistoria-sync-pending'})||[])notice.close();}).catch(()=>{});
+  }
   function invalidateFullSync(){
-   fullSyncEpoch++;fullSyncState='pending';paintFrontSyncAlert();
+   fullSyncEpoch++;frontOtherConfirmation=null;fullSyncState='pending';paintFrontSyncAlert();
    clearTimeout(fullSyncTimer);fullSyncTimer=setTimeout(()=>{if(validToken()&&document.visibilityState==='visible')void synchronizeEverything(false);},5000);
   }
   function paintFrontSyncAlert(){
@@ -1503,22 +1521,28 @@
    try{
     if(!await waitIdle())throw Error('Uma sincronização já está em andamento. Tente novamente.');
     if(historyBusy||busy||!historyReady)throw Error('Conclua a operação atual.');
-    await persistCurrent();
+    if(saveTimer)await persistCurrent();else if(typeof persistQueue!=='undefined')await persistQueue;
     const epoch=fullSyncEpoch;
-    const team=await syncTeam();
+    let team=await syncTeam();
     if(!await waitIdle())throw Error('Atualizando os cadastros da equipe.');
     const areas=await syncSharedAreas(true),equipment=await syncSharedEquipment(true);
     enabled=true;const drive=await sync();
     const core=window.VistoriaWeeklyCore;if(!core)throw Error('Apontamento indisponível.');
     const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     const weekly=await weeklyRequest('POST',core.monday(today),{action:'sync-own-status',retry:interactive});
-    const teamOk=team&&[team.pending,team.failures,team.conflicts,team.missing].every(n=>n===0);
     const weeklyOk=weekly.available===true&&weekly.pending===0&&weekly.conflicts===0;
-    const missing=[!teamOk?'Equipe/vistorias/lixeira':null,!areas?'Áreas':null,!equipment?'TAGs/equipamentos':null,!drive?'Google Drive/fotos':null,!weeklyOk?'Apontamentos':null].filter(Boolean);
+    // O Drive e as filas podem completar alterações durante a primeira passagem.
+    // Confirmar novamente depois dos demais serviços, usando o último resultado real.
+    if(await waitIdle()&&token===accessToken&&validToken()){
+     const latest=await syncTeam();if(latest)team=latest;
+    }
+    if(frontTeamOutcome?.token===token)team=frontTeamOutcome.team;
+    const teamOk=frontTeamOK(team);
+    frontOtherConfirmation={token,epoch,at:Date.now(),ok:!!(areas&&equipment&&drive&&weeklyOk)};
+    const missing=[!teamOk?frontTeamDescription(team):null,!areas?'Áreas':null,!equipment?'TAGs/equipamentos':null,!drive?'Google Drive/fotos':null,!weeklyOk?'Apontamentos':null].filter(Boolean);
     if(token!==accessToken||epoch!==fullSyncEpoch||!validToken())throw Error('Houve novas alterações. A confirmação será atualizada.');
     if(missing.length)throw Error('Aguardando: '+missing.join(', ')+'.');
-    fullSyncState='confirmed';fullSyncAt=Date.now();
-    if(navigator.serviceWorker)void navigator.serviceWorker.getRegistration().then(async reg=>{for(const notice of await reg?.getNotifications({tag:'vistoria-sync-pending'})||[])notice.close();}).catch(()=>{});
+    confirmFrontSync();
     if(interactive)notify('Sincronização confirmada neste aparelho.');
    }catch(e){fullSyncState='pending';fullSyncDetail=e.message||'Sincronização não confirmada.';void notifyOwnSyncPending();}
    finally{fullSyncRunning=false;paintFrontSyncAlert();if(interactive&&validToken())void showTeam();}
