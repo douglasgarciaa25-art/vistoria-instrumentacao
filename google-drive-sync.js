@@ -1473,7 +1473,7 @@
    return {
     record(){const t=now();if(last===null||t-last>=FRONT_RETRY_MS){if(first===null)first=t;last=t;count++;}},
     reset(){first=null;last=null;count=0;},
-    status(){const elapsed=first===null?0:Math.max(0,now()-first);const alert=count>=FRONT_ALERT_FAILURES&&elapsed>=FRONT_ALERT_MS;return {count,elapsed,alert,notice:alert&&elapsed>=FRONT_NOTICE_MS};}
+    status(){const elapsed=first===null?0:Math.max(0,now()-first);const confirmedSpan=first===null||last===null?0:Math.max(0,last-first);const alert=count>=FRONT_ALERT_FAILURES&&confirmedSpan>=FRONT_ALERT_MS;return {count,elapsed,alert,notice:alert&&confirmedSpan>=FRONT_NOTICE_MS};}
    };
   }
   const frontFailureGate=createFrontFailureGate();
