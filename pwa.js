@@ -54,8 +54,8 @@
   // Automatic updates only from the home screen, after the editor and sync are idle.
   // Never reload an open inspection or hours entry.
   function autoUpdateSafe(){
-   const home=document.getElementById('view-home');
-   return document.visibilityState==='visible'&&navigator.onLine!==false&&home?.hidden===false&&
+   const home=document.getElementById('view-home'),hours=document.getElementById('wdForm');
+   return document.visibilityState==='visible'&&navigator.onLine!==false&&home?.hidden===false&&(!hours||hours.hidden===true)&&
     typeof historyReady!=='undefined'&&historyReady&&
     typeof saveTimer!=='undefined'&&!saveTimer&&typeof busy!=='undefined'&&!busy&&
     typeof historyBusy!=='undefined'&&!historyBusy&&typeof editing!=='undefined'&&editing===null&&
