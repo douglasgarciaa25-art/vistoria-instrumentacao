@@ -572,3 +572,22 @@ test('Ver relatório seleciona automaticamente apenas os pontos da vistoria aber
  assert.match(history,/dispatchEvent\(new CustomEvent\('vistoria-review-opened'/);
  assert.match(source,/addEventListener\('vistoria-review-opened'/);
 });
+
+test('rotina incompleta ou não conforme salva o ponto sem bloquear nem concluir indevidamente',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ const resultFn=source.slice(source.indexOf(' function routineResult('),source.indexOf(' function updateRoutineFields('));
+ const submit=source.slice(source.indexOf(" form.addEventListener('submit',event=>{"),source.indexOf(" form.addEventListener('input',event=>{",source.indexOf(" form.addEventListener('submit',event=>{")));
+ let listener,values=[],saved,blocked=0;
+ const fields={tag:{value:'TAG-01'},area:{value:'BV'},status:{value:''}};
+ const ctx={observationPrefix:'Observação: ',routine:true,form:{addEventListener:(name,fn)=>listener=fn},$:id=>fields[id],statusChoice:{value:'Corrigido'},access:{value:'available'},profileSelect:{value:'Geral'},routineObservation:{value:'Evidência registrada'},scaleError:{value:''},routineValues:()=>values,updateRoutineFields:()=>{saved=ctx.routineResult(values,ctx.routineObservation.value,ctx.access.value,'A definir',ctx.statusChoice.value);fields.status.value=saved.status;},notify(){},routineManual:false,showRoutineUI(){},photos:[{src:'foto-original'}]};
+ vm.runInNewContext(resultFn+submit,ctx);
+ const run=(status,items)=>{ctx.statusChoice.value=status;values=items;blocked=0;listener({preventDefault(){blocked++},stopImmediatePropagation(){blocked++}});assert.equal(blocked,0);assert.equal(ctx.photos[0].src,'foto-original');return saved;};
+ assert.equal(run('Corrigido',[{label:'Proteção',value:'Não conforme'}]).status,'Pendente');assert.equal(ctx.statusChoice.value,'Pendente');assert.match(saved.problem,/Proteção/);
+ assert.equal(run('Sem pendência',[{label:'Limpeza',value:'Não verificado'}]).status,'Pendente');assert.equal(ctx.statusChoice.value,'Pendente');
+ assert.equal(run('Em acompanhamento',[{label:'Limpeza',value:'Não verificado'}]).status,'Em acompanhamento');
+ assert.equal(run('Pendente',[{label:'Limpeza',value:'Não verificado'}]).status,'Pendente');
+ assert.equal(run('Corrigido',[{label:'Limpeza',value:'Conforme'}]).status,'Corrigido');
+ assert.equal(run('Sem pendência',[{label:'Limpeza',value:'Conforme'}]).status,'Sem pendência');
+ assert.match(saved.problem,/Evidência registrada/);
+ fields.tag.value='';listener({preventDefault(){blocked++},stopImmediatePropagation(){blocked++}});assert.equal(blocked,2);
+});

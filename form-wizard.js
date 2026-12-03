@@ -618,8 +618,13 @@
    if(access.value==='blocked'&&!routineObservation.value.trim()){event.preventDefault();event.stopImmediatePropagation();notify('Informe o motivo da inspeção não realizada.');routineObservation.focus();return;}
    if(access.value!=='blocked'&&profileSelect.value.startsWith('Balança')&&Object.entries(readScaleDetails()).some(([key,v])=>!['name','model','activity'].includes(key)&&v!==''&&!Number.isFinite(decimal(v)))){event.preventDefault();event.stopImmediatePropagation();notify('Confira os valores de zero e escala: use números sem separador de milhar.');return;}
    if(access.value!=='blocked'&&profileSelect.value.startsWith('Balança')&&!scaleState().valid){event.preventDefault();event.stopImmediatePropagation();notify('Confira os valores de referência, indicação, erro e limite. O padrão deve ser positivo.');return;}
-   if(access.value!=='blocked'&&statusChoice.value!=='Não executado'&&!routineValues().some(x=>x.value!=='Não verificado')){event.preventDefault();event.stopImmediatePropagation();notify('Marque pelo menos um item da rotina antes de salvar.');return;}
-   updateRoutineFields();if(['Sem pendência','Corrigido'].includes(statusChoice.value)&&$('status').value==='Pendente'){event.preventDefault();event.stopImmediatePropagation();notify('Ainda há itens não conformes ou não verificados. Selecione Pendente ou Em acompanhamento.');return;}return;
+   // Uma inspeção parcial, inclusive sem itens verificados, pode ser registrada como pendente.
+   // Salvar é independente de encerrar: preservar o checklist, fotos e observações.
+   updateRoutineFields();
+   if(['Sem pendência','Corrigido'].includes(statusChoice.value)&&$('status').value==='Pendente'){
+    statusChoice.value='Pendente';updateRoutineFields();
+   }
+   return;
   }
   if(!quickMode&&current<steps.length-1){
    event.preventDefault();event.stopImmediatePropagation();
