@@ -1489,7 +1489,7 @@
    const panel=$('front-sync-alert'),mark=$('front-sync-mark'),button=$('front-sync-now');
    const ok=fullSyncState==='confirmed'&&validToken()&&navigator.onLine!==false&&Date.now()-fullSyncAt<=300000;
    if(panel)panel.hidden=ok;if(mark)mark.hidden=ok;
-   if(button){button.disabled=fullSyncRunning;button.textContent=fullSyncRunning?'Sincronizando…':'Sincronizar agora';}
+   if(button){button.disabled=fullSyncRunning||frontPermissionBusy;button.textContent=fullSyncRunning||frontPermissionBusy?'Sincronizando…':'Sincronizar agora';}
    const message=$('front-sync-message');if(message)message.textContent=fullSyncRunning?'Verificando Google, equipe e apontamentos…':navigator.onLine===false?'Sem internet. Seus dados permanecem salvos no aparelho.':!validToken()?'Conecte ou restaure sua conta Google para sincronizar.':fullSyncDetail||'Confira a sincronização de todos os serviços neste aparelho.';
   }
   async function notifyOwnSyncPending(){
@@ -1503,15 +1503,64 @@
     await reg.showNotification('Sincronização pendente',{body:'Confira a conexão e as alterações pendentes no Vistoria Técnica.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-sync-pending',renotify:false});
    }catch{}
   }
+  // Background Sync is a browser capability, not Android's battery permission.
+  let frontPermissionBusy=false,frontEnableNotices=null;
+  function backgroundPermissionGuide(){
+   const ua=navigator.userAgent||'';
+   if(/Android/i.test(ua))return 'Android: Configurações > Aplicativos > Vistoria Técnica (ou o navegador utilizado) > Bateria. Se disponível, escolha Sem restrições ou Permitir atividade em segundo plano. Confira também Dados em segundo plano. No Chrome, confira Configurações do site > Sincronização em segundo plano, se disponível. Os nomes variam conforme o aparelho.';
+   if(/iPhone|iPad|iPod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1))return 'iPhone/iPad: mantenha o aplicativo na Tela de Início e confira Ajustes > Notificações. O iOS pode suspender o aplicativo fechado; abra-o para retomar a sincronização.';
+   return 'Confira as permissões do site e mantenha o navegador autorizado a funcionar em segundo plano, quando essa opção existir.';
+  }
+  async function checkBackgroundPermissions(requestRegistration=false){
+   let state='unsupported';
+   try{
+    const reg=await navigator.serviceWorker?.getRegistration();
+    if(reg?.sync?.register){
+     state='supported';
+     try{const p=await navigator.permissions?.query({name:'background-sync'});if(p?.state==='denied')state='denied';else if(p?.state==='granted')state='granted';else if(p?.state==='prompt')state='prompt';}catch{}
+     // Register only a harmless resume event; the authenticated queue remains independent.
+     if(requestRegistration&&state!=='denied'){
+      try{await reg.sync.register('vistoria-resume');state='registered';}
+      catch(e){state=e?.name==='NotAllowedError'?'denied':'unconfirmed';}
+     }
+    }
+   }catch{state='unconfirmed';}
+   const notices=typeof Notification==='undefined'?'unsupported':Notification.permission;
+   const labels={unsupported:'Segundo plano não disponível neste navegador; sincroniza ao abrir.',supported:'Segundo plano disponível; o sistema decide quando executar.',granted:'Segundo plano permitido pelo navegador.',prompt:'Segundo plano disponível; o navegador poderá pedir autorização.',denied:'Segundo plano bloqueado no navegador.',registered:'Sincronização em segundo plano solicitada ao navegador.',unconfirmed:'Não foi possível confirmar o segundo plano agora.'};
+   const noticeLabels={unsupported:'Avisos do sistema indisponíveis.',default:'Avisos ainda não autorizados.',denied:'Avisos bloqueados; libere nas configurações.',granted:'Permissão de avisos concedida.'};
+   for(const id of ['front-sync-permissions','gdrive-background-permissions']){
+    const el=$(id);if(!el)continue;el.querySelector('[data-background-status]').textContent=labels[state]+' '+(noticeLabels[notices]||'');el.querySelector('[data-background-guide]').textContent=backgroundPermissionGuide();
+    if(requestRegistration&&(state==='denied'||state==='unsupported'||state==='unconfirmed'||notices==='denied'))el.open=true;
+   }
+   return {state,notices};
+  }
+  function backgroundPermissionDetails(id){
+   return '<details id="'+id+'" class="cloud-disclosure"><summary>Permissões e segundo plano</summary><p data-background-status role="status" class="muted">Verificando permissões deste aparelho…</p><p data-background-guide class="muted"></p><p class="muted">O aplicativo não consegue alterar a configuração de bateria do celular. Não é necessário liberar notificações para sincronizar os dados.</p></details>';
+  }
+  async function synchronizeFromButton(){
+   if(frontPermissionBusy||fullSyncRunning)return;
+   frontPermissionBusy=true;paintFrontSyncAlert();
+   try{
+    // Must be invoked directly by the user's click, before any asynchronous network request.
+    if(typeof Notification!=='undefined'&&Notification.permission==='default'&&typeof Notification.requestPermission==='function'){
+     try{await Notification.requestPermission();}catch{}
+    }
+    // Check the actual registration, not merely the presence of the API.
+    void checkBackgroundPermissions(true);
+    await synchronizeEverything(true);
+    if(typeof Notification!=='undefined'&&Notification.permission==='granted'&&validToken()&&frontEnableNotices)void frontEnableNotices();
+   }finally{frontPermissionBusy=false;paintFrontSyncAlert();}
+  }
   function setupFrontSyncAlert(){
    const host=$('view-home'),nav=document.querySelector('[data-view="cloud"]');
    if(host&&!$('front-sync-alert')){
     const panel=document.createElement('section');panel.id='front-sync-alert';panel.className='front-sync-alert';
     panel.innerHTML='<div class="front-sync-head"><span class="front-sync-symbol" aria-hidden="true">!</span><div><strong>Sincronização pendente</strong><p id="front-sync-message" role="status"></p></div></div><button type="button" id="front-sync-now">Sincronizar agora</button>';
-    host.prepend(panel);$('front-sync-now').onclick=()=>void synchronizeEverything(true);
+    panel.insertAdjacentHTML('beforeend',backgroundPermissionDetails('front-sync-permissions'));
+    host.prepend(panel);$('front-sync-now').onclick=()=>void synchronizeFromButton();
    }
    if(nav&&!$('front-sync-mark')){const mark=document.createElement('span');mark.id='front-sync-mark';mark.className='front-sync-mark';mark.textContent='!';mark.setAttribute('aria-label','Sincronização não confirmada');nav.append(mark);}
-   paintFrontSyncAlert();
+   paintFrontSyncAlert();void checkBackgroundPermissions();
    if(validToken())void synchronizeEverything(false);
   }
   // Background Sync is requested only for the authenticated account's durable queue.
@@ -1715,7 +1764,7 @@
            <input id="gdrive-client-id" type="text" autocomplete="off" spellcheck="false" placeholder="123456789-...apps.googleusercontent.com">
          </details>
          <p class="muted">Os relatórios locais permanecem disponíveis offline. O Google pode solicitar nova autorização quando necessário.</p>
-       </details>`;
+       </details>`+backgroundPermissionDetails('gdrive-background-permissions');
      const anchor=document.getElementById('googleCloudHost')||document.getElementById('view-cloud')||document.querySelector('main');
     if(anchor)anchor.prepend(panel);
     const team=document.createElement('section');
@@ -1799,7 +1848,7 @@
       finally{noticeBusy=false;await refreshNoticeState(true);if(noticeActive&&message)noticeState.textContent=message;}
     };
     document.addEventListener('vistoria-google-status',()=>void refreshNoticeState());
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void refreshNoticeState(true);});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){void refreshNoticeState(true);void checkBackgroundPermissions();}});
     addEventListener('online',()=>void refreshNoticeState(true));
     addEventListener('offline',()=>void refreshNoticeState(true));
     navigator.permissions?.query({name:'notifications'}).then(permission=>{permission.addEventListener('change',()=>void refreshNoticeState(true));}).catch(()=>{});
@@ -1820,7 +1869,8 @@
     loadGoogleScript().catch(()=>{}); // Precarrega; a autorização só ocorre após o clique do usuário.
     $('gdrive-connect').addEventListener('click',startConnection);
     $('gdrive-persistent').addEventListener('click',enablePersistent);
-    $('gdrive-now').addEventListener('click',()=>void synchronizeEverything(true));
+    frontEnableNotices=async()=>{if(!noticeActive&&!noticeBusy&&pushSupported()&&validToken())await noticeButton.onclick();};
+    $('gdrive-now').addEventListener('click',()=>void synchronizeFromButton());
     setupFrontSyncAlert();
     $('gdrive-disconnect').addEventListener('click',disconnect);
     document.addEventListener('vistoria-saved',()=>{if(!running)schedule();if(!fullSyncRunning)invalidateFullSync();});
