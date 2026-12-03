@@ -603,7 +603,7 @@ test('verificações completas são espaçadas, falhas de conexão contam e oper
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
  const block=src.slice(src.indexOf('  async function checkFrontSync('),src.indexOf('  function createTeamSyncSummary('));
  let clock=0,failures=0,runs=0;
- const context={Date:{now:()=>clock},document:{visibilityState:'visible'},navigator:{onLine:false},frontCheckRunning:false,fullSyncRunning:false,frontPermissionBusy:false,historyBusy:false,busy:false,historyReady:true,connecting:false,lastFrontCheck:null,FRONT_RETRY_MS:30000,fullSyncState:'pending',fullSyncAt:0,sessionGeneration:1,validToken:()=>false,sessionWanted:()=>false,sessionNeedsConsent:false,sessionCheck:null,frontFailureGate:{status:()=>({notice:false})},noteFrontFailure:()=>failures++,paintFrontSyncAlert(){},synchronizeEverything:async()=>runs++};
+ const context={Date:{now:()=>clock},document:{visibilityState:'visible'},navigator:{onLine:false},frontCheckRunning:false,fullSyncRunning:false,frontPermissionBusy:false,historyBusy:false,busy:false,historyReady:true,connecting:false,lastFrontCheck:null,FRONT_RETRY_MS:30000,frontVisit:0,fullSyncState:'pending',fullSyncAt:0,sessionGeneration:1,validToken:()=>false,sessionWanted:()=>false,sessionNeedsConsent:false,sessionCheck:null,frontFailureGate:{status:()=>({notice:false})},noteFrontFailure:()=>failures++,paintFrontSyncAlert(){},synchronizeEverything:async()=>runs++};
  vm.createContext(context);vm.runInContext(block,context);
  await context.checkFrontSync();await context.checkFrontSync();assert.equal(failures,1);
  clock=30000;context.busy=true;await context.checkFrontSync();assert.equal(failures,1);
@@ -611,4 +611,25 @@ test('verificações completas são espaçadas, falhas de conexão contam e oper
  clock=60000;context.navigator.onLine=true;await context.checkFrontSync();assert.equal(failures,3);
  clock=90000;context.validToken=()=>true;await context.checkFrontSync();assert.equal(runs,1);
  context.fullSyncRunning=true;clock=120000;await context.checkFrontSync();assert.equal(runs,1);assert.equal(failures,3);
+});
+
+test('retorno ao aplicativo reinicia tolerância e ignora falhas concluídas de uma visita antiga',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  const FRONT_RETRY_MS='),src.indexOf('  let frontTeamOutcome='));
+ let clock=0;
+ const context={Date:{now:()=>clock},navigator:{},document:{visibilityState:'visible'},fullSyncState:'pending',fullSyncDetail:'',paintFrontSyncAlert(){}};
+ vm.createContext(context);vm.runInContext(block,context);
+ const exec=code=>vm.runInContext(code,context);
+ exec("noteFrontFailure('offline')");clock=60000;exec("noteFrontFailure('offline')");clock=120000;exec("noteFrontFailure('offline')");
+ assert.equal(exec('frontFailureGate.status().alert'),true);
+ const visit=exec('frontVisit');
+ context.document.visibilityState='hidden';exec('resetFrontVisit()');
+ clock=180000;exec("noteFrontFailure('offline')");assert.equal(exec('frontFailureGate.status().count'),0);
+ context.document.visibilityState='visible';exec('resetFrontVisit()');
+ exec("noteFrontFailure('falha antiga',"+visit+")");assert.equal(exec('frontFailureGate.status().count'),0);
+ exec("noteFrontFailure('offline')");assert.equal(exec('frontFailureGate.status().count'),1);
+ assert.equal(exec('frontFailureGate.status().alert'),false);assert.equal(exec('lastFrontCheck'),null);
+ clock=210000;exec("noteFrontFailure('offline')");clock=300000;exec("noteFrontFailure('offline')");assert.equal(exec('frontFailureGate.status().alert'),true);
+ assert.match(src,/visibilitychange',\(\)=>\{resetFrontVisit\(\)/);
+ assert.match(src,/pageshow',event=>\{if\(event.persisted/);
 });
