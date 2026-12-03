@@ -209,8 +209,8 @@ test('criação a partir do apontamento preserva a vistoria anterior e preenche 
  const src=readFileSync(new URL('./history.js',import.meta.url),'utf8');
  const fn=src.slice(src.indexOf('async function createVistoriaFromWeekly('),src.indexOf("$('newReport').onclick=createNew"));
  const calls=[],fields=Object.fromEntries(['workOrder','pointWorkOrder','tag','objective','author','reportArea','area','date'].map(id=>[id,{value:'anterior',dispatchEvent(){}}]));
- let fail=false,selectedMode=null;
- const ctx={window:{VistoriaSetWeeklyInspectionMode:mode=>{selectedMode=mode;}},activeReportId:'new-report',weeklyVistoriaReturn:null,updateWeeklyVistoriaReturn(){},notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
+ let fail=false,selectedMode=null,existingRows=[];
+ const ctx={db:{transaction:()=>({objectStore:()=>({getAll:()=>existingRows})})},requestResult:async x=>x,weeklyLocalInspectionMatches:(rows,os)=>rows.filter(r=>r.os===os),window:{VistoriaSetWeeklyInspectionMode:mode=>{selectedMode=mode;}},activeReportId:'new-report',weeklyVistoriaReturn:null,updateWeeklyVistoriaReturn(){},notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
  vm.runInNewContext(fn,ctx);
  fail=true;
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger'}),false);
@@ -226,6 +226,7 @@ test('criação a partir do apontamento preserva a vistoria anterior e preenche 
  assert.equal(selectedMode,false);
  assert.equal(fields.area.value,'DW');assert.equal(fields.date.value,'2026-12-03');
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123'}),false);
+ existingRows=[{os:'123'}];calls.length=0;assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger'}),false);assert.ok(!calls.includes('blank'));
 });
 
 test('membro aprovado recebe horários dos profissionais ativos de BV/DW, sem acesso administrativo adicional',async()=>{

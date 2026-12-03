@@ -137,7 +137,7 @@
    const matches=inspectionLookup.state==='found'&&prior?inspectionLookup.matches:await checkWeeklyInspection(offer);
    if(!matches||inspectionKey(weeklyVistoriaDraft())!==inspectionKey(offer))return;
    if(matches.length){const chosen=matches.find(m=>m.id===prior?.id)||matches[0];await openExistingWeeklyVistoria(weeklyVistoriaDraft(),chosen);}
-   else{if(typeof createVistoriaFromWeekly!=='function')throw Error('Formulário de vistoria indisponível.');await createVistoriaFromWeekly(offer);}
+   else{if(typeof createVistoriaFromWeekly!=='function')throw Error('Formulário de vistoria indisponível.');const latest=weeklyVistoriaDraft();Object.assign(offer,latest);await createVistoriaFromWeekly(offer);}
   }catch(e){$('wdResult').textContent='Não foi possível abrir a vistoria: '+e.message;}
   finally{weeklyVistoriaOpening=false;updateWeeklyVistoriaButton();}
  };
