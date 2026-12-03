@@ -6,7 +6,7 @@ import {webcrypto,createHash} from 'node:crypto';
 
 const source=readFileSync('background-sync.js','utf8');
 function fakeIndexedDB(legacy=[]){
- const stores=new Map([['jobs',new Map(legacy.map(j=>[j.id,structuredClone(j)]))]]);
+ const stores=new Map([['jobs',new Map(legacy.map(j=>[j.id,structuredClone(j)]))],['reports',new Map(legacy.map(j=>[j.id,{id:j.id,document:structuredClone(j.document)}]))],['draft',new Map()]]);
  let version=legacy.length?1:0;
  let writeBarrier=Promise.resolve();
  const clone=x=>x===undefined?undefined:structuredClone(x);
@@ -45,6 +45,7 @@ function fakeIndexedDB(legacy=[]){
  };
  return {
   open(name,target){
+   if(name==='vistoria-douglas-v1'){const req={result:db,onsuccess:null,onerror:null};queueMicrotask(()=>req.onsuccess?.({target:req}));return req;}
    assert.equal(name,'vistoria-background-v1');
    const r={result:db,transaction:null,onupgradeneeded:null,onsuccess:null,onerror:null,error:null};
    queueMicrotask(()=>{
@@ -76,7 +77,9 @@ function setup({legacy=[],subject='conta-A',handler,sessionHandler}={}){
   setTimeout,clearTimeout};
  scope.globalThis=scope;
  vm.runInNewContext(source,scope,{filename:'background-sync.js'});
- return {queue:scope.VistoriaBackground,indexedDB,calls};
+ const queue=scope.VistoriaBackground;
+ for(const method of ['put','putIfAbsent']){const fn=queue[method];queue[method]=job=>{if(job?.id&&job.document)indexedDB.getStore('reports').set(job.id,{id:job.id,document:structuredClone(job.document)});return fn(job);};}
+ return {queue,indexedDB,calls};
 }
 
 test('duas contas com mesmo ID não substituem uma à outra; cancelamento é individual',async()=>{
@@ -664,4 +667,11 @@ test('fila aberta usa sessão ativa sem exigir cookie persistente',async()=>{
  const {queue,calls}=setup({sessionHandler:()=>new Response('',{status:401})});await queue.put(fixture('active-session','conta-A',1));
  await queue.run('conta-A',async()=>({subject:'conta-A',access_token:'active-token'}));
  assert.equal((await queue.list())[0].state,'sent');assert.equal(calls.filter(c=>c.url==='/api/personal-session').length,0);
+});
+
+test('criação local removida antes do envio não é ressuscitada pela fila',async()=>{
+ const {queue,indexedDB,calls}=setup();
+ await queue.put(fixture('removed-local','conta-A',0));
+ indexedDB.getStore('reports').delete('removed-local');indexedDB.getStore('draft').set('deleted-report:removed-local',true);
+ await queue.run();assert.equal(calls.filter(c=>c.url.startsWith('/api/team-reports')).length,0);assert.equal((await queue.list()).length,0);
 });
