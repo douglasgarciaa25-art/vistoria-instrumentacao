@@ -681,3 +681,13 @@ test('recibo com hash divergente preserva o documento e não confirma o envio',a
  await queue.put(fixture('hash-divergente','conta-A',1));await queue.run();
  const job=(await queue.list())[0];assert.equal(job.state,'pending');assert.ok(job.document);assert.equal(job.newRevision,undefined);
 });
+
+test('prioridade da fila atende recentes e garante passagem dos antigos',async()=>{
+ const vm=await import('node:vm');
+ const block=source.slice(source.indexOf(' function prioritizeJobs('),source.indexOf(' async function run(',source.indexOf(' function prioritizeJobs(')));
+ const ctx={};vm.createContext(ctx);vm.runInContext(block,ctx);
+ const now=Date.parse('2026-12-03T20:00:00Z');
+ const j=(id,minutes)=>({id,queuedAt:new Date(now-minutes*60000).toISOString()});
+ const sorted=ctx.prioritizeJobs([j('recente',1),j('antigo',10),j('mais-recente',0),j('mais-antigo',20)],now);
+ assert.equal(Array.from(sorted,x=>x.id).join(','),'mais-antigo,antigo,mais-recente,recente');
+});
