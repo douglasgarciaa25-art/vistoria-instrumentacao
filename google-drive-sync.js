@@ -1524,6 +1524,7 @@
     if(!reg?.sync?.register)return false;
     if(!validToken()||queueMember?.google_subject!==member.google_subject)return false;
     const pending=(await window.VistoriaBackground.list()).some(j=>j.subject===member.google_subject&&j.state==='pending');
+    if(!validToken()||queueMember?.google_subject!==member.google_subject)return false;
     if(pending)await reg.sync.register('vistoria-background');
     return true;
    }catch{return false;}
@@ -1571,7 +1572,7 @@
     enabled=true;const drive=await sync();
     const core=window.VistoriaWeeklyCore;if(!core)throw Error('Apontamento indisponível.');
     const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-    const weekly=await weeklyRequest('POST',core.monday(today),{action:'sync-own-status',retry:interactive});
+    const weekly=await weeklyRequest('POST',core.monday(today),{action:'sync-own-status',retry:interactive||persistentSessionConfirmed});
     const weeklyOk=weekly.available===true&&weekly.pending===0&&weekly.conflicts===0;
     // O Drive e as filas podem completar alterações durante a primeira passagem.
     // Confirmar novamente depois dos demais serviços, usando o último resultado real.
@@ -1581,8 +1582,8 @@
     }
     if(frontTeamOutcome?.token===token)team=frontTeamOutcome.team;
     const teamOk=frontTeamOK(team);
-    frontOtherConfirmation={token,epoch,at:Date.now(),ok:!!(areas&&equipment&&drive&&weeklyOk)};
-    const missing=[!teamOk?frontTeamDescription(team):null,!areas?'Áreas'+(areaSyncError?' — '+areaSyncError:''):null,!equipment?'TAGs/equipamentos'+(equipmentSyncError?' — '+equipmentSyncError:''):null,!drive?'Google Drive/fotos':null,!weeklyOk?'Apontamentos':null].filter(Boolean);
+    frontOtherConfirmation={token,epoch,at:Date.now(),ok:!!(persistentSessionConfirmed&&areas&&equipment&&drive&&weeklyOk)};
+    const missing=[!persistentSessionConfirmed?'Ativar conexão automática com Google':null,!teamOk?frontTeamDescription(team):null,!areas?'Áreas'+(areaSyncError?' — '+areaSyncError:''):null,!equipment?'TAGs/equipamentos'+(equipmentSyncError?' — '+equipmentSyncError:''):null,!drive?'Google Drive/fotos':null,!weeklyOk?'Apontamentos':null].filter(Boolean);
     if(token!==accessToken||epoch!==fullSyncEpoch||!validToken())throw Error('Houve novas alterações. A confirmação será atualizada.');
     if(missing.length)throw Error('Aguardando: '+missing.join(', ')+'.');
     confirmFrontSync();
@@ -1849,7 +1850,7 @@
     addEventListener('offline',()=>{invalidateFullSync();stopTeamLive();if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-saved',()=>{if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-history-refreshed',()=>{if(queueMember)void showPendingQueue(queueMember);});
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){resume();void connectTeamLive();if(validToken())void synchronizeEverything(false);}else{stopTeamLive();if(queueMember&&persistentSessionConfirmed)void (async()=>{if(typeof persistQueue!=='undefined')await persistQueue;await queueOfflineEdits(true);await armBackgroundSync(queueMember);})().catch(()=>{});}});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){resume();void connectTeamLive();if(validToken())void synchronizeEverything(false);}else{stopTeamLive();if(queueMember&&persistentSessionConfirmed){const member=queueMember;void (async()=>{if(typeof persistQueue!=='undefined')await persistQueue;if(queueMember?.google_subject!==member.google_subject)return;await queueOfflineEdits(true);await armBackgroundSync(member);})().catch(()=>{});}}});
     if(new URLSearchParams(location.search).get('drivePersonal')==='authorized')localStorage.setItem(CONNECTED_KEY,'1');
     resume();
     setInterval(()=>{if(document.visibilityState==='visible'){if(validToken())sync();else void restoreSession();}},90000);
