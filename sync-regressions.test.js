@@ -558,3 +558,21 @@ test('botão de sincronização autoriza sessão persistente e agenda somente en
  assert.match(src,/await queueOfflineEdits\(true\)/);
  assert.match(file('sw.js'),/result\?\.authenticated&&result.pending>0/);
 });
+
+
+test('botão solicita avisos no clique, verifica segundo plano e não bloqueia dados se recusado',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  let frontPermissionBusy='),src.indexOf('  function setupFrontSyncAlert('));
+ const events=[];let allowed='granted',blocked=false;
+ const el={open:false,fields:{},querySelector(key){return this.fields[key]||(this.fields[key]={textContent:''});}};
+ const context={fullSyncRunning:false,paintFrontSyncAlert(){},validToken:()=>true,$:()=>el,Notification:{permission:'default',requestPermission:async()=>{events.push('permission');context.Notification.permission='denied';return 'denied';}},navigator:{userAgent:'Android',permissions:{query:async()=>({state:allowed})},serviceWorker:{getRegistration:async()=>({sync:{register:async tag=>{events.push(tag);if(blocked){const e=Error('blocked');e.name='NotAllowedError';throw e;}}}})}},synchronizeEverything:async interactive=>{assert.equal(interactive,true);events.push('sync');}};
+ vm.createContext(context);vm.runInContext(block,context);
+ await context.synchronizeFromButton();
+ assert.deepEqual(events,['permission','sync','vistoria-resume']);
+ assert.match(el.fields['[data-background-guide]'].textContent,/Sem restrições/);
+ assert.match(el.fields['[data-background-status]'].textContent,/Avisos bloqueados/);
+ assert.equal(el.open,true);
+ allowed='denied';const state=await context.checkBackgroundPermissions(true);assert.equal(state.state,'denied');assert.equal(events.length,3);
+ allowed='granted';blocked=true;assert.equal((await context.checkBackgroundPermissions(true)).state,'denied');
+ delete context.navigator.serviceWorker;assert.equal((await context.checkBackgroundPermissions(true)).state,'unsupported');
+});
