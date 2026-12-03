@@ -24,6 +24,19 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    const source=sheetRef?.payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'?sheetRef.payload:null, candidate=(source?.roster||{})[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
+   if(req.method==='POST'&&req.body?.action==='sync-own-status'){
+    const own='actor=eq.'+eq(member.google_subject)+'&state=in.(pending,conflict)&select=id,state&order=id.asc';
+    let jobs=await pageAll(db,'vistoria_weekly_direct_jobs?'+own);
+    let rosterJobs=await pageAll(db,'vistoria_weekly_roster_jobs?'+own);
+    if(req.body.retry===true){
+     for(const j of jobs.filter(j=>j.state==='pending').slice(0,3)){try{await hoursSync(j.id,{db});}catch{}}
+     if(admin)for(const j of rosterJobs.filter(j=>j.state==='pending').slice(0,1)){try{await rosterSync(j.id,{db});}catch{}}
+     jobs=await pageAll(db,'vistoria_weekly_direct_jobs?'+own);rosterJobs=await pageAll(db,'vistoria_weekly_roster_jobs?'+own);
+    }
+    const reference=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'))?.[0];
+    const available=reference?.original_payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
+    return reply(200,{available,pending:[...jobs,...rosterJobs].filter(j=>j.state==='pending').length,conflicts:[...jobs,...rosterJobs].filter(j=>j.state==='conflict').length});
+   }
    if(req.method==='POST'&&req.body?.action==='direct-retry'){
     const id=String(req.body.id||'');if(!uuid(id))return reply(400,{error:'Envio inválido.'});
     const job=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(id)+'&actor=eq.'+eq(member.google_subject)+'&select=id,state&limit=1'))?.[0];
