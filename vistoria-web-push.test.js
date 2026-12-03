@@ -41,3 +41,31 @@ test('toque com edição aberta mantém a janela e envia a identificação',asyn
  test('link de notificação exige sessão e preserva edição',()=>{const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.match(ui,/VISTORIA_NOTIFICATION_OPEN/);assert.match(ui,/notificationTarget\(notified\)/);assert.match(ui,/const state=await teamState\(id\)/);assert.match(ui,/Salvar a edição atual antes de abrir a nova vistoria/);});
 
  test('ícone e badge versionados, PNG RGBA e usados também no fallback',()=>{for(const name of ['/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png']){const png=readFileSync(new URL('.'+name,import.meta.url));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),96);assert.equal(png.readUInt32BE(20),96);assert.equal(png[25],6);assert.ok(source.includes("'"+name+"'"));}const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.ok(ui.includes("icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png'"));});
+
+test('HH confirmado usa o ícone existente, omite dados sensíveis e abre apontamento',async()=>{
+ const f=fixture(),jobId='12345678-1234-1234-1234-123456789abc';
+ await f.fire('push',{data:{json:()=>({kind:'hours-confirmed',jobId,technician:'SEGREDO',os:'SEGREDO'})}});
+ assert.equal(f.shown.length,1);
+ assert.equal(f.shown[0].tag,'vistoria-hours-'+jobId);assert.equal(f.shown[0].icon,'/vistoria-notification-icon-v2.png');assert.equal(f.shown[0].badge,'/vistoria-notification-badge-v2.png');
+ assert.equal(f.shown[0].icon,'/vistoria-notification-icon.png');
+ assert.equal(f.shown[0].badge,f.shown[0].icon);
+ assert.ok(!JSON.stringify(f.shown).includes('SEGREDO'));
+ await f.fire('notificationclick',{notification:{tag:f.shown[0].tag,close(){}}});
+ assert.deepEqual(f.opened,['/?apontamento=1']);
+});
+test('HH rejeita payload sem confirmação ou identificador inválido',async()=>{
+ const f=fixture();
+ for(const data of [{kind:'hours-pending',jobId:'12345678-1234-1234-1234-123456789abc'},{kind:'hours-confirmed',jobId:'https://example.org'},{kind:'hours-confirmed'}])await f.fire('push',{data:{json:()=>data}});
+ assert.equal(f.shown.length,0);
+});
+test('fila HH exige transição pending para synced e não notifica edição ou exclusão',()=>{
+ const sql=readFileSync(new URL('./sql/vistoria-hours-push.sql',import.meta.url),'utf8');
+ assert.match(sql,/old\.state='pending' and new\.state='synced'/);
+ assert.match(sql,/new\.target->>'edit'/);
+ assert.match(sql,/new\.target->>'reset'/);
+ assert.match(sql,/primary key\(job_id,endpoint_hash\)/);
+ assert.match(sql,/for update of o skip locked/);
+ assert.match(sql,/m\.status='approved'/);
+});
+
+test('HH com janela aberta oferece acesso ao apontamento sem navegar sobre rascunho',async()=>{const messages=[];const f=fixture([{url:'https://vistoria-instrumentacao.vercel.app/',postMessage:m=>messages.push(m),focus:async()=>{}}]);await f.fire('notificationclick',{notification:{tag:'vistoria-hours-12345678-1234-1234-1234-123456789abc',close(){}}});assert.equal(messages[0].type,'VISTORIA_HOURS_NOTIFICATION_OPEN');assert.equal(f.opened.length,0);});
