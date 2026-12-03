@@ -118,3 +118,26 @@
 .cloud-dashboard .cloud-reports-disclosure>.cloud-report-list{grid-template-columns:minmax(0,1fr)}
 .cloud-area-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media(max-width:760px){.cloud-area-body{grid-template-columns:minmax(0,1fr)}}
+
+
+/* Confirmação de sincronização visível a toda a equipe aprovada. */
+.cloud-dashboard .cloud-sync-summary{border:1px solid #dcdfe6;border-radius:12px;padding:14px;margin:12px 0 16px;background:#fff}
+.cloud-dashboard .cloud-sync-summary h4{font-size:16px;color:#351463;margin:0 0 8px}
+.cloud-dashboard .cloud-sync-total{font-size:15px;font-weight:750;line-height:1.4;margin:0 0 8px;color:#795411}
+.cloud-dashboard .cloud-sync-total[data-state="confirmed"]{color:#23643b}
+.cloud-dashboard .cloud-sync-total[data-state="unconfirmed"]{color:#626b79}
+.cloud-dashboard .cloud-sync-people{display:grid;gap:0}
+.cloud-dashboard .cloud-sync-person{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid #e8e8ee}
+.cloud-dashboard .cloud-sync-person>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.cloud-dashboard .cloud-sync-person strong{font-size:14px;color:#252333}
+.cloud-dashboard .cloud-sync-dot{flex:0 0 10px;height:10px;border-radius:50%;background:#8993a0;margin-top:5px}
+.cloud-dashboard .cloud-sync-label{font-size:12px;font-weight:700;color:#626b79}
+.cloud-dashboard .cloud-sync-person small{font-size:11px;color:#626b79;line-height:1.4}
+.cloud-dashboard .cloud-sync-person[data-state="confirmed"] .cloud-sync-dot{background:#348552}
+.cloud-dashboard .cloud-sync-person[data-state="confirmed"] .cloud-sync-label{color:#23643b}
+.cloud-dashboard .cloud-sync-person[data-state="pending"] .cloud-sync-dot{background:#b84036}
+.cloud-dashboard .cloud-sync-person[data-state="pending"] .cloud-sync-label{color:#902923}
+.cloud-dashboard .cloud-sync-person[data-state="stale"] .cloud-sync-dot,.cloud-dashboard .cloud-sync-person[data-state="invited"] .cloud-sync-dot{background:#c58a22}
+.cloud-dashboard .cloud-sync-person[data-state="stale"] .cloud-sync-label,.cloud-dashboard .cloud-sync-person[data-state="invited"] .cloud-sync-label{color:#795411}
+.cloud-dashboard .cloud-sync-summary>.muted{margin:9px 0;font-size:11px;line-height:1.4}
+.cloud-dashboard .cloud-sync-summary>button{min-height:44px;width:100%;font-size:12px}
