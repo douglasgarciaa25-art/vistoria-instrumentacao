@@ -143,3 +143,5 @@
 .cloud-dashboard .cloud-sync-summary>button{min-height:44px;width:100%;font-size:12px}
 
 .cloud-dashboard .cloud-sync-progress{display:block;width:100%;height:8px;margin:6px 0 10px;accent-color:#348552;border:0;border-radius:10px;overflow:hidden;background:#e6e8ec}
+
+.sync-diagnostics progress{display:block;width:100%;height:8px;accent-color:#2456a6;margin:8px 0}.sync-stage{font-size:12px;margin:6px 0;color:#667085}.sync-stage[data-state=ok]{color:#23734d}.sync-stage[data-state=pending]{color:#a23c28}.sync-stage[data-state=running]{color:#2456a6}.sync-device-details{margin-top:6px}.sync-device-details p{font-size:12px;overflow-wrap:anywhere}
