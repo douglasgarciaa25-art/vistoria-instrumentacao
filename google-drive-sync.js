@@ -1469,7 +1469,7 @@
    if(other&&other.token===token&&other.epoch===fullSyncEpoch&&Date.now()-other.at<=300000&&other.ok){confirmFrontSync();paintFrontSyncAlert();}
   }
   function confirmFrontSync(){
-   fullSyncState='confirmed';fullSyncAt=Date.now();fullSyncDetail='';
+   fullSyncState='confirmed';fullSyncAt=Math.min(Date.now(),frontOtherConfirmation?.at??Date.now());fullSyncDetail='';
    if(navigator.serviceWorker)void navigator.serviceWorker.getRegistration().then(async reg=>{for(const notice of await reg?.getNotifications({tag:'vistoria-sync-pending'})||[])notice.close();}).catch(()=>{});
   }
   function invalidateFullSync(){
@@ -1515,7 +1515,7 @@
     if(!await restoreSession({force:true})){await startConnection();return;}
    }
    if(!validToken())return;
-   fullSyncRequested=false;fullSyncRunning=true;fullSyncState='pending';fullSyncDetail='';paintFrontSyncAlert();
+   fullSyncRequested=false;fullSyncRunning=true;fullSyncState='pending';fullSyncDetail='';frontTeamOutcome=null;frontOtherConfirmation=null;paintFrontSyncAlert();
    const token=accessToken;
    const waitIdle=async()=>{for(let i=0;i<100&&(running||teamRunning||areaSyncRunning||equipmentSyncRunning);i++)await new Promise(resolve=>setTimeout(resolve,200));return !(running||teamRunning||areaSyncRunning||equipmentSyncRunning);};
    try{
@@ -1534,7 +1534,7 @@
     // O Drive e as filas podem completar alterações durante a primeira passagem.
     // Confirmar novamente depois dos demais serviços, usando o último resultado real.
     if(await waitIdle()&&token===accessToken&&validToken()){
-     const latest=await syncTeam();if(latest)team=latest;
+     frontTeamOutcome=null;team=await syncTeam();
     }
     if(frontTeamOutcome?.token===token)team=frontTeamOutcome.team;
     const teamOk=frontTeamOK(team);
@@ -1780,6 +1780,7 @@
     setupFrontSyncAlert();
     $('gdrive-disconnect').addEventListener('click',disconnect);
     document.addEventListener('vistoria-saved',()=>{if(!running)schedule();if(!fullSyncRunning)invalidateFullSync();});
+    document.addEventListener('vistoria-dirty',()=>invalidateFullSync());
     function resume(){
       if(validToken()){enabled=true;schedule(1000);void syncTeam();return;}
       enabled=false;
