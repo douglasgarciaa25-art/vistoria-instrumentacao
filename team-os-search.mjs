@@ -8,9 +8,16 @@ export function parseTeamOsQuery(value,mode='partial',offset=0){
  if(!Number.isSafeInteger(offset)||offset<0||offset>100000)throw Error('Página inválida');
  return {query,mode,offset};
 }
-export function findOsMatches(document,{query,mode}){
+export function parseTeamOsBatch(value,offset=0){
+ if(typeof value!=='string'||value.length>8100)throw Error('Lista de OS inválida');
+ const parts=value.split(',');
+ if(parts.length<1||parts.length>100)throw Error('Lista de OS excedida');
+ const queries=new Set(parts.map(part=>norm(parseTeamOsQuery(part,'exact',offset).query)));
+ return {queries,mode:'exact',offset};
+}
+export function findOsMatches(document,{query,mode,queries}){
  if(!document||typeof document!=='object'||Array.isArray(document))throw Error('Relatório inválido');
- const isMatch=os=>typeof os==='string'&&os.length>0&&(mode==='exact'?norm(os.trim())===norm(query):norm(os).includes(norm(query)));
+ const isMatch=os=>typeof os==='string'&&os.length>0&&(queries?queries.has(norm(os.trim())):mode==='exact'?norm(os.trim())===norm(query):norm(os).includes(norm(query)));
  const matches=[];
  const general=document.meta?.workOrder;
  if(isMatch(general))matches.push({scope:'report',os:general.trim(),pointId:null,tag:null});

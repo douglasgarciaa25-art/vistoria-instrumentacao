@@ -1639,6 +1639,25 @@
       offset=d.next_offset;
     }while(true);
   }
+  // Consulta em lote: uma leitura por relatório/página, não uma varredura por OS.
+  async function weeklyInspectionBadges(orders,onPage){
+    await ensureGoogleSession();const token=accessToken;const {member}=await teamRequest();
+    if(member?.status!=='approved'||token!==accessToken)throw Error('Conta não aprovada.');
+    const keys=[...new Set(orders.map(v=>String(v??'').trim()).filter(v=>v.length>=2&&v.length<=80&&/^[\p{L}\p{N} ._/-]+$/u.test(v)))];
+    for(let i=0;i<keys.length;i+=100){
+      let offset=0;
+      do{
+        const r=await fetch('/api/team-reports?os-list='+encodeURIComponent(keys.slice(i,i+100).join(','))+'&offset='+offset,{cache:'no-store',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(25000)});
+        const d=await r.json().catch(()=>({}));
+        if(token!==accessToken||!validToken())throw Error('Conta alterada.');
+        if(!r.ok||!Array.isArray(d.matches))throw Error(d.error||'Consulta de vistorias indisponível.');
+        onPage(d.matches);
+        if(d.next_offset==null)break;
+        if(!Number.isSafeInteger(d.next_offset)||d.next_offset<=offset||d.next_offset>100000)throw Error('Consulta incompleta.');
+        offset=d.next_offset;
+      }while(true);
+    }
+  }
   async function weeklyReceiveInspection(id){
     await ensureGoogleSession();const token=accessToken;const {member}=await teamRequest();
     if(member?.status!=='approved'||token!==accessToken)throw Error('Conta alterada ou não aprovada.');
@@ -1651,5 +1670,5 @@
     if(token!==accessToken||!validToken()||queueMember?.google_subject!==member.google_subject)throw Error('Conta alterada.');
     if(!(await reports()).some(row=>row.id===id))throw Error('Vistoria ainda não recebida. Tente novamente.');
   }
-  window.VistoriaGoogleDrive={sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},getState:()=>({enabled,folderId,lastStatus,hadErrors})};
+  window.VistoriaGoogleDrive={sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();

@@ -318,3 +318,16 @@ test('localiza vistoria da OS exata de qualquer técnico, inclusive finalizadas 
  assert.match(src,/activeReportId=row.id;fill\(structuredClone\(row.document\)\)/);
  assert.match(src,/context.existing\|\|shared/);
 });
+
+test('cartão da OS exibe vistoria vinculada local ou da equipe sem confundir número parcial',()=>{
+ const src=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ const fn=src.slice(src.indexOf(' const rowInspectionKey='),src.indexOf(' function refreshRowInspections('));
+ const els=[{dataset:{wdInspectionOs:'40539039'}},{dataset:{wdInspectionOs:'40539040'}},{dataset:{wdInspectionOs:'405390390'}}];
+ const ctx={view:{querySelectorAll:()=>els},historyItems:[{id:'local',document:{meta:{workOrder:'40539039'}}}],weeklyLocalInspectionMatches:(rows,os)=>rows.filter(r=>r.document.meta.workOrder===os),esc:s=>s};
+ vm.runInNewContext(fn+";rowInspectionBatch.matches.add('40539040');",ctx);
+ ctx.paintRowInspections();assert.equal(els[0].hidden,false);assert.equal(els[1].hidden,false);assert.equal(els[2].hidden,true);
+ assert.match(ctx.rowInspectionMarkup('40539039'),/Vistoria vinculada à OS/);
+ assert.match(src,/teamBadge\+rowInspectionMarkup\(x.os\)/);
+ assert.match(src,/rowInspectionMarkup\(j.target.os\)/);
+ ctx.historyItems=[];ctx.paintRowInspections();assert.equal(els[0].hidden,true);
+});

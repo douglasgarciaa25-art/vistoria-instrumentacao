@@ -3,7 +3,7 @@ import {drainPush} from '../vistoria-push-server.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import {pointChanges} from '../point-audit-core.mjs';
 import {applyReportDelta,canonicalReport} from '../team-merge.mjs';
-import {parseTeamOsQuery,scanTeamOsPage} from '../team-os-search.mjs';
+import {parseTeamOsQuery,parseTeamOsBatch,scanTeamOsPage} from '../team-os-search.mjs';
 import {createPrivateReport,readPrivateReport} from '../team-drive.mjs';
 // Resumo da revisão excluída, sem transferir fotos nem o documento completo.
 export async function trashSummary(row,{db=teamDb,read=readPrivateReport}={}){
@@ -42,9 +42,9 @@ export default async function handler(req,res){
  const valid=/^[a-zA-Z0-9_-]{1,100}$/.test(id);
  const base='vistoria_report_index';
  if(req.method==='GET'&&!id){
- if(req.query?.os!==undefined){
+ if(req.query?.os!==undefined||req.query?.['os-list']!==undefined){
   let args;
-  try{args=parseTeamOsQuery(req.query.os,req.query.match==='exact'?'exact':req.query.match===undefined||req.query.match==='partial'?'partial':'invalid',Number(req.query.offset??0));}
+  try{args=req.query?.['os-list']!==undefined?parseTeamOsBatch(req.query['os-list'],Number(req.query.offset??0)):parseTeamOsQuery(req.query.os,req.query.match==='exact'?'exact':req.query.match===undefined||req.query.match==='partial'?'partial':'invalid',Number(req.query.offset??0));}
   catch(e){return reply(400,{error:e.message});}
   // Páginas pequenas: evita varredura ilimitada e consulta somente arquivos já visíveis à equipe aprovada.
   const rows=await teamDb(base+'?deleted_at=is.null&select=report_id,drive_file_id,revision&order=report_id.asc&limit=20&offset='+args.offset);

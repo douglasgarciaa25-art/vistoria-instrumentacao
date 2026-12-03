@@ -51,6 +51,11 @@ test('API: busca remota da OS exige Google aprovado, não carrega fotos nem alte
   assert.deepEqual(exact.payload.matches.map(v=>v.os),['000045','000045']);
   assert.equal(exact.payload.next_offset,null);
   assert.equal(exact.payload.scanned,2);
+  const batch=await invoke({'os-list':'000045,00000200'});
+  assert.equal(batch.status,200);assert.deepEqual(batch.payload.matches.map(v=>[v.report_id,v.os]),[['r1','000045'],['r2','00000200'],['r2','000045']]);
+  assert.equal((await invoke({'os-list':'000045,00000200'},false)).status,403);
+  assert.equal((await invoke({'os-list':'000045,%*'})).status,400);
+  assert.equal((await invoke({'os-list':Array(101).fill('000045').join(',')})).status,400);
   const partial=await invoke({os:'000001',match:'partial'});
   assert.equal(partial.status,200);
   assert.deepEqual(partial.payload.matches.map(v=>v.os),['00000100']);
