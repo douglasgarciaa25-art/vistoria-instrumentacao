@@ -172,7 +172,7 @@
  }
  function renderNativeManager(unit){
   const block=$('wdNativeManager'),summary=$('wdSummary'),charts=$('wdChart');
-  if(!member?.admin){block.hidden=true;summary.hidden=false;charts.hidden=false;return false;}
+  if(!member){block.hidden=true;summary.hidden=false;charts.hidden=false;return false;}
   block.hidden=false;summary.hidden=true;charts.hidden=true;
   const group=direct?.groups?.find(g=>g.unit===unit&&g.planned);const m=C.activeManager(group?.manager,group?.active_techs||group?.techs);
   if(!m||!Array.isArray(m.metrics)||m.metrics.length!==10){block.innerHTML='<p class="muted">Painel da planilha ainda indisponível. Atualize após a próxima leitura da origem.</p>';return true;}

@@ -235,7 +235,7 @@ test('membro aprovado recebe horários dos profissionais ativos de BV/DW, sem ac
  const r=await invoke(makeHandler({auth:async()=>tech,db}),'GET');
  assert.equal(r.status,200);assert.equal(r.body.member.admin,false);
  assert.deepEqual(r.body.direct.groups[0].items[0].technicians.map(t=>t.name),['Edriel','Roger']);
- assert.equal(r.body.direct.groups[0].manager,undefined);
+ assert.deepEqual(r.body.direct.groups[0].manager,{});
  assert.equal(r.body.direct.groups[0].items[0].total_minutes,0);
  assert.equal(r.body.direct.groups[0].items[0].team_total_minutes,60);
 });
@@ -330,4 +330,21 @@ test('cartão da OS exibe vistoria vinculada local ou da equipe sem confundir n�
  assert.match(src,/teamBadge\+rowInspectionMarkup\(x.os\)/);
  assert.match(src,/rowInspectionMarkup\(j.target.os\)/);
  ctx.historyItems=[];ctx.paintRowInspections();assert.equal(els[0].hidden,true);
+});
+
+test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administrador, sem liberar ações administrativas',async()=>{
+ const manager={source_sheet:'Programadas Instrumentação DW',source_range:'Q1:U29',captured_at:'2026-12-03T11:00:00Z',daily:{names:['Alenir','Urias','Alexandre'],rows:[{day:'SEGUNDA',cells:[{value:'0:00',color:'#e97a74'},{value:'8:00',color:'#57bb8a'},{value:'0:00',color:'#e97a74'}]}]},weekend:{names:[],rows:[{day:'SÁBADO',cells:[]}]},metrics:Array.from({length:10},(_,i)=>({label:'Indicador '+i,value:String(i)})),justifications:['Exemplo']};
+ const groups=['BV','DW'].map(unit=>({unit,planned:true,techs:manager.daily.names,manager,items:[]}));
+ groups.push({unit:'Outra',planned:true,read_only:true,techs:[],manager,items:[]});
+ const db=async p=>p.includes('select=original_payload')?[{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups}}]:[];
+ const normal=await invoke(makeHandler({auth:async()=>tech,db}),'GET'),admin=await invoke(makeHandler({auth:async()=>({...tech,role:'admin'}),db}),'GET');
+ assert.equal(normal.status,200);assert.equal(admin.status,200);assert.equal(normal.body.member.admin,false);
+ for(let i=0;i<2;i++)assert.deepEqual(normal.body.direct.groups[i].manager,admin.body.direct.groups[i].manager);
+ assert.equal(normal.body.direct.groups[2].manager,undefined);assert.deepEqual(normal.body.direct.rosterJobs,[]);
+ const src=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ const fn=src.slice(src.indexOf(' function renderNativeManager('),src.indexOf(' let wdTeamPendingId='));
+ const el=()=>({hidden:false,innerHTML:'',querySelector:()=>({append(){}})}),els={wdNativeManager:el(),wdSummary:el(),wdChart:el()};
+ const ctx={$:id=>els[id],member:{admin:false},direct:{groups},C,esc:v=>String(v??''),wdValid:()=>true,wdHH:v=>String(v),document:{createElement:()=>({setAttribute(){}})}};
+ vm.runInNewContext(fn,ctx);assert.equal(ctx.renderNativeManager('DW'),true);assert.equal(els.wdNativeManager.hidden,false);assert.equal(els.wdSummary.hidden,true);assert.equal(els.wdChart.hidden,true);assert.match(els.wdNativeManager.innerHTML,/Alenir/);assert.match(els.wdNativeManager.innerHTML,/Urias/);assert.match(els.wdNativeManager.innerHTML,/#57bb8a/);const techHtml=els.wdNativeManager.innerHTML;ctx.member.admin=true;ctx.renderNativeManager('DW');assert.equal(els.wdNativeManager.innerHTML,techHtml);
+ assert.match(src,/el.hidden=!member\?\.admin\|\|!g\|\|wdReadOnly\(\)/);
 });

@@ -37,7 +37,7 @@
  function directTeamDone(item,planned){return planned?norm(item?.executed)==='sim':Number(item?.total_minutes||0)>0;}
  function directTeamSummary(group){
   const rows=group?.items||[],planned=group?.planned===true,done=rows.filter(x=>directTeamDone(x,planned)).length;
-  const count=rows.length,minutes=rows.reduce((n,x)=>n+Number(x.total_minutes||0),0);
+  const count=rows.length,minutes=rows.reduce((n,x)=>n+Number(x.team_total_minutes??x.total_minutes??0),0);
   const metrics=group?.manager?.metrics;
   const parseCount=v=>/^\d+$/.test(clean(v))?Number(v):null;
   const parseHH=v=>{const s=clean(v),m=s.match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);if(m)return Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60;return /^\d+(?:[,.]\d+)?$/.test(s)?Number(s.replace(',','.'))*60:null;};
