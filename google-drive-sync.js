@@ -22,7 +22,8 @@
   let enabled = false, lastStatus = '', hadErrors = false;
   let sessionCheck = null, sessionRetryAt=0, sessionGeneration=0, sessionNeedsConsent=false;
   const sessionWanted=()=>localStorage.getItem(CONNECTED_KEY)==='1';
-  function sessionIndicator(active){const b=$('gdrive-persistent');if(b){b.disabled=active;b.textContent=active?'Conexão automática ativa':'Manter conectado';}}
+  let persistentSessionConfirmed=false;
+  function sessionIndicator(active){persistentSessionConfirmed=Boolean(active);const b=$('gdrive-persistent');if(b){b.disabled=active;b.textContent=active?'Conexão automática ativa':'Manter conectado';}}
   const PHOTOS_KEY=STORE+':photoSynced';
   let photoSynced={}, syncScope=''; // Estado de envio vinculado à pasta/conta do Drive.
   let syncMap = {}, remoteItems = [];
@@ -380,7 +381,7 @@
         await syncTeam();
         await showTeam();
         void sync();
-        if(fullSyncRequested)void synchronizeEverything(false);
+        if(fullSyncRequested)void synchronizeEverything(true);
       },error_callback:()=>{connecting=false;display('A janela do Google foi fechada ou bloqueada. Toque em Reconectar para tentar novamente.',true)}});
       authClient.requestAccessToken({prompt:localStorage.getItem(CONNECTED_KEY)==='1'?'':'consent'});
     }catch(e){connecting=false;logError(e)}
@@ -419,7 +420,7 @@
         sessionMessage('Conexão automática ativa enquanto a autorização Google estiver válida.');
         display('Conta Google reconectada automaticamente: '+(result.email||'conta autorizada'));
         // Do not make requests wait for reports, photos or the team UI.
-        Promise.resolve().then(async()=>{if(generation!==sessionGeneration||!validToken())return;await syncTeam();if(generation!==sessionGeneration||!validToken())return;await showTeam();if(generation===sessionGeneration&&validToken())void sync();}).catch(()=>{});
+        Promise.resolve().then(async()=>{if(generation!==sessionGeneration||!validToken())return;await syncTeam();if(generation!==sessionGeneration||!validToken())return;await showTeam();if(generation===sessionGeneration&&validToken())void synchronizeEverything(false);}).catch(()=>{});
         return true;
       }catch(e){
         if(generation!==sessionGeneration||!sessionWanted())return false;
@@ -455,6 +456,9 @@
       const r=await fetch('/api/team-drive-authorize?personal=1',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{Authorization:'Bearer '+accessToken}});
       const d=await r.json().catch(()=>({}));
       if(!r.ok||!d.url)throw Error(d.error||'Autorização indisponível');
+      if(typeof historyReady!=='undefined'&&historyReady&&typeof persistCurrent==='function'){
+       if(saveTimer)await persistCurrent();else if(typeof persistQueue!=='undefined')await persistQueue;
+      }
       location.assign(d.url);
       return true;
     }catch(e){display(e.message,true);sessionMessage('Falha ao ativar conexão automática: '+e.message);return false;}
@@ -822,7 +826,7 @@
     if(saved&&navigator.serviceWorker)void navigator.serviceWorker.ready.then(reg=>reg.sync?.register('vistoria-background')).catch(()=>{});
     return saved;
   }
-  async function queueOfflineEdits(){
+  async function queueOfflineEdits(includeSavedChanges=false){
     if(!queueMember?.google_subject||!window.VistoriaBackground?.putIfAbsent)return;
     const account=queueMember.google_subject,base=JSON.parse(localStorage.getItem('vistoria-team-baseline:'+account)||'{}');
     for(const row of await reports()){
@@ -833,7 +837,7 @@
        const marker=await idbReq(db.transaction('draft').objectStore('draft').get('deleted-report:'+row.id));if(marker)continue;
        const hash=await digest(row.document);if(queueMember?.google_subject!==account)return;
        await enqueueSharedSnapshot(account,row,{revision:0},hash);
-      }else if(navigator.onLine===false){
+      }else if(navigator.onLine===false||includeSavedChanges){
        const hash=await digest(row.document);if(hash!==previous.hash)await enqueueSharedSnapshot(account,row,previous,hash);
       }
     }
@@ -1510,6 +1514,36 @@
    paintFrontSyncAlert();
    if(validToken())void synchronizeEverything(false);
   }
+  // Background Sync is requested only for the authenticated account's durable queue.
+  // The browser/OS decides when (or whether) a background event can run.
+  async function armBackgroundSync(member){
+   if(!member||!persistentSessionConfirmed||queueMember?.google_subject!==member.google_subject||!validToken())return false;
+   if(!navigator.serviceWorker||!window.VistoriaBackground)return false;
+   try{
+    const reg=await navigator.serviceWorker.getRegistration();
+    if(!reg?.sync?.register)return false;
+    if(!validToken()||queueMember?.google_subject!==member.google_subject)return false;
+    const pending=(await window.VistoriaBackground.list()).some(j=>j.subject===member.google_subject&&j.state==='pending');
+    if(pending)await reg.sync.register('vistoria-background');
+    return true;
+   }catch{return false;}
+  }
+  async function ensurePersistentForSync(){
+   if(persistentSessionConfirmed)return true;
+   // A temporary error is not a reason to revoke an otherwise valid session.
+   const r=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(15000)});
+   if(r.ok){
+    const saved=await r.json(),current=await teamRequest();
+    if(!saved.subject||saved.subject!==current.member?.google_subject)throw Error('Conta Google da conexão automática diferente da conta atual.');
+    sessionIndicator(true);return true;
+   }
+   if(r.status===401){
+    if(typeof historyBusy!=='undefined'&&historyBusy||typeof busy!=='undefined'&&busy)throw Error('Conclua a operação antes de autorizar a conexão automática.');
+    if(await enablePersistent())return false;
+    throw Error('Não foi possível ativar a conexão automática. Autorize o Google novamente.');
+   }
+   throw Error(r.status===403?'Confira a autorização da conta na equipe.':'Conexão automática temporariamente indisponível.');
+  }
   async function synchronizeEverything(interactive=false){
    if(fullSyncRunning)return;
    if(navigator.onLine===false){paintFrontSyncAlert();return;}
@@ -1517,7 +1551,9 @@
     if(!interactive)return;
     fullSyncRequested=true;
     if(!sessionWanted()){await startConnection();return;}
-    if(!await restoreSession({force:true})){await startConnection();return;}
+    if(!await restoreSession({force:true})){
+     if(sessionNeedsConsent)await startConnection();else paintFrontSyncAlert();return;
+    }
    }
    if(!validToken())return;
    fullSyncRequested=false;fullSyncRunning=true;fullSyncState='pending';fullSyncDetail='';frontTeamOutcome=null;frontOtherConfirmation=null;paintFrontSyncAlert();
@@ -1527,6 +1563,7 @@
     if(!await waitIdle())throw Error('Uma sincronização já está em andamento. Tente novamente.');
     if(historyBusy||busy||!historyReady)throw Error('Conclua a operação atual.');
     if(saveTimer)await persistCurrent();else if(typeof persistQueue!=='undefined')await persistQueue;
+    if(interactive&&!await ensurePersistentForSync())return;
     const epoch=fullSyncEpoch;
     let team=await syncTeam();
     if(!await waitIdle())throw Error('Atualizando os cadastros da equipe.');
@@ -1538,6 +1575,7 @@
     const weeklyOk=weekly.available===true&&weekly.pending===0&&weekly.conflicts===0;
     // O Drive e as filas podem completar alterações durante a primeira passagem.
     // Confirmar novamente depois dos demais serviços, usando o último resultado real.
+    if(queueMember&&token===accessToken&&validToken())await armBackgroundSync(queueMember);
     if(await waitIdle()&&token===accessToken&&validToken()){
      frontTeamOutcome=null;team=await syncTeam();
     }
@@ -1807,10 +1845,11 @@
     addEventListener('online',()=>void syncSharedAreas(true));
     setInterval(()=>{if(document.visibilityState==='visible')void syncSharedAreas();},5000);
     addEventListener('online',resume);
+    addEventListener('online',()=>{if(validToken())void synchronizeEverything(false);});
     addEventListener('offline',()=>{invalidateFullSync();stopTeamLive();if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-saved',()=>{if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-history-refreshed',()=>{if(queueMember)void showPendingQueue(queueMember);});
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){resume();void connectTeamLive()}else stopTeamLive()});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){resume();void connectTeamLive();if(validToken())void synchronizeEverything(false);}else{stopTeamLive();if(queueMember&&persistentSessionConfirmed)void (async()=>{if(typeof persistQueue!=='undefined')await persistQueue;await queueOfflineEdits(true);await armBackgroundSync(queueMember);})().catch(()=>{});}});
     if(new URLSearchParams(location.search).get('drivePersonal')==='authorized')localStorage.setItem(CONNECTED_KEY,'1');
     resume();
     setInterval(()=>{if(document.visibilityState==='visible'){if(validToken())sync();else void restoreSession();}},90000);
@@ -1842,7 +1881,7 @@
       }catch(e){label.textContent=e.message||'Não foi possível abrir a vistoria.';}finally{open.disabled=false;}};
       row.append(label,open,close);host.prepend(row);
     }
-    navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type==='VISTORIA_SYNC_NOTIFICATION_OPEN'){paintFrontSyncAlert();if(!historyBusy&&!busy&&editing===null)document.querySelector('[data-view="home"]')?.click();}if(event.data?.type==='VISTORIA_RESUME')resume();if(event.data?.type==='VISTORIA_NOTIFICATION_OPEN')notificationTarget(event.data.reportId);});
+    navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type==='VISTORIA_SYNC_NOTIFICATION_OPEN'){paintFrontSyncAlert();if(!historyBusy&&!busy&&editing===null)document.querySelector('[data-view="home"]')?.click();}if(event.data?.type==='VISTORIA_RESUME'){resume();if(validToken())void synchronizeEverything(false);}if(event.data?.type==='VISTORIA_NOTIFICATION_OPEN')notificationTarget(event.data.reportId);});
     const notified=new URLSearchParams(location.search).get('vistoria');if(notified){notificationTarget(notified);const url=new URL(location.href);url.searchParams.delete('vistoria');history.replaceState(history.state,'',url.href);}
     if(typeof window.download==='function') {
       const original=window.download;
