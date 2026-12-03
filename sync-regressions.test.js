@@ -576,3 +576,39 @@ test('botão solicita avisos no clique, verifica segundo plano e não bloqueia d
  allowed='granted';blocked=true;assert.equal((await context.checkBackgroundPermissions(true)).state,'denied');
  delete context.navigator.serviceWorker;assert.equal((await context.checkBackgroundPermissions(true)).state,'unsupported');
 });
+
+
+test('alerta de sincronização exige 3 falhas distintas confirmadas ao longo de 2 minutos e aviso após 5 minutos',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  const FRONT_RETRY_MS='),src.indexOf('  const frontFailureGate='));
+ let clock=0;
+ const context={now:()=>clock};
+ vm.createContext(context);vm.runInContext(block+';globalThis.gate=createFrontFailureGate(now);',context);
+ const gate=context.gate;
+ assert.equal(gate.status().alert,false);
+ gate.record();gate.record();assert.equal(gate.status().count,1);
+ clock=30000;gate.record();assert.equal(gate.status().count,2);
+ clock=60000;gate.record();assert.equal(gate.status().count,3);assert.equal(gate.status().alert,false);
+ clock=120000;assert.equal(gate.status().alert,false); // tempo sozinho não confirma falha
+ gate.record();assert.equal(gate.status().alert,true);assert.equal(gate.status().notice,false);
+ clock=300000;assert.equal(gate.status().notice,false);gate.record();assert.equal(gate.status().notice,true);
+ gate.reset();assert.equal(gate.status().count,0);assert.equal(gate.status().alert,false);assert.equal(gate.status().notice,false);
+ gate.record();clock+=120000;gate.record();assert.equal(gate.status().alert,false); // só duas falhas
+ clock+=30000;gate.record();assert.equal(gate.status().alert,true);
+ assert.match(src,/verified\|\|!diagnosis.alert/);
+ assert.match(src,/frontFailureGate.status\(\).notice/);
+ assert.match(src,/if\(!await waitIdle\(\)\|\|historyBusy\|\|busy\|\|!historyReady\)return/);
+});
+test('verificações completas são espaçadas, falhas de conexão contam e operação em curso não conta',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  async function checkFrontSync('),src.indexOf('  function createTeamSyncSummary('));
+ let clock=0,failures=0,runs=0;
+ const context={Date:{now:()=>clock},document:{visibilityState:'visible'},navigator:{onLine:false},frontCheckRunning:false,fullSyncRunning:false,frontPermissionBusy:false,historyBusy:false,busy:false,historyReady:true,connecting:false,lastFrontCheck:null,FRONT_RETRY_MS:30000,fullSyncState:'pending',fullSyncAt:0,sessionGeneration:1,validToken:()=>false,sessionWanted:()=>false,sessionNeedsConsent:false,sessionCheck:null,frontFailureGate:{status:()=>({notice:false})},noteFrontFailure:()=>failures++,paintFrontSyncAlert(){},synchronizeEverything:async()=>runs++};
+ vm.createContext(context);vm.runInContext(block,context);
+ await context.checkFrontSync();await context.checkFrontSync();assert.equal(failures,1);
+ clock=30000;context.busy=true;await context.checkFrontSync();assert.equal(failures,1);
+ context.busy=false;await context.checkFrontSync();assert.equal(failures,2);
+ clock=60000;context.navigator.onLine=true;await context.checkFrontSync();assert.equal(failures,3);
+ clock=90000;context.validToken=()=>true;await context.checkFrontSync();assert.equal(runs,1);
+ context.fullSyncRunning=true;clock=120000;await context.checkFrontSync();assert.equal(runs,1);assert.equal(failures,3);
+});
