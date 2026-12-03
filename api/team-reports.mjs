@@ -105,6 +105,10 @@ export default async function handler(req,res){
  if(!Number.isSafeInteger(revision)||revision<1)return reply(409,{error:'Revisão alterada'});
  return reply(200,{revision});
  }
+ const importingTrash=req.body?.deletedAt!==undefined;
+ const deletedAt=importingTrash?Date.parse(req.body.deletedAt):null;
+ if(importingTrash&&(old||Number(req.body.revision)!==0||!['import-trash','upload-finish'].includes(req.body?.action)))return reply(409,{error:'Vistoria já existe ou operação inválida'});
+ if(importingTrash&&(!Number.isFinite(deletedAt)||deletedAt<=Date.now()-30*86400000||deletedAt>Date.now()+300000))return reply(400,{error:'Data de exclusão inválida ou prazo encerrado'});
  let doc=req.body?.document;
  let deltaReceipt=null;
  if(req.body?.action==='patch-fields'){
@@ -140,11 +144,11 @@ export default async function handler(req,res){
  catch(e){return reply(400,{error:'Não foi possível validar os identificadores dos pontos'});}
  const file=await createPrivateReport(id,doc);
  // CAS + auditoria do relatório e dos pontos numa única transação PostgreSQL.
- const revision=await teamDb(old&&old.owner_subject!==m.google_subject&&m.role!=='admin'?'rpc/vistoria_commit_collaborative_report':'rpc/vistoria_commit_report',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_owner_subject:old?.owner_subject||m.google_subject,p_expected_revision:old?.revision||0,p_drive_file_id:file,p_events:events})});
+ const revision=importingTrash?await teamDb('rpc/vistoria_import_deleted_report',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_drive_file_id:file,p_events:events,p_deleted_at:new Date(deletedAt).toISOString()})}):await teamDb(old&&old.owner_subject!==m.google_subject&&m.role!=='admin'?'rpc/vistoria_commit_collaborative_report':'rpc/vistoria_commit_report',{method:'POST',body:JSON.stringify({p_report_id:id,p_actor_subject:m.google_subject,p_owner_subject:old?.owner_subject||m.google_subject,p_expected_revision:old?.revision||0,p_drive_file_id:file,p_events:events})});
  if(!Number.isSafeInteger(revision)||revision<1)return reply(409,{error:'Revisão alterada durante o envio'});
  if(req.body?.action==='upload-finish'){try{await teamDb('vistoria_upload_parts?owner_subject=eq.'+encodeURIComponent(m.google_subject)+'&report_id=eq.'+encodeURIComponent(id)+'&upload_id=eq.'+encodeURIComponent(req.body.upload_id),{method:'DELETE'});}catch{}}
  // Apenas a criação confirmada dispara o outbox; falhas de push não desfazem o registro.
- if(!old&&revision===1){try{await drainPush(id);}catch{}}
+ if(!importingTrash&&!old&&revision===1){try{await drainPush(id);}catch{}}
  return reply(200,deltaReceipt?{revision,hash:deltaReceipt}:{revision});
  }catch{return reply(503,{error:'Não foi possível concluir a operação da equipe'});}
 }

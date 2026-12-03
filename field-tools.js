@@ -35,9 +35,23 @@
   await done;equipment=next;catalogLoaded=true;drawCatalog();
   if(changed)document.dispatchEvent(new CustomEvent('equipment-saved'));
  }
- async function writeCatalog(){const t=db.transaction('draft','readwrite');t.objectStore('draft').put(equipment,'equipmentCatalog');await transactionDone(t);drawCatalog();document.dispatchEvent(new CustomEvent('equipment-saved'))}
+ const equipmentOpsKey='equipmentCatalogSharedOperations';
+ async function writeCatalog(explicit=null){const t=db.transaction('draft','readwrite'),store=t.objectStore('draft'),done=transactionDone(t);store.put(equipment,'equipmentCatalog');if(explicit){const pending=await requestResult(store.get(equipmentOpsKey));store.put([...(Array.isArray(pending)?pending:[]),{...explicit,id:crypto.randomUUID()}],equipmentOpsKey);}await done;drawCatalog();document.dispatchEvent(new CustomEvent('equipment-saved'));document.dispatchEvent(new CustomEvent('vistoria-equipment-dirty'));}
+ window.VistoriaEquipmentSync={
+  async snapshot(){if(!historyReady)return null;const t=db.transaction('draft'),store=t.objectStore('draft');const [rows,ops]=await Promise.all([requestResult(store.get('equipmentCatalog')),requestResult(store.get(equipmentOpsKey))]);return {imports:(rows||[]).filter(r=>r.tag&&r.area),operations:(ops||[]).slice(0,100)};},
+  async apply(remote,sent){
+   if(!Array.isArray(remote)||!historyReady)return;
+   const t=db.transaction('draft','readwrite'),store=t.objectStore('draft'),done=transactionDone(t);
+   const [rows,ops]=await Promise.all([requestResult(store.get('equipmentCatalog')),requestResult(store.get(equipmentOpsKey))]);
+   const ack=new Set(sent.operations.map(o=>o.id)),pending=(ops||[]).filter(o=>!ack.has(o.id));
+   const merged=new Map((rows||[]).map(r=>[normalize(r.tag),r]));
+   for(const row of remote)if(row?.tag&&row?.area)merged.set(normalize(row.tag),{tag:normalize(row.tag),area:row.area,equipment:row.equipment||''});
+   for(const {id,...row} of pending)merged.set(normalize(row.tag),row);
+   const next=[...merged.values()];store.put(next,'equipmentCatalog');store.put(pending,equipmentOpsKey);await done;equipment=next;catalogLoaded=true;drawCatalog();document.dispatchEvent(new CustomEvent('equipment-saved'));
+  }
+ };
  function drawCatalog(){datalist.innerHTML=equipment.map(r=>'<option value="'+esc(r.tag)+'">'+esc(r.area+' · '+r.equipment)+'</option>').join('');const q=normalize($('catalogSearch').value);$('catalogList').innerHTML=equipment.filter(r=>normalize(r.tag+' '+r.area+' '+r.equipment).includes(q)).map(r=>'<div class="entry"><h3>'+esc(r.tag)+'</h3><p>'+esc(r.area+' · '+r.equipment)+'</p><button type="button" class="secondary" data-edit-equipment="'+esc(r.tag)+'">Editar cadastro</button></div>').join('')||'<p class="muted">Nenhum equipamento cadastrado.</p>'}
- $('catalogSave').onclick=()=>guarded(async()=>{await readCatalog();const row={tag:normalize($('catalogTag').value),area:$('catalogArea').value.trim(),equipment:$('catalogEquipment').value.trim()};if(!row.tag||!row.area||!row.equipment)return notify('Preencha TAG, área e equipamento.');const index=equipment.findIndex(r=>normalize(r.tag)===row.tag);if(index>=0&&!confirm('Atualizar o cadastro desta TAG? Os relatórios anteriores serão preservados.'))return;if(index>=0)equipment[index]=row;else equipment.push(row);await writeCatalog();notify('Equipamento cadastrado.')});
+ $('catalogSave').onclick=()=>guarded(async()=>{await readCatalog();const row={tag:normalize($('catalogTag').value),area:$('catalogArea').value.trim(),equipment:$('catalogEquipment').value.trim()};if(!row.tag||!row.area||!row.equipment)return notify('Preencha TAG, área e equipamento.');const index=equipment.findIndex(r=>normalize(r.tag)===row.tag);if(index>=0&&!confirm('Atualizar o cadastro desta TAG? Os relatórios anteriores serão preservados.'))return;if(index>=0)equipment[index]=row;else equipment.push(row);await writeCatalog(row);notify('Equipamento cadastrado.')});
  $('catalogUseCurrent').onclick=()=>{$('catalogTag').value=$('tag').value;$('catalogArea').value=$('area').value;$('catalogEquipment').value=$('equipment').value};$('catalogSearch').oninput=drawCatalog;$('catalogList').onclick=e=>{const tag=e.target.dataset.editEquipment;if(!tag)return;const row=equipment.find(r=>r.tag===tag);$('catalogTag').value=row.tag;$('catalogArea').value=row.area;$('catalogEquipment').value=row.equipment;$('catalogTag').focus()};
  function applyEquipment(force){const row=equipment.find(r=>normalize(r.tag)===normalize($('tag').value));if(!row){if(force)notify('TAG não encontrada no cadastro.');return}const conflict=($('area').value&&$('area').value!==row.area&&!window.VistoriaAreaDefault?.isInherited())||($('equipment').value&&$('equipment').value!==row.equipment);if(conflict&&!force)return;if(conflict&&!confirm('Substituir área e equipamento pelos dados cadastrados?'))return;$('area').value=row.area||$('area').value;$('equipment').value=row.equipment;if(row.area)window.VistoriaAreaDefault?.markSpecific();save()}
  $('tag').addEventListener('change',()=>applyEquipment(false));fillButton.onclick=()=>applyEquipment(true);

@@ -19,6 +19,15 @@ export default async function handler(req,res){
  }
  return reply(200,{member});
  }
+ if(req.method==='POST'&&req.body?.action==='sync-equipment'){
+  if(member?.status!=='approved')return reply(403,{error:'Acesso à equipe não aprovado.'});
+  const {imports,operations}=req.body;
+  const clean=(row)=>{const field=(v,max)=>typeof v==='string'?v.normalize('NFC').trim().slice(0,max):'';const tag=field(row?.tag,160).toLocaleUpperCase('pt-BR').replace(/\s+/g,' '),area=field(row?.area,160),equipment=field(row?.equipment,250);if(!tag||!area||/[\x00-\x1f<>]/.test(tag+area+equipment))throw Error('Cadastro inválido.');return {tag,area,equipment};};
+  let incoming,ops;
+  try{if(!Array.isArray(imports)||imports.length>500||!Array.isArray(operations)||operations.length>100)throw Error('Lista inválida.');incoming=imports.map(clean);ops=operations.map(row=>{if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row?.id||''))throw Error('Operação inválida.');return {...clean(row),id:row.id};});}catch(e){return reply(400,{error:e.message});}
+  const equipment=await teamDb('rpc/vistoria_sync_equipment',{method:'POST',body:JSON.stringify({p_actor:identity.subject,p_imports:incoming,p_operations:ops})});
+  return reply(200,{equipment});
+ }
  if(req.method==='POST'&&req.body?.action==='sync-areas'){
   if(member?.status!=='approved')return reply(403,{error:'Acesso à equipe não aprovado.'});
   const imports=req.body.imports,operations=req.body.operations;

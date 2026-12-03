@@ -621,3 +621,9 @@ test('catálogo de áreas compartilhado recebe pastas vazias, preserva fila loca
  assert.equal(events.length,2);assert.match(source,/vistoriaQueueAreaChange\('add',name\)/);
  const api=readFileSync('api/team.mjs','utf8');assert.match(api,/rpc\/vistoria_sync_areas/);assert.match(api,/if\(member\?\.status!=='approved'\)return reply\(403/);
 });
+
+test('cadastro compartilhado de equipamentos mantém alterações explícitas e dados de TAG',()=>{
+ const src=readFileSync('field-tools.js','utf8'),api=readFileSync('api/team.mjs','utf8'),cloud=readFileSync('google-drive-sync.js','utf8');
+ assert.match(src,/window\.VistoriaEquipmentSync=/);assert.match(src,/await writeCatalog\(row\)/);assert.match(src,/for\(const \{id,\.\.\.row\} of pending\)/);
+ assert.match(api,/rpc\/vistoria_sync_equipment/);assert.match(cloud,/action:'sync-equipment'/);
+});

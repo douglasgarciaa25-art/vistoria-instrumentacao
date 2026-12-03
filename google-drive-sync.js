@@ -488,7 +488,7 @@
   }
   async function reportRequest(method='GET',id='',body=null,history=false,trash=false,version=null,part=null,downloadRevision=null,stateOnly=false){
     assertReady();
-    if(method==='POST'&&body?.document){const bytes=new TextEncoder().encode(JSON.stringify(body.document));if(bytes.length>3000000){if(bytes.length>12000000)throw Error('Relatório acima de 12 MB. Reduza as fotos.');const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Acesso não aprovado');const hash=await digest(body.document);const queueKey='vistoria-upload:'+member.google_subject+':'+id;let pending;try{pending=JSON.parse(localStorage.getItem(queueKey)||'null');}catch{}if(!pending||pending.hash!==hash||pending.revision!==body.revision||Date.now()-pending.created>86400000){pending={upload_id:crypto.randomUUID(),hash,revision:body.revision,created:Date.now()};localStorage.setItem(queueKey,JSON.stringify(pending));}const upload_id=pending.upload_id;const size=750000;const total=Math.ceil(bytes.length/size);const staged=await reportRequest('POST',id,{action:'upload-status',upload_id,revision:body.revision});const received=new Set(staged.parts||[]);for(let part=0;part<total;part++){if(received.has(part))continue;const chunk=bytes.subarray(part*size,(part+1)*size);let binary='';for(let i=0;i<chunk.length;i+=8192)binary+=String.fromCharCode(...chunk.subarray(i,i+8192));await reportRequest('POST',id,{action:'upload-part',upload_id,part,payload:btoa(binary),revision:body.revision});setTeamSyncStatus('Enviando relatório: '+(part+1)+'/'+total);}const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');const result=await reportRequest('POST',id,{action:'upload-finish',upload_id,total,revision:body.revision,sha256});localStorage.removeItem(queueKey);return result;}}
+    if(method==='POST'&&body?.document){const bytes=new TextEncoder().encode(JSON.stringify(body.document));if(bytes.length>3000000){if(bytes.length>12000000)throw Error('Relatório acima de 12 MB. Reduza as fotos.');const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Acesso não aprovado');const hash=await digest(body.document);const queueKey='vistoria-upload:'+member.google_subject+':'+id;let pending;try{pending=JSON.parse(localStorage.getItem(queueKey)||'null');}catch{}if(!pending||pending.hash!==hash||pending.revision!==body.revision||Date.now()-pending.created>86400000){pending={upload_id:crypto.randomUUID(),hash,revision:body.revision,created:Date.now()};localStorage.setItem(queueKey,JSON.stringify(pending));}const upload_id=pending.upload_id;const size=750000;const total=Math.ceil(bytes.length/size);const staged=await reportRequest('POST',id,{action:'upload-status',upload_id,revision:body.revision});const received=new Set(staged.parts||[]);for(let part=0;part<total;part++){if(received.has(part))continue;const chunk=bytes.subarray(part*size,(part+1)*size);let binary='';for(let i=0;i<chunk.length;i+=8192)binary+=String.fromCharCode(...chunk.subarray(i,i+8192));await reportRequest('POST',id,{action:'upload-part',upload_id,part,payload:btoa(binary),revision:body.revision});setTeamSyncStatus('Enviando relatório: '+(part+1)+'/'+total);}const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');const result=await reportRequest('POST',id,{action:'upload-finish',upload_id,total,revision:body.revision,sha256,...(body.deletedAt?{deletedAt:body.deletedAt}:{})});localStorage.removeItem(queueKey);return result;}}
     const r=await fetch('/api/team-reports'+(id?'?id='+encodeURIComponent(id)+(history?'&history=1':version!==null?'&version='+encodeURIComponent(version):'')+(part!==null?'&part='+part+'&revision='+encodeURIComponent(downloadRevision):'')+(stateOnly==='trash-details'?'&trash-details=1':stateOnly?'&state=1':''):(trash==='state'?'?trash-state=1':trash?'?trash=1':'')),{method,cache:'no-store',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
     const d=await r.json().catch(()=>({error:'Servidor da equipe indisponível (HTTP '+r.status+').'}));if(!r.ok||d.error)throw Object.assign(Error(d.error||'Falha na vistoria compartilhada'),{status:r.status});if(d.segmented){if(!Number.isInteger(d.total)||d.total<1||d.total>16)throw Error('Quantidade de partes inválida');const chunks=[];let length=0;for(let i=0;i<d.total;i++){const p=await reportRequest('GET',id,null,false,false,version,i,d.revision);if(p.part!==i||p.total!==d.total||p.revision!==d.revision)throw Error('Download inconsistente');const chunk=Uint8Array.from(atob(p.payload),c=>c.charCodeAt(0));chunks.push(chunk);length+=chunk.length;}const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return {...d,document:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))};}return d;
   }
@@ -585,7 +585,7 @@
         const prev=baseline[item.id];
         if(prev){const changed=await digest(item.document)!==prev.hash;states.set(item.id,changed?(navigator.onLine?'Alteração pendente':'Salva offline'):'Revisão confirmada · '+prev.revision);if(changed)pending.push(item);}
         else if(isTeamReport(item.id))states.set(item.id,'Aguardando confirmação da revisão');
-        else if(localStorage.getItem('vistoria-team-auto:'+member.google_subject)==='1'&&validate(item)&&item.document.records?.length)pending.push(item);
+        else if(validate(item)&&item.document.records?.length)pending.push(item);
       }
       if(generation!==queueGeneration)return;
       for(const card of document.querySelectorAll('.cloud-report-card[data-report-id]')){const label=card.querySelector('[data-team-sync-status]');if(label)label.textContent=states.get(card.dataset.reportId)||'Aguardando confirmação';}
@@ -847,6 +847,44 @@
    }catch(e){console.warn('Catálogo de áreas: sincronização pendente',e.message);}
    finally{areaSyncRunning=false;if(areaSyncAgain){areaSyncAgain=false;void syncSharedAreas(true);}}
   }
+  // Importação segura de lixeira antiga: nunca sobrescrever ou excluir um ID já ativo no servidor.
+  async function syncLegacyLocalTrash(member,remote,failed){
+   const token=accessToken,account=member.google_subject;
+   const active=new Set(remote.map(x=>x.report_id));
+   const rows=await idbReq(db.transaction('trash').objectStore('trash').getAll());
+   let changed=false;
+   for(const row of rows){
+    if(token!==accessToken||!validToken()||queueMember?.google_subject!==account)break;
+    if(row.teamTrash||isLocalCopy(row.id)||active.has(row.id)||isTeamReport(row.id)||!validate(row)||!row.document.records?.length||!(Date.parse(row.deletedAt)>Date.now()-30*86400000))continue;
+    try{
+     // Confirmar que o registro ainda está na lixeira; nunca transmitir uma cópia já restaurada.
+     const latest=await idbReq(db.transaction('trash').objectStore('trash').get(row.id));
+     if(!latest||JSON.stringify(latest)!==JSON.stringify(row))continue;
+     const receipt=await reportRequest('POST',row.id,{action:'import-trash',revision:0,deletedAt:row.deletedAt,document:row.document});
+     if(token!==accessToken||queueMember?.google_subject!==account)break;
+     if(!Number.isSafeInteger(receipt.revision)||receipt.revision<2)throw Error('Lixeira não confirmada.');
+     rememberTeamIds([{report_id:row.id}]);await markTeamTrash(row.id,account,receipt.revision);changed=true;
+    }catch(e){failed('Lixeira '+row.id,e);}
+   }
+   if(changed)await syncSharedTrashIndex(member);
+  }
+  let equipmentSyncRunning=false,equipmentSyncAgain=false,lastEquipmentSync=0;
+  async function syncSharedEquipment(force=false){
+   if(!validToken()||navigator.onLine===false||!window.VistoriaEquipmentSync)return;
+   if(equipmentSyncRunning){if(force)equipmentSyncAgain=true;return;}
+   if(!force&&Date.now()-lastEquipmentSync<15000)return;
+   equipmentSyncRunning=true;lastEquipmentSync=Date.now();const token=accessToken;
+   try{
+    const sent=await window.VistoriaEquipmentSync.snapshot();if(!sent)return;
+    for(let i=0;i<Math.max(1,sent.imports.length);i+=500){
+     if(token!==accessToken||!validToken())return;
+     const part={imports:sent.imports.slice(i,i+500),operations:i===0?sent.operations:[]};
+     const result=await teamRequest('POST',{action:'sync-equipment',...part});
+     if(token===accessToken&&validToken())await window.VistoriaEquipmentSync.apply(result.equipment,part);
+    }
+   }catch(e){console.warn('Cadastro de equipamentos: sincronização pendente',e.message);}
+   finally{equipmentSyncRunning=false;if(equipmentSyncAgain){equipmentSyncAgain=false;void syncSharedEquipment(true);}}
+  }
   async function syncTeam(receiveOnly=false){
     if(teamRunning||!validToken()||navigator.onLine===false)return;
     teamRunning=true;
@@ -862,10 +900,11 @@
       if(queueMember?.google_subject!==member.google_subject){++queueGeneration;if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();}
       queueMember=member;
       if(typeof syncSharedAreas==='function')void syncSharedAreas();
+      if(typeof syncSharedEquipment==='function')void syncSharedEquipment();
       let {reports:remote}=await reportRequest();
       if(accessToken!==runToken)return;
       rememberTeamIds(remote);
-      if(typeof syncSharedTrashIndex==='function'){try{await syncSharedTrashIndex(member);}catch(e){failed('Lixeira da equipe',e);}}
+      if(typeof syncSharedTrashIndex==='function'){try{await syncSharedTrashIndex(member);if(receiveOnly!==true&&typeof syncLegacyLocalTrash==='function')await syncLegacyLocalTrash(member,remote,failed);}catch(e){failed('Lixeira da equipe',e);}}
       if(accessToken!==runToken||!validToken())return;
       const key='vistoria-team-baseline:'+member.google_subject;
       const baseline=JSON.parse(localStorage.getItem(key)||'{}');
@@ -1028,10 +1067,10 @@
       // Consulta para importar PDF nunca envia alterações nem certifica a sincronização completa.
       if(receiveOnly===true&&(teamDeferred||teamConflicts))setResult('Recebimento parcial para PDF. Pendências: '+teamDeferred+'; conflitos: '+teamConflicts+'.'+(failures.length?' '+failures.slice(0,8).join(' | '):''));
       if(receiveOnly===true){await refreshHistory();return;}
-      if(localStorage.getItem('vistoria-team-auto:'+member.google_subject)==='1'){
+      { // Todas as vistorias de trabalho salvas por membros aprovados são compartilhadas.
         const remoteIds=new Set(remote.map(x=>x.report_id));
         for(const item of local){
-          if(queueMember?.google_subject!==member.google_subject||!validToken()||accessToken!==runToken||localStorage.getItem('vistoria-team-auto:'+member.google_subject)!=='1')break;
+          if(queueMember?.google_subject!==member.google_subject||!validToken()||accessToken!==runToken)break;
           if(remoteIds.has(item.id)||isTeamReport(item.id)||baseline[item.id]||!validate(item)||!item.document.records?.length)continue;
           if(!await activeMatchesSaved(item.id,await digest(item.document))){teamDeferred++;continue;}
           try{
@@ -1110,11 +1149,7 @@
   async function showReports(member,box,status){
     const section=document.createElement('section');section.className='cloud-team-reports';section.dataset.disclosureSubject=member.google_subject;const disclosureState=cloudDisclosureState(member.google_subject);disclosureState.showFinalized=typeof vistoriaShowFinalizedPreference==='function'&&vistoriaShowFinalizedPreference();box.append(section);
     const heading=document.createElement('h4');heading.textContent='Vistorias compartilhadas';section.append(heading);const hint=document.createElement('p');hint.className='cloud-subtitle';hint.textContent='As alterações salvas são enviadas automaticamente. Com internet e o aplicativo aberto, os avisos de atualização acionam a sincronização; a consulta periódica permanece como segurança, mantendo o mesmo ID.';section.append(hint);const queueDetails=document.createElement('details');queueDetails.className='cloud-disclosure cloud-queue-details';const queueTitle=document.createElement('summary');queueTitle.textContent='Envios e sincronização automática';queueDetails.append(queueTitle);section.append(queueDetails);
-    const autoKey='vistoria-team-auto:'+member.google_subject;
-    const autoLabel=document.createElement('label');autoLabel.style.cssText='display:flex;align-items:center;gap:8px';
-    const auto=document.createElement('input');auto.type='checkbox';auto.style.width='auto';auto.checked=localStorage.getItem(autoKey)==='1';
-    auto.onchange=()=>{if(auto.checked&&!confirm('Compartilhar automaticamente com a equipe aprovada as vistorias locais ainda não compartilhadas?')){auto.checked=false;return;}localStorage.setItem(autoKey,auto.checked?'1':'0');if(auto.checked)void syncTeam();};
-    autoLabel.append(auto,document.createTextNode('Compartilhar novas vistorias automaticamente'));queueDetails.append(autoLabel);
+    const autoLabel=document.createElement('p');autoLabel.textContent='✓ Compartilhamento automático de vistorias de trabalho e lixeira da equipe ativo. Cópias de segurança locais permanecem separadas.';queueDetails.append(autoLabel);
 
     const queuePanel=document.createElement('div');queuePanel.setAttribute('role','status');queueDetails.append(queuePanel);
     const refreshBackground=async()=>{if(!window.VistoriaBackground)return;const jobs=(await window.VistoriaBackground.list()).filter(j=>j.subject===member.google_subject);queuePanel.replaceChildren();for(const job of jobs){const line=document.createElement('p');line.textContent='Vistoria '+job.id.slice(0,8)+' — '+(job.state==='sent'?'Enviada':job.state==='conflict'?'Conflito: revisar antes de reenviar':'Pendente'+(job.total?' ('+(job.progress||0)+'/'+job.total+' partes)':''));queuePanel.append(line);if(job.state==='pending'){const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancelar envio pendente';cancel.onclick=async()=>{try{if(!confirm('Cancelar somente o envio? O relatório local será preservado. Um envio já iniciado pode ter sido concluído.'))return;const current=await teamRequest();if(current.member?.google_subject!==job.subject)throw Error('Conta alterada');const removed=await window.VistoriaBackground.cancel(job);status.textContent=removed?'Envio retirado da fila. Confira a revisão remota se já estava em andamento.':'Fila alterada; atualize a situação.';await refreshBackground();}catch(e){status.textContent=e.message;}};queuePanel.append(cancel);}}};
@@ -1185,7 +1220,7 @@
             try{
               if(!validToken())throw Error('Conecte a conta antes de consultar');
               const copy=await reportRequest('GET',match.report_id);
-              const copyId=crypto.randomUUID();
+              const copyId=crypto.randomUUID();rememberLocalCopy(copyId);
               await putReport({id:copyId,updated:new Date().toISOString(),document:structuredClone(copy.document)});
               status.textContent='Cópia local criada, sem modificar o relatório da equipe.';
             }catch(e){status.textContent=e.message;}finally{open.disabled=false;}
@@ -1579,6 +1614,8 @@
       }
     }
     document.addEventListener('vistoria-areas-dirty',()=>void syncSharedAreas(true));
+    document.addEventListener('vistoria-equipment-dirty',()=>void syncSharedEquipment(true));
+    setInterval(()=>{if(document.visibilityState==='visible')void syncSharedEquipment();},5000);
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void syncSharedAreas(true);});
     addEventListener('online',()=>void syncSharedAreas(true));
     setInterval(()=>{if(document.visibilityState==='visible')void syncSharedAreas();},5000);

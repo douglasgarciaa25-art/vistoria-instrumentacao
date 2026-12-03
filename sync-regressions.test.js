@@ -246,7 +246,7 @@ test('cópias locais não são confundidas com lixeira compartilhada',()=>{
  const src=file('google-drive-sync.js');
  assert.match(src,/known:isSharedTrashReport/);
  assert.match(src,/isTeamReport\(id\)&&!isLocalCopy\(id\)/);
- assert.equal((src.match(/rememberLocalCopy\(copyId\)/g)||[]).length,2);
+ assert.equal((src.match(/rememberLocalCopy\(copyId\)/g)||[]).length,3);
  assert.match(src,/copies\.delete\(item\.report_id\)/);
  assert.match(file('trash-actions.js'),/window\.VistoriaLocalTrash=\{move:moveLocal\}/);
 });
@@ -430,3 +430,17 @@ test('salvamentos consecutivos são agrupados e nenhum envio é perdido durante 
 });
 
 test('lixeira compartilhada tem consulta própria e exclusão definitiva local não remove dados da equipe',()=>{const src=file('google-drive-sync.js');assert.match(src,/trash-state=1/);assert.match(src,/await syncSharedTrashIndex\(member\)/);assert.match(src,/await markTeamTrash\(row.id,account,item.revision\)/);assert.match(file('trash-actions.js'),/!r.teamTrash&&!window.VistoriaTeamTrash\?\.known\(r.id\)/);assert.match(file('enhancements.js'),/Sincronizar lixeiras/);});
+
+test('sincronização automática da equipe inclui lixeira legada sem recriar nem excluir registros ativos',async()=>{
+ const src=readFileSync('google-drive-sync.js','utf8');
+ const fn=src.slice(src.indexOf('  async function syncLegacyLocalTrash('),src.indexOf('  let equipmentSyncRunning='));
+ const row=(id,extra={})=>({id,document:{records:[{}]},deletedAt:new Date().toISOString(),...extra});
+ const rows=[row('new'),row('active'),row('private'),row('old',{deletedAt:'2020-01-01'}),row('shared',{teamTrash:true}),row('empty',{document:{records:[]}})];
+ const calls=[],marks=[],errors=[];let refreshed=0;
+ const ctx={accessToken:'token',validToken:()=>true,queueMember:{google_subject:'member'},db:{transaction:()=>({objectStore:()=>({getAll:()=>rows,get:id=>rows.find(r=>r.id===id)})})},idbReq:async v=>v,isLocalCopy:id=>id==='private',isTeamReport:()=>false,validate:()=>true,reportRequest:async(method,id,body)=>{calls.push({method,id,body});return {revision:2};},rememberTeamIds(){},markTeamTrash:async(...args)=>marks.push(args),syncSharedTrashIndex:async()=>{refreshed++},Date,Number,JSON,Set};
+ vm.runInNewContext(fn,ctx);
+ await ctx.syncLegacyLocalTrash({google_subject:'member'},[{report_id:'active'}],(...a)=>errors.push(a));
+ assert.equal(calls.length,1);assert.equal(calls[0].id,'new');assert.equal(calls[0].body.action,'import-trash');assert.equal(calls[0].body.deletedAt,rows[0].deletedAt);assert.equal(marks.length,1);assert.equal(refreshed,1);assert.equal(errors.length,0);
+ const api=readFileSync('api/team-reports.mjs','utf8');assert.match(api,/rpc\/vistoria_import_deleted_report/);assert.match(api,/!importingTrash&&!old&&revision===1/);
+ assert.match(src,/Compartilhamento automático de vistorias de trabalho e lixeira da equipe ativo/);
+});
