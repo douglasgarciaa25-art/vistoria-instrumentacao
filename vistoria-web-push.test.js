@@ -44,9 +44,9 @@ test('toque com edição aberta mantém a janela e envia a identificação',asyn
 
 test('HH confirmado usa o ícone existente, omite dados sensíveis e abre apontamento',async()=>{
  const f=fixture(),jobId='12345678-1234-1234-1234-123456789abc';
- await f.fire('push',{data:{json:()=>({kind:'hours-confirmed',jobId,technician:'SEGREDO',os:'SEGREDO'})}});
+ await f.fire('push',{data:{json:()=>({kind:'hours-confirmed',jobId,technician:'Técnico Exemplo',os:'SEGREDO'})}});
  assert.equal(f.shown.length,1);
- assert.equal(f.shown[0].tag,'vistoria-hours-'+jobId);assert.equal(f.shown[0].icon,'/vistoria-notification-icon-v2.png');assert.equal(f.shown[0].badge,'/vistoria-notification-badge-v2.png');
+ assert.match(f.shown[0].body,/Técnico Exemplo/);assert.equal(f.shown[0].tag,'vistoria-hours-'+jobId);assert.equal(f.shown[0].icon,'/vistoria-notification-icon-v2.png');assert.equal(f.shown[0].badge,'/vistoria-notification-badge-v2.png');
  assert.equal(f.shown[0].icon,'/vistoria-notification-icon.png');
  assert.equal(f.shown[0].badge,f.shown[0].icon);
  assert.ok(!JSON.stringify(f.shown).includes('SEGREDO'));
@@ -69,3 +69,5 @@ test('fila HH exige transição pending para synced e não notifica edição ou 
 });
 
 test('HH com janela aberta oferece acesso ao apontamento sem navegar sobre rascunho',async()=>{const messages=[];const f=fixture([{url:'https://vistoria-instrumentacao.vercel.app/',postMessage:m=>messages.push(m),focus:async()=>{}}]);await f.fire('notificationclick',{notification:{tag:'vistoria-hours-12345678-1234-1234-1234-123456789abc',close(){}}});assert.equal(messages[0].type,'VISTORIA_HOURS_NOTIFICATION_OPEN');assert.equal(f.opened.length,0);});
+
+test('descrição de nova vistoria identifica o técnico quando fornecido, sem divulgar OS ou tag',async()=>{const f=fixture();await f.fire('push',{data:{json:()=>({kind:'vistoria-created',reportId:'qa-3',technician:'Técnico Exemplo',os:'SEGREDO',tag:'SEGREDO'})}});assert.match(f.shown[0].body,/Técnico Exemplo compartilhou/);assert.ok(!JSON.stringify(f.shown).includes('SEGREDO'));});
