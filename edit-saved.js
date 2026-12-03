@@ -37,7 +37,11 @@
  const normalize=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
  let choices=new Map();
  const keyFor=(reportId,point,index)=>JSON.stringify([reportId,point.pointId||'',index]);
+ function isWeeklyReport(context,reportId){return Boolean(context&&reportId&&context.reportId===reportId);}
  function refreshPicker(){
+  if(isWeeklyReport(weeklyVistoriaReturn,activeReportId)){
+   picker.hidden=true;setMenu(false,false);choices.clear();select.replaceChildren();options.replaceChildren();search.value='';return;
+  }
   const current={id:activeReportId,document:{meta:Object.fromEntries(metaKeys.map(k=>[k,$(k).value])),records}};
   const sources=[...(activeReportId?[current]:[]),...historyItems.filter(row=>row.id!==activeReportId)];
   picker.hidden=!sources.some(row=>row.document?.records?.length);
@@ -97,6 +101,7 @@
   else list[Math.max(0,Math.min(list.length-1,i+(event.key==='ArrowDown'?1:-1)))].focus();
  });
  select.onchange=()=>{
+  if(isWeeklyReport(weeklyVistoriaReturn,activeReportId))return;
   const target=choices.get(select.value);if(!target)return;
   const locate=list=>target.pointId?list.findIndex(p=>p.pointId===target.pointId):list.findIndex((p,i)=>i===target.index&&p.tag===target.tag&&p.area===target.area);
   if(target.reportId===activeReportId){const i=locate(records);if(i<0){refreshPicker();return notify('Ponto não encontrado. Atualize a seleção.');}openPoint(i);return;}
@@ -120,6 +125,7 @@
   if(!pending&&records.length)openPoint(0);
   refreshPicker();
  };
+ window.VistoriaRefreshSavedPointPicker=refreshPicker;
  document.addEventListener('vistoria-history-refreshed',refreshPicker);
  refreshPicker();
 })();
