@@ -143,27 +143,46 @@
     });
     const location=start.headers.get('Location');
     if(!location)throw Error('Drive não retornou a URL para envio de arquivo grande.');
-    // Google requires 256-KiB multiples for non-final chunks.
-    const chunkSize=4*1024*1024;
-    let offset=0;
+    // Reuse this upload session after transient errors; never guess which bytes arrived.
+    // Keep Google's signed session URL only in memory.
+    const token=accessToken,chunkSize=4*1024*1024;
+    let offset=0,retries=0,probe=false;
+    const sessionOK=()=>{assertReady();if(token!==accessToken)throw Error('Conta Google alterada durante envio');};
+    const readOffset=(response,maximum)=>{
+      const header=response.headers.get('Range');
+      if(!header)return 0;
+      const match=/^bytes=0-(\d+)$/.exec(header);
+      const next=match?Number(match[1])+1:NaN;
+      if(!Number.isSafeInteger(next)||next<=0||next>maximum||next>blob.size)throw Error('Recibo de bytes do Drive inválido.');
+      return next;
+    };
     while(offset<blob.size){
-      assertReady();
+      sessionOK();
       const end=Math.min(offset+chunkSize,blob.size)-1;
-      const response=await fetch(location,{
-        method:'PUT',signal:AbortSignal.timeout(60000),
-        headers:{'Authorization':'Bearer '+accessToken,'Content-Type':mimeType,'Content-Range':`bytes ${offset}-${end}/${blob.size}`},
-        body:blob.slice(offset,end+1)
-      });
+      let response;
+      try{
+        response=await fetch(location,{
+          method:'PUT',signal:AbortSignal.timeout(60000),
+          headers:{'Authorization':'Bearer '+token,'Content-Type':mimeType,'Content-Range':probe?'bytes */'+blob.size:`bytes ${offset}-${end}/${blob.size}`},
+          body:probe?new Blob([]):blob.slice(offset,end+1)
+        });
+      }catch(e){
+        sessionOK();if(++retries>3)throw Error('Envio do Drive interrompido. Dados preservados para nova tentativa.');
+        probe=true;continue;
+      }
+      sessionOK();
+      if(response.ok){const receipt=await response.json();if(!receipt?.id)throw Error('Recibo final do Drive inválido.');return receipt;}
       if(response.status===308){
-        const ack=response.headers.get('Range');
-        const match=/^bytes=0-(\d+)$/.exec(ack||'');
-        const next=match?Number(match[1])+1:0;
-        if(!Number.isSafeInteger(next)||next<=offset||next>end+1)throw Error('Drive não confirmou o avanço do envio; dados preservados.');
-        offset=next;
-      }else if(response.ok){return response.json();}
-      else throw Error('Envio grande interrompido (HTTP '+response.status+'). Reabra e sincronize para tentar novamente.');
+        const next=readOffset(response,probe?blob.size:end+1);
+        if(next>offset){offset=next;retries=0;}
+        else if(++retries>3)throw Error('Drive não confirmou avanço do envio. Dados preservados.');
+        else if(probe&&next<offset)throw Error('Drive retornou uma confirmação anterior; nova tentativa necessária.');
+        probe=false;continue;
+      }
+      if([408,429,500,502,503,504].includes(response.status)&&++retries<=3){probe=true;continue;}
+      throw Error('Envio grande interrompido (HTTP '+response.status+'). Dados preservados.');
     }
-    throw Error('Google Drive não confirmou o envio do arquivo.');
+    throw Error('Google Drive não confirmou o recibo final do arquivo.');
   }
   async function createData(name, content, mimeType, parent, appProperties={}) {
     const boundary='vistoria_'+crypto.randomUUID().replace(/-/g,'');
@@ -1499,6 +1518,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
+  const SYNC_DIAGNOSTIC_VERSION='v206';
   const frontServices=['Google / conexão automática','Vistorias e lixeira','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
@@ -1509,9 +1529,10 @@
   function markFrontStage(index,state){frontStages[index]={name:frontServices[index],state};paintFrontSyncAlert();}
   function resetFrontStages(){frontStages=frontServices.map(name=>({name,state:'waiting'}));}
   function lastFrontConfirmation(){try{const n=Number(localStorage.getItem('vistoria-last-sync:'+queueMember?.google_subject));return Number.isFinite(n)&&n>0?n:0;}catch{return 0;}}
-  function frontDiagnosticsHtml(id){return '<details id="'+id+'" class="cloud-disclosure sync-diagnostics"><summary>Detalhes da sincronização</summary><p data-sync-last class="muted"></p><progress data-sync-progress max="6" value="0" aria-label="Etapas verificadas"></progress><p data-sync-progress-label class="muted"></p><div data-sync-stages></div></details>';}
+  function frontDiagnosticsHtml(id){return '<details id="'+id+'" class="cloud-disclosure sync-diagnostics"><summary>Detalhes da sincronização</summary><p data-sync-last class="muted"></p><p data-sync-version class="muted"></p><progress data-sync-progress max="6" value="0" aria-label="Etapas verificadas"></progress><p data-sync-progress-label class="muted"></p><div data-sync-stages></div></details>';}
   function paintFrontDiagnostics(){
    for(const id of ['front-sync-diagnostics','gdrive-sync-diagnostics']){const el=$(id);if(!el)continue;const last=lastFrontConfirmation();el.querySelector('[data-sync-last]').textContent=last?'Última sincronização completa: '+new Date(last).toLocaleString('pt-BR'):'Sem confirmação completa neste aparelho.';
+    const versionLine=el.querySelector('[data-sync-version]');if(versionLine){let verifiedVersion='';try{if(queueMember?.google_subject)verifiedVersion=localStorage.getItem('vistoria-sync-version:'+queueMember.google_subject)||'';}catch{}versionLine.textContent=verifiedVersion===SYNC_DIAGNOSTIC_VERSION?'Verificação desta versão concluída.':'Verificação automática desta versão aguardando confirmação completa.';}
     const done=frontStages.filter(x=>x.state==='ok').length;el.querySelector('[data-sync-progress]').value=done;el.querySelector('[data-sync-progress-label]').textContent=done+' de '+frontStages.length+' serviços confirmados';
     const host=el.querySelector('[data-sync-stages]');host.replaceChildren();for(const stage of frontStages){const line=document.createElement('p');line.className='sync-stage';line.dataset.state=stage.state;line.textContent=({ok:'✓ Confirmado',running:'Verificando',pending:'Pendente',waiting:'A verificar'}[stage.state]||'A verificar')+' — '+stage.name;host.append(line);}
    }
@@ -1530,7 +1551,7 @@
    const wasFailing=frontFailureGate.status().count>0;
    if(fullSyncState!=='confirmed')appendSyncJournal(wasFailing?'recovered':'confirmed');
    fullSyncState='confirmed';fullSyncAt=Math.min(Date.now(),frontOtherConfirmation?.at??Date.now());fullSyncDetail='';frontFailureGate.reset();frontStages=frontServices.map(name=>({name,state:'ok'}));
-   try{if(queueMember?.google_subject)localStorage.setItem('vistoria-last-sync:'+queueMember.google_subject,String(fullSyncAt));}catch{}
+   try{if(queueMember?.google_subject){localStorage.setItem('vistoria-last-sync:'+queueMember.google_subject,String(fullSyncAt));localStorage.setItem('vistoria-sync-version:'+queueMember.google_subject,SYNC_DIAGNOSTIC_VERSION);}}catch{}
    if(navigator.serviceWorker)void navigator.serviceWorker.getRegistration().then(async reg=>{for(const notice of await reg?.getNotifications({tag:'vistoria-sync-pending'})||[])notice.close();}).catch(()=>{});
   }
   function invalidateFullSync(){
