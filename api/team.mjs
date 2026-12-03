@@ -1,10 +1,10 @@
 import {googleIdentity,memberFor,teamDb} from '../team-auth.mjs';
-export function summarizeSyncDevices(devices,now=Date.now()){
+export function summarizeSyncDevices(devices,now=Date.now(),includeCounts=false){
  const times=devices.map(d=>Date.parse(d.checked_at)).filter(Number.isFinite);
  const latest=times.length?new Date(Math.max(...times)).toISOString():null;
  const hasIssues=d=>['pending','failures','conflicts','missing'].some(k=>Number(d[k])>0);
  const recent=d=>Number.isFinite(Date.parse(d.checked_at))&&now-Date.parse(d.checked_at)<=300000;
- const entries=devices.map((d,index)=>({name:'Aparelho '+(index+1),checked_at:d.checked_at||null,state:!recent(d)?'stale':hasIssues(d)?'pending':'confirmed',last_pending:hasIssues(d)}));
+ const entries=devices.map((d,index)=>({name:'Aparelho '+(index+1),checked_at:d.checked_at||null,state:!recent(d)?'stale':hasIssues(d)?'pending':'confirmed',last_pending:hasIssues(d),...(includeCounts?{counts:Object.fromEntries(['pending','failures','conflicts','missing'].map(k=>[k,Math.max(0,Number(d[k])||0)]))}:{})}));
  const current=devices.filter(recent);
  const oldIssues=devices.some(d=>!recent(d)&&hasIssues(d));
  return {state:!latest?'unconfirmed':current.some(hasIssues)?'pending':devices.some(d=>!recent(d))?'stale':'confirmed',checked_at:latest,devices:entries,old_pending:oldIssues};
@@ -43,7 +43,7 @@ export default async function handler(req,res){
    teamDb('vistoria_sync_health?select=actor_subject,checked_at,pending,failures,conflicts,missing&order=checked_at.desc'),
    teamDb('vistoria_user_invites?claimed_at=is.null&revoked_at=is.null&select=technician_name')
   ]);
-  return reply(200,{members:[...members.map(m=>({name:m.technician_name||'Técnico sem nome',...summarizeSyncDevices(health.filter(h=>h.actor_subject===m.google_subject))})),...invites.map(m=>({name:m.technician_name||'Técnico sem nome',state:'invited',checked_at:null}))]});
+  return reply(200,{members:[...members.map(m=>({name:m.technician_name||'Técnico sem nome',...summarizeSyncDevices(health.filter(h=>h.actor_subject===m.google_subject),Date.now(),member.role==='admin')})),...invites.map(m=>({name:m.technician_name||'Técnico sem nome',state:'invited',checked_at:null}))]});
  }
  if(req.method==='GET'&&req.query?.health==='1'){
   if(member?.status!=='approved'||member.role!=='admin')return reply(403,{error:'Acesso administrativo necessário.'});
