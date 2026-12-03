@@ -1484,7 +1484,7 @@
    if(navigator.serviceWorker)void navigator.serviceWorker.getRegistration().then(async reg=>{for(const notice of await reg?.getNotifications({tag:'vistoria-sync-pending'})||[])notice.close();}).catch(()=>{});
   }
   function noteFrontFailure(detail,visit=frontVisit){
-   if(visit!==frontVisit||document.visibilityState!=='visible')return;
+   if(visit!==frontVisit||document.visibilityState!=='visible'||navigator.onLine===false||!validToken())return;
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
@@ -1509,19 +1509,20 @@
   function paintFrontSyncAlert(){
    const panel=$('front-sync-alert'),mark=$('front-sync-mark'),button=$('front-sync-now');
    const verified=fullSyncState==='confirmed'&&validToken()&&navigator.onLine!==false&&Date.now()-fullSyncAt<=300000;
-   const diagnosis=frontFailureGate.status(),ok=verified||!diagnosis.alert;
+   const connected=navigator.onLine!==false&&validToken();
+   const diagnosis=frontFailureGate.status(),ok=verified||!diagnosis.alert||!connected||document.visibilityState!=='visible';
    if(panel)panel.hidden=ok;if(mark)mark.hidden=ok;
-   const cloudStatus=$('gdrive-front-check');if(cloudStatus){cloudStatus.textContent=verified?'Sincronização confirmada neste aparelho.':fullSyncRunning?'Verificação em andamento…':diagnosis.alert?'Pendência confirmada após '+diagnosis.count+' tentativas sem sucesso.':diagnosis.count?'Nova tentativa automática em até 30 segundos. ('+diagnosis.count+' verificação(ões) sem sucesso)':'Verificando a sincronização; aguarde a confirmação.';}
+   const cloudStatus=$('gdrive-front-check');if(cloudStatus){cloudStatus.textContent=verified?'Sincronização confirmada neste aparelho.':navigator.onLine===false?'Offline — dados preservados, aguardando internet.':!validToken()?'Aguardando conexão com Google.':fullSyncRunning?'Verificação em andamento…':diagnosis.alert?'Pendência confirmada após '+diagnosis.count+' tentativas sem sucesso.':diagnosis.count?'Nova tentativa automática em até 30 segundos. ('+diagnosis.count+' verificação(ões) sem sucesso)':'Verificando a sincronização; aguarde a confirmação.';}
    if(button){button.disabled=fullSyncRunning||frontPermissionBusy;button.textContent=fullSyncRunning||frontPermissionBusy?'Sincronizando…':'Sincronizar agora';}
    const message=$('front-sync-message');if(message)message.textContent=fullSyncRunning?'Verificando Google, equipe e apontamentos…':navigator.onLine===false?'Sem internet. Seus dados permanecem salvos no aparelho.':!validToken()?'Conecte ou restaure sua conta Google para sincronizar.':(fullSyncDetail||'Confira a sincronização de todos os serviços neste aparelho.')+(diagnosis.alert?' Verificações sem sucesso: '+diagnosis.count+'.':'');
   }
   async function notifyOwnSyncPending(){
-   if(document.visibilityState!=='visible'||!frontFailureGate.status().notice||!queueMember||!window.VistoriaWorkHours?.inHours()||!('Notification' in window)||Notification.permission!=='granted'||!navigator.serviceWorker)return;
+   if(document.visibilityState!=='visible'||navigator.onLine===false||!validToken()||!frontFailureGate.status().notice||!queueMember||!window.VistoriaWorkHours?.inHours()||!('Notification' in window)||Notification.permission!=='granted'||!navigator.serviceWorker)return;
    const key='vistoria-sync-reminder:'+queueMember.google_subject;
    try{
     if(Date.now()-Number(localStorage.getItem(key)||0)<3600000)return;
     const visit=frontVisit,reg=await navigator.serviceWorker.getRegistration();
-    if(!reg||visit!==frontVisit||document.visibilityState!=='visible'||fullSyncState==='confirmed'||!frontFailureGate.status().notice)return;
+    if(!reg||visit!==frontVisit||document.visibilityState!=='visible'||navigator.onLine===false||!validToken()||fullSyncState==='confirmed'||!frontFailureGate.status().notice)return;
     localStorage.setItem(key,String(Date.now()));
     await reg.showNotification('Sincronização pendente',{body:'Confira a conexão e as alterações pendentes no Vistoria Técnica.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-sync-pending',renotify:false});
    }catch{}
@@ -1620,7 +1621,7 @@
   async function synchronizeEverything(interactive=false){
    if(fullSyncRunning)return;
    const visit=frontVisit;
-   if(navigator.onLine===false){noteFrontFailure('Sem internet. Seus dados continuam salvos.',visit);return;}
+   if(navigator.onLine===false){frontFailureGate.reset();paintFrontSyncAlert();return;}
    if(!validToken()){
     if(!interactive)return;
     fullSyncRequested=true;
@@ -1672,13 +1673,14 @@
    frontCheckRunning=true;lastFrontCheck=t;
    const generation=sessionGeneration,visit=frontVisit;
    try{
-    if(navigator.onLine===false){noteFrontFailure('Sem internet. Seus dados continuam salvos.',visit);return;}
+    if(navigator.onLine===false){frontFailureGate.reset();return;}
     if(!validToken()){
+     frontFailureGate.reset();
      if(sessionWanted()&&!sessionNeedsConsent)await restoreSession();
      if(generation!==sessionGeneration||visit!==frontVisit||document.visibilityState!=='visible')return;
      if(!validToken()){
       if(sessionCheck||connecting)return;
-      noteFrontFailure(sessionNeedsConsent||!sessionWanted()?'Autorize ou reconecte sua conta Google.':'Conexão Google temporariamente indisponível.',visit);
+      fullSyncDetail=sessionNeedsConsent||!sessionWanted()?'Autorize ou reconecte sua conta Google.':'Conexão Google temporariamente indisponível.';
       return;
      }
     }
@@ -1941,8 +1943,8 @@
     addEventListener('online',()=>void syncSharedAreas(true));
     setInterval(()=>{if(document.visibilityState==='visible')void syncSharedAreas();},5000);
     addEventListener('online',resume);
-    addEventListener('online',()=>{if(validToken())void synchronizeEverything(false);});
-    addEventListener('offline',()=>{invalidateFullSync();stopTeamLive();if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
+    addEventListener('online',()=>{resetFrontVisit();void checkFrontSync();});
+    addEventListener('offline',()=>{resetFrontVisit();invalidateFullSync();stopTeamLive();if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-saved',()=>{if(queueMember){void showPendingQueue(queueMember);void queueOfflineEdits().catch(()=>{});}});
     document.addEventListener('vistoria-history-refreshed',()=>{if(queueMember)void showPendingQueue(queueMember);});
     document.addEventListener('visibilitychange',()=>{resetFrontVisit();if(document.visibilityState==='visible'){resume();void connectTeamLive();void checkFrontSync();}else{stopTeamLive();if(queueMember&&persistentSessionConfirmed){const member=queueMember;void (async()=>{if(typeof persistQueue!=='undefined')await persistQueue;if(queueMember?.google_subject!==member.google_subject)return;await queueOfflineEdits(true);await armBackgroundSync(member);})().catch(()=>{});}}});
