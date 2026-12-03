@@ -1465,6 +1465,17 @@
    if(button){button.disabled=fullSyncRunning;button.textContent=fullSyncRunning?'Sincronizando…':'Sincronizar agora';}
    const message=$('front-sync-message');if(message)message.textContent=fullSyncRunning?'Verificando Google, equipe e apontamentos…':navigator.onLine===false?'Sem internet. Seus dados permanecem salvos no aparelho.':!validToken()?'Conecte ou restaure sua conta Google para sincronizar.':fullSyncDetail||'Confira a sincronização de todos os serviços neste aparelho.';
   }
+  async function notifyOwnSyncPending(){
+   if(!queueMember||!window.VistoriaWorkHours?.inHours()||!('Notification' in window)||Notification.permission!=='granted'||!navigator.serviceWorker)return;
+   const key='vistoria-sync-reminder:'+queueMember.google_subject;
+   try{
+    if(Date.now()-Number(localStorage.getItem(key)||0)<3600000)return;
+    const reg=await navigator.serviceWorker.getRegistration();
+    if(!reg||fullSyncState==='confirmed')return;
+    localStorage.setItem(key,String(Date.now()));
+    await reg.showNotification('Sincronização pendente',{body:'Confira a conexão e as alterações pendentes no Vistoria Técnica.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-sync-pending',renotify:false});
+   }catch{}
+  }
   function setupFrontSyncAlert(){
    const host=$('view-home'),nav=document.querySelector('[data-view="cloud"]');
    if(host&&!$('front-sync-alert')){
@@ -1507,8 +1518,9 @@
     if(token!==accessToken||epoch!==fullSyncEpoch||!validToken())throw Error('Houve novas alterações. A confirmação será atualizada.');
     if(missing.length)throw Error('Aguardando: '+missing.join(', ')+'.');
     fullSyncState='confirmed';fullSyncAt=Date.now();
+    if(navigator.serviceWorker)void navigator.serviceWorker.getRegistration().then(async reg=>{for(const notice of await reg?.getNotifications({tag:'vistoria-sync-pending'})||[])notice.close();}).catch(()=>{});
     if(interactive)notify('Sincronização confirmada neste aparelho.');
-   }catch(e){fullSyncState='pending';fullSyncDetail=e.message||'Sincronização não confirmada.';}
+   }catch(e){fullSyncState='pending';fullSyncDetail=e.message||'Sincronização não confirmada.';void notifyOwnSyncPending();}
    finally{fullSyncRunning=false;paintFrontSyncAlert();if(interactive&&validToken())void showTeam();}
   }
   function createTeamSyncSummary(host){
