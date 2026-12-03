@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v172-hours-push-badge';
+const CACHE='vistoria-shell-v172-notification-description';
 importScripts('/background-sync.js');
 const FILES=['/weekly-v2-core.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -41,11 +41,12 @@ self.addEventListener('sync',event=>{if(event.tag==='vistoria-background')event.
 self.addEventListener('push',event=>{
  event.waitUntil((async()=>{
   let payload;try{payload=event.data?.json();}catch{return;}
+  const technician=typeof payload?.technician==='string'?payload.technician.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,80):'';
   if(payload?.kind==='hours-confirmed'){
    const id=String(payload.jobId||'');
    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))return;
    await self.registration.showNotification('Novo apontamento de horas',{
-    body:'Horas lançadas e confirmadas na planilha. Consulte o apontamento.',
+    body:technician?'Horas de '+technician+' confirmadas na planilha. Toque para consultar.':'Horas lançadas e confirmadas na planilha. Toque para consultar.',
     icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',
     tag:'vistoria-hours-'+id,renotify:false
    });
@@ -56,7 +57,7 @@ self.addEventListener('push',event=>{
   const id=String(payload.reportId||'');
   if(!test&&!/^[a-zA-Z0-9_-]{1,100}$/.test(id))return;
   await self.registration.showNotification(test?'Vistoria Técnica • Teste':'Nova vistoria na equipe',{
-   body:test?'Notificação de teste recebida.':'Uma nova vistoria foi compartilhada. Toque para consultar.',
+   body:test?'Notificação de teste recebida com sucesso.':technician?technician+' compartilhou uma nova vistoria. Toque para consultar.':'Uma nova vistoria foi compartilhada. Toque para consultar.',
    icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',
    tag:test?'vistoria-push-test':'vistoria-new-'+id,renotify:false,
    data:{reportId:test?null:id}
