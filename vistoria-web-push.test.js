@@ -86,3 +86,12 @@ test('estado azul das notificações depende de permissão e inscrição da cont
  ctx.Notification.permission='granted';fail=true;await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(testNotice.disabled,true);
  const api=readFileSync(new URL('./api/team-push.mjs',import.meta.url),'utf8');assert.match(api,/owner_subject=eq\./);assert.match(api,/req.body\?\.action==='status'/);assert.match(api,/row.subscription\?\.keys\?\.auth===sub.keys.auth/);
 });
+
+
+test('aviso pessoal de sincronização abre início sem substituir vistoria',async()=>{
+ const f=fixture();await f.fire('notificationclick',{notification:{tag:'vistoria-sync-pending',close(){}}});
+ assert.deepEqual(f.opened,['/?sync=1']);
+ const messages=[];const opened=fixture([{url:'https://vistoria-instrumentacao.vercel.app/',postMessage:m=>messages.push(m),focus:async()=>{}}]);
+ await opened.fire('notificationclick',{notification:{tag:'vistoria-sync-pending',close(){}}});
+ assert.equal(messages[0].type,'VISTORIA_SYNC_NOTIFICATION_OPEN');assert.equal(opened.opened.length,0);
+});
