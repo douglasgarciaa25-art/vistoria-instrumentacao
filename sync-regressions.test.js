@@ -497,7 +497,7 @@ test('resumo da nuvem distingue confirmações, pendências e aparelhos sem diag
 test('alerta frontal exige confirmação de todos os serviços e preserva pendências',async()=>{
  const cloud=file('google-drive-sync.js'),api=file('api/weekly-v2.mjs'),sw=file('sw.js');
  assert.match(cloud,/function synchronizeEverything\(interactive=false\)/);
- assert.match(cloud,/const areas=await syncSharedAreas\(true\),equipment=await syncSharedEquipment\(true\)/);
+ assert.match(cloud,/const areas=await syncSharedAreas\(true\)/);assert.match(cloud,/const equipment=await syncSharedEquipment\(true\)/);
  assert.match(cloud,/const drive=await sync\(\)/);
  assert.match(cloud,/action:'sync-own-status',retry:interactive/);
  assert.match(cloud,/if\(missing.length\)throw Error/);
@@ -617,7 +617,7 @@ test('retorno ao aplicativo reinicia tolerância e ignora falhas concluídas de 
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
  const block=src.slice(src.indexOf('  const FRONT_RETRY_MS='),src.indexOf('  let frontTeamOutcome='));
  let clock=0;
- const context={Date:{now:()=>clock},navigator:{onLine:true},validToken:()=>true,document:{visibilityState:'visible'},fullSyncState:'pending',fullSyncDetail:'',paintFrontSyncAlert(){}};
+ const context={Date:{now:()=>clock},navigator:{onLine:true},validToken:()=>true,document:{visibilityState:'visible'},fullSyncState:'pending',fullSyncDetail:'',paintFrontSyncAlert(){},resetFrontStages(){}};
  vm.createContext(context);vm.runInContext(block,context);
  const exec=code=>vm.runInContext(code,context);
  exec("noteFrontFailure('offline')");clock=60000;exec("noteFrontFailure('offline')");clock=120000;exec("noteFrontFailure('offline')");
@@ -642,6 +642,30 @@ test('diagnóstico integral não confirma registros incompatíveis nem operaçõ
  assert.match(drive,/if \(!validate\(row\)\)\{invalid\+\+;continue;\}/);
  assert.match(drive,/hadErrors=conflicts>0\|\|invalid>0/);
  assert.match(src,/vistoriaAreaSyncSnapshot\(\).operations.length\)throw Error/);
- assert.match(src,/if\(!await waitIdle\(\)\|\|historyBusy\|\|busy\)return;\s*enabled=true;const drive=await sync\(\)/);
+ assert.match(src,/if\(!await waitIdle\(\)\|\|historyBusy\|\|busy\)return;\s*markFrontStage\(4,'running'\);enabled=true;const drive=await sync\(\)/);
  assert.match(src,/if\(!fullSyncRunning&&!teamRunning&&teamSyncTimer===null/);
+});
+
+test('aparelhos sem comunicação recente preservam histórico de pendências sem acusar falha atual',async()=>{
+ const {summarizeSyncDevices}=await import('./api/team.mjs');
+ const now=Date.parse('2026-12-03T20:00:00Z');
+ const current={checked_at:'2026-12-03T19:59:00Z',pending:0,failures:0,conflicts:0,missing:0};
+ const old={...current,checked_at:'2026-12-03T19:00:00Z',conflicts:2};
+ const result=summarizeSyncDevices([current,old],now);
+ assert.equal(result.state,'stale');assert.equal(result.old_pending,true);
+ assert.equal(result.devices[0].state,'confirmed');assert.equal(result.devices[1].state,'stale');assert.equal(result.devices[1].last_pending,true);
+ assert.equal(summarizeSyncDevices([old,{...current,conflicts:1}],now).state,'pending');
+ assert.doesNotMatch(JSON.stringify(result),/device_id|actor_subject/);
+});
+test('diagnóstico tem progresso por confirmação e limites de rede sem desbloqueio artificial',()=>{
+ const src=file('google-drive-sync.js');
+ assert.match(src,/frontStages.filter\(x=>x.state==='ok'\).length/);
+ assert.match(src,/vistoria-last-sync:/);
+ assert.match(src,/signal:opts.signal\|\|AbortSignal.timeout\(60000\)/);
+ assert.match(src,/signal:AbortSignal.timeout\(45000\)/);
+ assert.match(src,/signal:AbortSignal.timeout\(120000\)/);
+ assert.match(src,/markFrontStage\(5,weeklyOk\?'ok':'pending'\)/);
+ assert.match(src,/frontStages.map\(x=>x.state==='running'\?\{...x,state:'pending'\}/);
+ assert.match(file('pwa.js'),/home\?\.hidden===false&&\(!hours\|\|hours.hidden===true\)/);
+ assert.match(file('pwa.js'),/!window.VistoriaGoogleDrive.isSyncBusy\(\)/);
 });
