@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import '../weekly-v2-core.js';
 import fastSyncHandler from './weekly-fast-sync.mjs';
-import {runHoursImmediate,moveWeeklyOrderDay,markWeeklyNotExecuted,justifyWeeklyDifference} from '../weekly-fast-sync.mjs';
+import {runHoursImmediate,moveWeeklyOrderDay,markWeeklyNotExecuted,justifyWeeklyDifference,googleAdapter,nativeManager} from '../weekly-fast-sync.mjs';
 import {runRosterImmediate,pairedRosterTargets} from '../weekly-roster-server.mjs';
 import {drainHoursPush} from '../vistoria-push-server.mjs';
 async function syncHoursAndNotify(id,options){const result=await runHoursImmediate(id,options);if(result.state==='synced'){try{await drainHoursPush(id,{db:options.db});}catch{/* Notification failure never changes confirmed HH. */}}return result;}
@@ -14,7 +14,23 @@ const eq=v=>encodeURIComponent(String(v));
 export const currentProgrammingWeek=(now=new Date())=>C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now));
 const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 async function pageAll(db,path){const out=[];for(let i=0;i<20;i++){const page=await db(path+'&limit=500&offset='+(i*500));if(!Array.isArray(page))throw Error('Resposta inválida');out.push(...page);if(page.length<500)return out;}throw Error('Semana acima do limite de consulta');}
-export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay,notExecuted=markWeeklyNotExecuted,justifyDifference=justifyWeeklyDifference}={}){
+export async function readLiveManager(unit,tools=googleAdapter()){
+ const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',name='Programadas Instrumentação '+unit;
+ if(!['BV','DW'].includes(unit))throw Error('Área inválida.');
+ const metadata=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
+ const sheet=metadata.sheets?.find(s=>s.properties?.title===name)?.properties;
+ const columns=sheet?.gridProperties?.columnCount;
+ if(!Number.isInteger(columns)||columns<10||columns>200)throw Error('Estrutura do painel indisponível.');
+ let col='',n=columns;while(n){n--;col=String.fromCharCode(65+n%26)+col;n=Math.floor(n/26);}
+ const {values}=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A1:'+col+'35'})).result;
+ const header=values?.[1]||[],total=header.findIndex((v,i)=>i>=6&&String(v??'').trim()==='Total');
+ if(total<=6||(total-6)%3)throw Error('Colunas de HH não confirmadas.');
+ const manager=await nativeManager(tools,spreadsheet_id,name,values,total);
+ if(!manager)throw Error('Quadro gerencial não confirmado na planilha.');
+ const names=Array.from({length:(total-6)/3},(_,i)=>String(header[6+i*3]??'').trim());
+ return C.activeManager(manager,names);
+}
+export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay,notExecuted=markWeeklyNotExecuted,justifyDifference=justifyWeeklyDifference,liveManager=readLiveManager}={}){
  return async function handler(req,res){
   res.setHeader('Cache-Control','no-store');const reply=(s,b)=>res.status(s).json(b);
   try{
@@ -24,6 +40,10 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    const source=sheetRef?.payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'?sheetRef.payload:null, candidate=(source?.roster||{})[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
+   if(req.method==='POST'&&req.body?.action==='direct-manager-pdf'){
+    const unit=req.body.unit;if(!['BV','DW'].includes(unit))return reply(400,{error:'Selecione BV ou DW.'});
+    try{return reply(200,{manager:await liveManager(unit),confirmed:week===currentProgrammingWeek()});}catch(e){return reply(503,{error:'Não foi possível consultar a planilha atual. '+e.message});}
+   }
    if(req.method==='POST'&&req.body?.action==='sync-own-status'){
     const own='actor=eq.'+eq(member.google_subject)+'&state=in.(pending,conflict)&select=id,state&order=id.asc';
     let jobs=await pageAll(db,'vistoria_weekly_direct_jobs?'+own);
