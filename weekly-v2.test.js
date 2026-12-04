@@ -354,8 +354,9 @@ test('alteração do dia da OS acessível a técnico aprovado sem exigir lançam
  const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
  const week=currentProgrammingWeek();let args;
  const handler=makeHandler({auth:async()=>tech,db:async()=>[],dayMove:async b=>{args=b;return {state:'synced',day:b.day};}});
- const result=await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig'});
- assert.equal(result.status,200);assert.equal(args.actor,tech.google_subject);assert.equal(args.day,'SEXTA');
+ const result=await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig',reason:'Equipamento indisponível',registeredBy:'forjado'});
+ assert.equal(result.status,200);assert.equal(args.actor,tech.google_subject);assert.equal(args.day,'SEXTA');assert.equal(args.reason,'Equipamento indisponível');assert.equal(args.registeredBy,tech.technician_name);
+ for(const reason of [undefined,'   ','x'.repeat(1001)])assert.equal((await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig',reason})).status,400);
  assert.equal((await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'INVALIDO',signature:'sig'})).status,400);
  const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');
  assert.match(ui,/id="wdMoveDaySave"/);assert.match(ui,/action:'direct-move-day'/);
@@ -481,3 +482,6 @@ test('programação acima de 12 HH não bloqueia apontamento real após remaneja
  assert.equal(jobs.length,2);
  }
 });
+
+
+test('remanejamento exige motivo antes de adquirir trava ou acessar planilha',async()=>{const {moveWeeklyOrderDay}=await import('./weekly-fast-sync.mjs');for(const reason of [undefined,'   ','x'.repeat(1001)])await assert.rejects(moveWeeklyOrderDay({unit:'BV',planned:true,rowKey:'row',day:'SEXTA',week:w,signature:'sig',actor:'actor',reason},{db:async()=>assert.fail('Não deve acessar banco')}),/justificativa/);const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');assert.match(ui,/id="wdMoveReason"/);assert.match(ui,/wdMoveReason'\)\.value\.trim\(\)/);assert.match(server,/managerId,startRowIndex:28/);assert.match(server,/readJustification\(\)!==justification/);});
