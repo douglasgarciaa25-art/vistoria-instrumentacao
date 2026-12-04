@@ -329,18 +329,22 @@ test('áreas locais iniciam recolhidas, abrem na busca e preservam escolha expl�
  state.set('britagem',false);assert.equal(evaluate(state,'britagem'),'');
 });
 
-test('Mostrar finalizadas revela somente áreas com finalizadas visíveis e informa a quantidade',()=>{
+test('Mostrar finalizadas mantém áreas e pastas abertas ou fechadas e informa a quantidade',()=>{
  const source=readFileSync('history.js','utf8');
- const snippet=source.slice(source.indexOf('function vistoriaRevealFinalizedAreas'),source.indexOf('function vistoriaVisible'));
- const {reveal,label}=new Function(snippet+';return {reveal:vistoriaRevealFinalizedAreas,label:vistoriaFinalizedLabel};')();
- const card=(done,display='')=>({hidden:false,style:{display},querySelector:()=>done?{}:null});
- const folder=(...cards)=>({open:false,querySelectorAll:()=>cards});
- const a=folder(card(true)),b=folder(card(false)),c=folder(card(true,'none')),d=folder(card(false));d.open=true;
- reveal({querySelectorAll:()=>[a,b,c,d]},'details');
- assert.equal(a.open,true);assert.equal(b.open,false);assert.equal(c.open,false);assert.equal(d.open,true);
+ const cloud=readFileSync('google-drive-sync.js','utf8');
+ const snippet=source.slice(source.indexOf('function vistoriaFinalizedLabel'),source.indexOf('function vistoriaVisible'));
+ const label=new Function(snippet+';return vistoriaFinalizedLabel;')();
  assert.equal(label(2,true),'Mostrar finalizadas (2 pontos)');
  assert.match(label(0,true),/nenhuma encontrada/);
- assert.match(source,/if\(\$\('showFinalizedReports'\)\.checked\)vistoriaRevealFinalizedAreas/);
+ const handler=source.match(/\$\('showFinalizedReports'\)\.onchange=(.*);/)[1];
+ const checkbox={checked:false}, states=[false,true,false], calls=[];
+ const toggle=new Function('$','vistoriaSaveFinalizedPreference','renderHistory','return '+handler)(()=>checkbox,checked=>calls.push(checked),()=>calls.push('render'));
+ for(const checked of [true,false,true,false]){checkbox.checked=checked;toggle();assert.deepEqual(states,[false,true,false]);}
+ assert.deepEqual(calls,[true,'render',false,'render',true,'render',false,'render']);
+ assert.doesNotMatch(source,/vistoriaRevealFinalizedAreas/);
+ assert.doesNotMatch(cloud,/vistoriaRevealFinalizedAreas/);
+ assert.match(cloud,/disclosureState\.areas\.set\(d\.dataset\.cloudArea,d\.open\)/);
+ assert.match(cloud,/disclosureState\.tags\.set\(folder\.dataset\.cloudTag,folder\.open\)/);
 });
 
 test('filtro de finalizadas reconhece pontos corrigidos antigos sem excluir os dados',()=>{

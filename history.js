@@ -416,13 +416,6 @@ function vistoriaStatusHtml(doc){
 function vistoriaStatusAction(doc){
  return vistoriaReportStatus(doc).kind==='done'?'Reabrir vistoria':'Marcar como finalizada';
 }
-// Only an explicit filter action opens folders with matching finalized reports.
-function vistoriaRevealFinalizedAreas(host,folderSelector){
- for(const folder of host.querySelectorAll(folderSelector)){
-  const cards=folder.querySelectorAll('[data-area-report-id],.cloud-report-card[data-report-id]');
-  if(Array.from(cards).some(card=>!card.hidden&&card.style.display!=='none'&&(card.querySelector('[data-status-kind="done"]')||Number(card.querySelector('[data-finalized-points]')?.dataset.finalizedPoints)>0)))folder.open=true;
- }
-}
 function vistoriaFinalizedLabel(count,show){
  return 'Mostrar finalizadas ('+count+' pontos)'+(show&&count===0?' — nenhuma encontrada nos filtros atuais':'');
 }
@@ -576,7 +569,7 @@ $('newReport').onclick=createNew;$('clear').onclick=createNew;
 $('saveReport').onclick=()=>guarded(async()=>{await persistCurrent();notify('Formulário salvo.')});
 const finalFilter=document.createElement('label');finalFilter.className='vistoria-finalized-filter';finalFilter.innerHTML='<input type="checkbox" id="showFinalizedReports"><span id="finalizedReportsLabel" aria-live="polite">Mostrar finalizadas (0)</span>';$('historyList').before(finalFilter);
 $('showFinalizedReports').checked=vistoriaShowFinalizedPreference();
-$('showFinalizedReports').onchange=()=>{vistoriaSaveFinalizedPreference($('showFinalizedReports').checked);renderHistory();if($('showFinalizedReports').checked)vistoriaRevealFinalizedAreas($('historyList'),'details[data-area-group]');};
+$('showFinalizedReports').onchange=()=>{vistoriaSaveFinalizedPreference($('showFinalizedReports').checked);renderHistory();};
 const dailyStyle=document.createElement('style');dailyStyle.textContent='.vistoria-area-today{margin:8px 0 12px;padding:9px 12px;border:1px solid #93c5fd;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px;font-weight:700}#historyList .entry.vistoria-today{outline:2px solid #2563eb;outline-offset:0;border-top:1px solid #93c5fd;border-right:1px solid #93c5fd;border-bottom:1px solid #93c5fd;border-radius:8px;background:#eff6ff;padding:14px;margin:10px 0}#historyList .vistoria-tag-today-label{display:inline-block;background:#dbeafe;color:#1e40af;font-size:11px;font-weight:700;border:1px solid #93c5fd;border-radius:5px;padding:3px 6px;white-space:nowrap}.vistoria-today-label{display:inline-block;font-size:12px;font-weight:700;background:#dbeafe;color:#1e40af;padding:4px 8px;border-radius:5px;margin-bottom:5px}';document.head.append(dailyStyle);
 let vistoriaLastDay=today();function vistoriaRefreshDay(){const day=today();if(day!==vistoriaLastDay){vistoriaLastDay=day;renderHistory();}}
 setInterval(vistoriaRefreshDay,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)vistoriaRefreshDay();});window.addEventListener('focus',vistoriaRefreshDay);
