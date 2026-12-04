@@ -610,3 +610,18 @@ test('painel concilia programadas e corretivas por nome e dia em BV, DW e áreas
   const ambiguous={...c,techs:['Roger','Roger']};assert.equal(reconcileManagerHours(p,ambiguous).validation.state,'review');
  }
 });
+
+test('não execução justificada exige status NÃO, identidade única e semana confirmada',()=>{
+ const item={os:'20181141',tag:'FL05-MC6500',day:'SEXTA',executed:'NÃO'};
+ const line='Semana '+w+' | OS 20181141 | FL05-MC6500 | SEXTA | Técnico: Roger | Motivo: Serviço remanejado para outra prioridade';
+ const g={planned:true,items:[item],manager:{justifications:[line]}};
+ assert.equal(C.notExecutedJustification(item,g,w),'Serviço remanejado para outra prioridade');
+ assert.equal(C.notExecutedJustification({...item,executed:'SIM'},g,w),'');
+ assert.equal(C.notExecutedJustification(item,g,'2026-12-07'),'');
+ assert.equal(C.notExecutedJustification(item,{...g,planned:false},w),'');
+ assert.equal(C.notExecutedJustification(item,{...g,items:[item,{...item}]},w),'');
+ assert.equal(C.notExecutedJustification(item,{...g,manager:{justifications:[line.replace('Técnico:','Diferença HH | Técnico:')]}},w),'');
+ assert.equal(C.notExecutedJustification(item,{...g,manager:{justifications:[]}},w),'');
+ const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ assert.match(ui,/data-not-executed="true"/);assert.match(ui,/Não executada — justificada/);assert.match(ui,/!teamDone&&!notReason/);
+});

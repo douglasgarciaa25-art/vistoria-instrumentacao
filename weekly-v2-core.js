@@ -42,6 +42,16 @@
 
  function differenceJustificationPrefix(week,item,v){const safe=x=>String(x??'').trim().replace(/[\r\n\t]+/g,' ').replace(/\|/g,'/'),hh=n=>Math.floor(Math.abs(n)/60)+':'+String(Math.abs(n)%60).padStart(2,'0');return 'Semana '+safe(week)+' | OS '+safe(item.os)+' | '+safe(item.tag)+' | '+safe(item.day)+' | Diferença HH | Atividade: '+safe(item.description)+' | Previsto: '+hh(v.planned)+' | Realizado: '+hh(v.actual)+' | Diferença: '+(v.difference<0?'-':'+')+hh(v.difference)+' | ';}
  function plannedVariance(planned,actual){if(planned===null||planned===undefined||planned===''||actual===null||actual===undefined||actual===''||!Number.isFinite(Number(planned))||!Number.isFinite(Number(actual))||Number(planned)<0||Number(actual)<0)return null;const p=Math.round(Number(planned)),a=Math.round(Number(actual)),difference=a-p;return {planned:p,actual:a,difference,state:difference>0?'excess':difference<0?'short':'match'};}
+ function notExecutedJustification(item,group,week){
+  if(!group?.planned||norm(item?.executed)!=='nao'||!validDate(week)||!clean(item?.os)||!clean(item?.tag)||!clean(item?.day))return '';
+  const identity=group.items?.filter(x=>clean(x.os)===clean(item.os)&&clean(x.tag)===clean(item.tag)&&clean(x.day)===clean(item.day));
+  if(identity?.length!==1)return '';
+  const safe=x=>clean(x).replace(/[\r\n\t]+/g,' ');
+  const prefix='Semana '+week+' | OS '+safe(item.os)+' | '+safe(item.tag)+' | '+safe(item.day)+' | Técnico: ';
+  const matches=(group.manager?.justifications||[]).filter(x=>typeof x==='string'&&x.startsWith(prefix)&&x.includes(' | Motivo: '));
+  if(matches.length!==1)return '';
+  return clean(matches[0].slice(matches[0].indexOf(' | Motivo: ')+' | Motivo: '.length));
+ }
  function directTeamDone(item,planned){return planned?norm(item?.executed)==='sim':Number(item?.total_minutes||0)>0;}
  function directTeamSummary(group){
   const rows=group?.items||[],planned=group?.planned===true,done=rows.filter(x=>directTeamDone(x,planned)).length;
@@ -65,5 +75,5 @@
  else {const rows=g.items.filter(x=>directRowKey(x)===body.row_key);if(rows.length!==1)throw Error('A OS foi alterada ou removida. Horários preservados; confira a atividade.');const slot=rows[0].technicians.find(t=>t.name===technician);if(!slot||((body.edit||body.reset)?(directTime(slot.start)!==body.previous_start||directTime(slot.end)!==body.previous_end):Boolean(slot.start||slot.end)))throw Error('Os horários desta OS foram alterados. Horários preservados; confira o registro antes de editar.');}
  return {...body,signature:fresh.signatures[body.unit]};
  }
- root.VistoriaWeeklyCore={directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directHoursConflict,weeklyInspectionContext,directRowKey,readMoveNote,writeMoveNote,directTime,rebaseDirectSubmission,plannedVariance,differenceJustificationPrefix,chooseDirectTechnician};
+ root.VistoriaWeeklyCore={notExecutedJustification,directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directHoursConflict,weeklyInspectionContext,directRowKey,readMoveNote,writeMoveNote,directTime,rebaseDirectSubmission,plannedVariance,differenceJustificationPrefix,chooseDirectTechnician};
 })(globalThis);
