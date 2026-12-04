@@ -50,6 +50,8 @@ export async function refreshInstrumentation(tools,db){
   const group={name,unit,planned,techs,active_techs:active,items,read_only:extra,...(manager?{manager}:{})};if(extra){if(planned&&!manager)throw Error('Painel gerencial não compatível');const pair=extraGroups.get(unit)||[];pair.push(group);extraGroups.set(unit,pair);}else groups.push(group);
  }catch(e){if(!extra)throw e;extraGroups.delete(unit);}}
  for(const pair of extraGroups.values())if(pair.length===2&&pair.some(g=>g.planned)&&pair.some(g=>!g.planned))groups.push(...pair);
+ // The same verified read-only rules apply to all compatible area pairs, including future ones.
+ for(const g of groups.filter(x=>x.planned&&x.manager)){try{const other=groups.find(x=>x.unit===g.unit&&!x.planned);if(other)g.manager=reconcileManagerHours(g,other);}catch{g.manager={...g.manager,validation:{state:'review',corrections:0,issues:['Não foi possível conferir o painel; dados originais preservados.']}};}}
  const all=groups.flatMap(g=>g.items),bv=groups.find(g=>g.unit==='BV'&&g.planned);
  const unique=xs=>[...new Set(xs.filter(Boolean))];
  const ref={source_id:spreadsheet_id,source_title:m.properties.title,roster:{},areas:unique(all.map(x=>x.area)),tags:unique(all.map(x=>x.tag)),orders:unique(all.map(x=>x.os)),descriptions:unique(all.map(x=>x.description))};
@@ -57,6 +59,67 @@ export async function refreshInstrumentation(tools,db){
  const res=await db('vistoria_weekly_sheet_reference?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({id:1,payload:ref,updated_at:new Date().toISOString(),original_payload:original,original_updated_at:new Date().toISOString()})});
  return {result:res,summary:groups.map(g=>({tab:g.name,operations:g.items.length,hh:g.items.reduce((n,r)=>n+(r.planned_minutes||0),0)/60}))};
 }
+
+// Read-only cross-check of the native panel against the actual rows in both tabs.
+// Never writes sheet formulas, modifies jobs, or changes the reporting source.
+export function reconcileManagerHours(planned,corrective){
+ const native=planned?.manager;if(!native||!corrective||planned.unit!==corrective.unit)return native;
+ const norm=x=>String(x??'').trim().normalize('NFC').toLocaleLowerCase('pt-BR');
+ const days=['SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO','DOMINGO'];
+ const dayKey=x=>String(x??'').trim().toUpperCase().normalize('NFC');
+ const hh=n=>Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
+ const parse=v=>{const m=String(v??'').trim().match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return m&&(!m[3]||m[3]==='00')?Number(m[1])*60+Number(m[2]):null;};
+ const m=structuredClone(native),issues=[],changes=[];
+ const groups=[planned,corrective],names=planned.active_techs||planned.techs||[];
+ const keys=names.map(norm);
+ const rosterOK=groups.every(g=>Array.isArray(g.techs)&&Array.isArray(g.items)&&g.techs.every(n=>norm(n))&&new Set(g.techs.map(norm)).size===g.techs.length)&&new Set(keys).size===keys.length;
+ const sums=new Map(),bad=new Set();let correctiveHH=0,correctiveComplete=true,complete=true;
+ if(rosterOK){
+  for(const g of groups)for(const row of g.items){
+   const day=dayKey(row.day);let total=0,valid=days.includes(day)&&Array.isArray(row.technicians)&&row.technicians.length===g.techs.length;
+   const slots=new Map();
+   for(const t of row.technicians||[]){
+    const k=norm(t.name),a=String(t.start??'').trim(),b=String(t.end??'').trim(),n=t.minutes;
+    let ok=g.techs.some(name=>norm(name)===k)&&!slots.has(k);
+    if(!a&&!b){ok=ok&&(n===null||n===0);if(ok)slots.set(k,0);}
+    else{try{const span=C.duration(C.directTime(a),C.directTime(b),0);ok=ok&&Number.isSafeInteger(n)&&n===span.minutes;}catch{ok=false;}if(ok)slots.set(k,n);}
+    if(!ok){valid=false;bad.add(day+'|'+k);}
+   }
+   for(const k of g.techs.map(norm)){if(!slots.has(k)){valid=false;bad.add(day+'|'+k);}else{const n=slots.get(k);total+=n;if(days.includes(day))sums.set(day+'|'+k,(sums.get(day+'|'+k)||0)+n);}}
+   if(!valid||row.total_minutes!==total){complete=false;if(!g.planned)correctiveComplete=false;for(const k of keys)bad.add(day+'|'+k);if(!days.includes(day))for(const d of days)for(const k of keys)bad.add(d+'|'+k);}
+   if(!g.planned)correctiveHH+=total;
+  }
+ }else{complete=false;correctiveComplete=false;issues.push('Equipe ou estrutura de horários ambígua.');}
+ if(rosterOK){
+  for(const [part,wanted] of [['daily',days.slice(0,5)],['weekend',days.slice(5)]]){
+   const original=m[part];
+   const oldNames=original?.names||[],oldRows=original?.rows||[];
+   const distinct=new Set(oldNames.map(norm)).size===oldNames.length&&new Set(oldRows.map(row=>dayKey(row.day))).size===oldRows.length;
+   if(!distinct){issues.push('Cabeçalhos duplicados no quadro '+part+'.');continue;}
+   const visible=[...oldNames.filter(n=>keys.includes(norm(n))),...names.filter(n=>!oldNames.some(x=>norm(x)===norm(n)))];
+   // Match the technician, never the position of their columns in either source tab.
+   m[part]={names:visible,rows:wanted.map(day=>{
+    const old=oldRows.find(row=>dayKey(row.day)===day);
+    return {day,cells:visible.map(n=>{
+     const k=norm(n),cell=old?.cells?.[oldNames.findIndex(x=>norm(x)===k)]||{value:'',color:''};
+     if(bad.has(day+'|'+k)||groups.some(g=>!g.techs.some(x=>norm(x)===k))){issues.push('Horas não verificáveis: '+day+' / '+n);return cell;}
+     const total=sums.get(day+'|'+k)||0;
+     if(parse(cell.value)===total)return cell;
+     changes.push({indicator:part,day,technician:n});return {value:hh(total),color:''};
+    })};
+   })};
+  }
+  const metrics=m.metrics||[];
+  const count=metrics.find(x=>norm(x.label)===norm('Não Programado N° Ordens'));
+  if(count&&String(count.value).trim()!==String(corrective.items.length)){count.value=String(corrective.items.length);changes.push({indicator:'Quantidade de corretivas'});}
+  const hours=metrics.find(x=>norm(x.label)===norm('Não Programado HH'));
+  if(hours&&correctiveComplete&&parse(hours.value)!==correctiveHH){hours.value=hh(correctiveHH);changes.push({indicator:'HH corretivas'});}
+ }
+ if(!complete)issues.push('Há horários ou totais não conciliados; os valores não verificáveis foram preservados.');
+ m.validation={state:issues.length?'review':changes.length?'corrected':'ok',corrections:changes.length,issues:[...new Set(issues)].slice(0,20)};
+ return m;
+}
+
 async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',project_id='qwfsvyqyxpraulmwkfdb';
  const str=v=>String(v??'').trim();
