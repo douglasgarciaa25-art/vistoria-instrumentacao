@@ -670,3 +670,12 @@ test('seletor de vistorias existentes fica oculto apenas no relatório aberto pe
  assert.match(source,/if\(isWeeklyReport\(weeklyVistoriaReturn,activeReportId\)\)\{\s*picker.hidden=true/);
  assert.match(history,/window\.VistoriaRefreshSavedPointPicker\?\.\(\)/);
 });
+
+
+test('Filtros ficam recolhidos no início e situação permanece dentro do grupo',()=>{
+ const layout=readFileSync('layout.js','utf8'),cloud=readFileSync('google-drive-sync.js','utf8');
+ assert.match(layout,/filters\.append\(filterGroup\);filters\.open=false/);
+ assert.match(layout,/if\(view==='home'&&home\.hidden\)filters\.open=false/);
+ assert.match(cloud,/filterDetails\.open=false/);
+ assert.match(cloud,/finalFilter\.append\(showFinalized\);controls\.append\(finalFilter\)/);
+});
