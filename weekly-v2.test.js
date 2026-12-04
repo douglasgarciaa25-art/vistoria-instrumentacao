@@ -374,7 +374,7 @@ test('formulário de horas compacto: aviso de programação ocupa toda a largura
  assert.match(ui,/id="wdOpenVistoria"/);
 });
 
-import {mergeWeeklyJustification,markWeeklyNotExecuted} from './weekly-fast-sync.mjs';
+import {mergeWeeklyJustification,markWeeklyNotExecuted,justifyWeeklyDifference} from './weekly-fast-sync.mjs';
 test('justificativas preservam registros manuais e reenvio não duplica OS',()=>{
  const key='1234567890abcdef12345678',manual='Nota manual\nOutra nota';
  const first=mergeWeeklyJustification(manual,key,'OS 001 | Motivo: bloqueio');
@@ -425,9 +425,14 @@ test('não execução BV/DW escreve somente F e quadro existente, conserva HH e 
   await markWeeklyNotExecuted(args,options);assert.equal(writes.length,2);assert.equal(refreshed,2);
   cells[5]={...cells[5],formattedValue:'SIM',userEnteredValue:{stringValue:'SIM'}};
   await assert.rejects(markWeeklyNotExecuted(args,options),/já está concluída/);assert.equal(writes.length,2);assert.equal(released,3);
+  cells[9].formattedValue='0:30';const savedRow=JSON.stringify(cells);const difference={...args,reason:'Ajuste de planejamento',expectedPlanned:60,expectedActual:30};
+  assert.deepEqual(await justifyWeeklyDifference(difference,options),{state:'synced'});assert.equal(JSON.stringify(cells),savedRow);assert.equal(writes.length,3);assert.equal(writes[2].updateCells.range.startRowIndex,28);assert.match(note,/Diferença HH.*Previsto: 1:00.*Realizado: 0:30.*Diferença: -0:30/);assert.match(note,/Motivo: Ajuste de planejamento/);assert.match(note,/Motivo: Equipamento indisponível/);
+  await justifyWeeklyDifference(difference,options);assert.equal(writes.length,3);await assert.rejects(justifyWeeklyDifference({...difference,expectedActual:45},options),/Horas alteradas/);assert.equal(writes.length,3);
  }
 });
 
 test('layout compacto de execução mantém os rádios nativos e justificativa obrigatória',()=>{const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/class="wd-execution-options" role="radiogroup"/);assert.match(ui,/type="radio" name="wdExecution" id="wdExecuted"/);assert.match(ui,/type="radio" name="wdExecution" id="wdNotExecuted"/);assert.match(ui,/\.wd-execution-option input\[type=radio\].*width:18px/);assert.match(ui,/id="wdReasonLabel" hidden/);assert.match(ui,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);});
 
 test('divergência de HH abaixo e acima usa o mesmo destaque vermelho e mensagem explícita',()=>{const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/Incompatível com o programado — Acima do planejado/);assert.match(ui,/Incompatível com o programado — Abaixo do planejado/);assert.match(ui,/\.wd-variance\[data-variance=short\],#view-weekly \.wd-variance\[data-variance=excess\]\{background:#fde4e4;color:#a12626/);assert.match(ui,/✓ Conforme planejado/);});
+
+test('justificativa de diferença autentica técnico e mantém operação separada da não execução',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');let data;const handler=makeHandler({auth:async()=>tech,db:async()=>[],justifyDifference:async b=>{data=b;return {state:'synced'}}});const b={action:'direct-justify-difference',week:currentProgrammingWeek(),unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Motivo',expected_planned:120,expected_actual:60};assert.equal((await invoke(handler,'POST',{...b,expected_actual:120})).status,400);assert.equal((await invoke(handler,'POST',b)).status,200);assert.equal(data.actor,tech.google_subject);assert.equal(data.expectedActual,60);assert.equal(data.executed,undefined);const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Justificar diferença/);assert.match(ui,/Diferença justificada/);assert.match(ui,/action:'direct-justify-difference'/);});

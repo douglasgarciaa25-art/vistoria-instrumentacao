@@ -246,7 +246,7 @@ export function mergeWeeklyJustification(existing,key,line){
  if(out.length>45000)throw Error('Quadro de justificativas cheio. Nenhuma alteração efetuada.');
  return out;
 }
-export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,technician,registeredBy,reason},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
+export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,technician,registeredBy,reason,varianceOnly=false,expectedPlanned,expectedActual},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
  const clean=v=>String(v??'').trim().replace(/[\r\n\t]+/g,' ');
  const why=clean(reason);
  if(!why||why.length>1000||!actor||!['BV','DW'].includes(unit)||!rowKey||!signature)throw Error('Informe uma justificativa válida (até 1000 caracteres).');
@@ -290,22 +290,27 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
   const val=c=>clean(c?.formattedValue),raw=c=>c?.userEnteredValue||{};
   const check=({entry,cell})=>{
    if(C.directRowKey({os:val(entry[0]),description:val(entry[1]),day:val(entry[2]),tag:val(entry[3])})!==rowKey)throw Error('OS alterada durante a conferência.');
-   if(val(entry[5]).toUpperCase()==='SIM')throw Error('Esta OS já está concluída pela equipe.');
+   if(!varianceOnly&&val(entry[5]).toUpperCase()==='SIM')throw Error('Esta OS já está concluída pela equipe.');
    if(raw(entry[5]).formulaValue||raw(cell).formulaValue||Object.keys(raw(cell)).some(k=>k!=='stringValue'))throw Error('Não é seguro alterar o quadro ou status.');
    const dv=entry[5]?.dataValidation?.condition;
-   if(dv&&(dv.type!=='ONE_OF_LIST'||!dv.values?.some(x=>clean(x.userEnteredValue)==='NÃO')))throw Error('Status NÃO não permitido na planilha.');
+   if(!varianceOnly&&dv&&(dv.type!=='ONE_OF_LIST'||!dv.values?.some(x=>clean(x.userEnteredValue)==='NÃO')))throw Error('Status NÃO não permitido na planilha.');
   };
+  const liveVariance=entry=>{const p=val(entry[4]).replace(',','.'),m=val(entry[layout.total]).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return C.plannedVariance(p&&Number.isFinite(Number(p))?Number(p)*60:null,m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:null);};
   const first=await read();check(first);
-  const t=target[0],key=createHash('sha256').update(JSON.stringify([week,t.os,t.tag,t.day,t.description])).digest('hex').slice(0,24);
-  const line='Semana '+week+' | OS '+clean(t.os)+' | '+clean(t.tag)+' | '+clean(t.day)+' | Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why;
+  const variance=varianceOnly?liveVariance(first.entry):null;
+  if(varianceOnly&&(!variance||variance.state==='match'||variance.planned!==expectedPlanned||variance.actual!==expectedActual))throw Error('Horas alteradas ou sem diferença. Atualize a lista antes de justificar.');
+  const t=target[0],key=createHash('sha256').update(JSON.stringify([week,t.os,t.tag,t.day,t.description,...(varianceOnly?['difference-hh']:[])])).digest('hex').slice(0,24);
+  const line=varianceOnly?C.differenceJustificationPrefix(week,t,variance)+'Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why:'Semana '+week+' | OS '+clean(t.os)+' | '+clean(t.tag)+' | '+clean(t.day)+' | Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why;
   const next=mergeWeeklyJustification(raw(first.cell).stringValue||'',key,line);
   const current=await read();check(current);
   if(JSON.stringify(current.entry.map(raw))!==JSON.stringify(first.entry.map(raw))||JSON.stringify(raw(current.cell))!==JSON.stringify(raw(first.cell)))throw Error('Planilha modificada durante a conferência. Tente novamente.');
   const write=(r,c,value)=>({updateCells:{range:{sheetId:id,startRowIndex:r,endRowIndex:r+1,startColumnIndex:c,endColumnIndex:c+1},rows:[{values:[{userEnteredValue:{stringValue:value}}]}],fields:'userEnteredValue'}});
-  const writes=[];if(val(current.entry[5])!=='NÃO')writes.push(write(row-1,5,'NÃO'));if(raw(current.cell).stringValue!==next)writes.push(write(28,base,next));
+  const writes=[];if(!varianceOnly&&val(current.entry[5])!=='NÃO')writes.push(write(row-1,5,'NÃO'));if(raw(current.cell).stringValue!==next)writes.push(write(28,base,next));
   if(writes.length){await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests:writes});written=true;}
-  const verified=await read();if(val(verified.entry[5])!=='NÃO'||raw(verified.cell).stringValue!==next)throw Error('Não foi possível confirmar status e justificativa.');
+  const verified=await read();if((varianceOnly?JSON.stringify(verified.entry.map(raw))!==JSON.stringify(first.entry.map(raw))||JSON.stringify(liveVariance(verified.entry))!==JSON.stringify(variance):val(verified.entry[5])!=='NÃO')||raw(verified.cell).stringValue!==next)throw Error('Não foi possível confirmar status e justificativa.');
   await refresh(tools,db);ok=true;return {state:'synced'};
  }catch(e){if(written)throw Error('Alteração enviada à planilha; recarregue e confira antes de tentar novamente. '+e.message);throw e;}
- finally{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:ok?'ok':'error',p_detail:ok?'Justificativa de não execução confirmada':'Justificativa não confirmada'})}).catch(()=>{});}
+ finally{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:ok?'ok':'error',p_detail:ok?(varianceOnly?'Justificativa de diferença HH confirmada':'Justificativa de não execução confirmada'):'Justificativa não confirmada'})}).catch(()=>{});}
 }
+
+export const justifyWeeklyDifference=(args,options)=>markWeeklyNotExecuted({...args,varianceOnly:true},options);
