@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import '../weekly-v2-core.js';
 import fastSyncHandler from './weekly-fast-sync.mjs';
-import {runHoursImmediate,moveWeeklyOrderDay} from '../weekly-fast-sync.mjs';
+import {runHoursImmediate,moveWeeklyOrderDay,markWeeklyNotExecuted} from '../weekly-fast-sync.mjs';
 import {runRosterImmediate,pairedRosterTargets} from '../weekly-roster-server.mjs';
 import {drainHoursPush} from '../vistoria-push-server.mjs';
 async function syncHoursAndNotify(id,options){const result=await runHoursImmediate(id,options);if(result.state==='synced'){try{await drainHoursPush(id,{db:options.db});}catch{/* Notification failure never changes confirmed HH. */}}return result;}
@@ -14,7 +14,7 @@ const eq=v=>encodeURIComponent(String(v));
 export const currentProgrammingWeek=(now=new Date())=>C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now));
 const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 async function pageAll(db,path){const out=[];for(let i=0;i<20;i++){const page=await db(path+'&limit=500&offset='+(i*500));if(!Array.isArray(page))throw Error('Resposta inválida');out.push(...page);if(page.length<500)return out;}throw Error('Semana acima do limite de consulta');}
-export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay}={}){
+export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay,notExecuted=markWeeklyNotExecuted}={}){
  return async function handler(req,res){
   res.setHeader('Cache-Control','no-store');const reply=(s,b)=>res.status(s).json(b);
   try{
@@ -36,6 +36,11 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
     const reference=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'))?.[0];
     const available=reference?.original_payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
     return reply(200,{available,pending:[...jobs,...rosterJobs].filter(j=>j.state==='pending').length,conflicts:[...jobs,...rosterJobs].filter(j=>j.state==='conflict').length});
+   }
+   if(req.method==='POST'&&req.body?.action==='direct-not-executed'){
+    const b=req.body;
+    if(week!==currentProgrammingWeek()||!['BV','DW'].includes(b.unit)||typeof b.signature!=='string'||typeof b.row_key!=='string'||typeof b.technician!=='string'||typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000)return reply(400,{error:'Informe a OS, o técnico e a justificativa (até 1000 caracteres).'});
+    try{return reply(200,{ok:true,...await notExecuted({unit:b.unit,rowKey:b.row_key,week,signature:b.signature,actor:member.google_subject,technician:b.technician,registeredBy:clean(member.technician_name,120),reason:b.reason},{db})});}catch(e){return reply(409,{error:e.message});}
    }
    if(req.method==='POST'&&req.body?.action==='direct-move-day'){
     const b=req.body;
