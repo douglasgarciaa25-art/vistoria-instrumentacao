@@ -1,0 +1,50 @@
+-- Arquivo gerencial independente da programação reutilizada. Sem alteração de dados de origem.
+begin;
+create table if not exists public.vistoria_weekly_manager_archive (
+ week date not null check (extract(isodow from week)=1),
+ unit text not null check (unit in ('BV','DW')),
+ captured_at timestamptz not null,
+ groups jsonb not null check (jsonb_typeof(groups)='array'),
+ primary key (week,unit)
+);
+alter table public.vistoria_weekly_manager_archive enable row level security;
+revoke all on public.vistoria_weekly_manager_archive from public,anon,authenticated;
+grant select,insert,update on public.vistoria_weekly_manager_archive to service_role;
+
+-- Somente dados capturados durante a semana e vinculados à assinatura confirmada.
+-- JSONB evita diferenças de formatação entre JSON.stringify e o Postgres.
+create or replace function public.vistoria_capture_weekly_manager_archive()
+returns trigger language plpgsql security invoker set search_path='' as $$
+declare
+ ref record; b record; planned jsonb; corrective jsonb; signature jsonb; w date;
+begin
+ select original_payload,original_updated_at into ref from public.vistoria_weekly_sheet_reference where id=1;
+ if ref.original_updated_at is null or ref.original_payload->>'source_id' is distinct from '1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk' or jsonb_typeof(ref.original_payload->'groups') is distinct from 'array' then return new; end if;
+ w:=date_trunc('week',ref.original_updated_at at time zone 'America/Sao_Paulo')::date;
+ if w<>date_trunc('week',now() at time zone 'America/Sao_Paulo')::date then return new; end if;
+ for b in select unit,week,signature from public.vistoria_weekly_direct_binding where week=w and unit in ('BV','DW') loop
+   select g into planned from jsonb_array_elements(ref.original_payload->'groups') g where g->>'unit'=b.unit and g->>'planned'='true';
+   select g into corrective from jsonb_array_elements(ref.original_payload->'groups') g where g->>'unit'=b.unit and g->>'planned'='false';
+   if planned is null or corrective is null or jsonb_typeof(planned->'manager'->'metrics') is distinct from 'array' then continue; end if;
+   if jsonb_array_length(planned->'manager'->'metrics')<>10 or jsonb_typeof(planned->'items') is distinct from 'array' or jsonb_typeof(corrective->'items') is distinct from 'array' then continue; end if;
+   select jsonb_build_array(planned->'techs',coalesce(jsonb_agg(jsonb_build_array(i->'os',i->'description',i->'day',i->'tag',i->'planned_minutes') order by n),'[]'::jsonb)) into signature from jsonb_array_elements(planned->'items') with ordinality a(i,n);
+   begin
+    if b.signature::jsonb is distinct from signature then continue; end if;
+   exception when invalid_text_representation then continue;
+   end;
+   insert into public.vistoria_weekly_manager_archive(week,unit,captured_at,groups)
+   values(w,b.unit,ref.original_updated_at,jsonb_build_array(planned,corrective))
+   on conflict (week,unit) do update set captured_at=excluded.captured_at,groups=excluded.groups
+   where public.vistoria_weekly_manager_archive.captured_at<=excluded.captured_at
+     and public.vistoria_weekly_manager_archive.groups is distinct from excluded.groups;
+ end loop;
+ return new;
+end;
+$$;
+revoke execute on function public.vistoria_capture_weekly_manager_archive() from public,anon,authenticated;
+grant execute on function public.vistoria_capture_weekly_manager_archive() to service_role;
+drop trigger if exists vistoria_archive_reference on public.vistoria_weekly_sheet_reference;
+create trigger vistoria_archive_reference after insert or update of original_payload,original_updated_at on public.vistoria_weekly_sheet_reference for each row execute function public.vistoria_capture_weekly_manager_archive();
+drop trigger if exists vistoria_archive_binding on public.vistoria_weekly_direct_binding;
+create trigger vistoria_archive_binding after insert or update of week,signature on public.vistoria_weekly_direct_binding for each row execute function public.vistoria_capture_weekly_manager_archive();
+commit;
