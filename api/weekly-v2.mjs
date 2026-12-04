@@ -24,6 +24,19 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    const source=sheetRef?.payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'?sheetRef.payload:null, candidate=(source?.roster||{})[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
+   if(req.method==='POST'&&req.body?.action==='manager-history-list'){
+    const offset=Number(req.body.offset??0);if(!Number.isSafeInteger(offset)||offset<0||offset>10000||offset%40)return reply(400,{error:'Página inválida'});
+    const rows=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at&order=week.desc,unit.asc&limit=40&offset='+offset);
+    return reply(200,{weeks:rows||[],current_week:currentProgrammingWeek(),next_offset:rows?.length===40?offset+40:null});
+   }
+   if(req.method==='POST'&&req.body?.action==='manager-history-get'){
+    const selected=String(req.body.archive_week||''),unit=String(req.body.unit||'');
+    if(!C.validDate(selected)||C.monday(selected)!==selected||!['BV','DW','ALL'].includes(unit))return reply(400,{error:'Selecione semana e área válidas.'});
+    const rows=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at,groups&week=eq.'+eq(selected)+(unit==='ALL'?'&unit=in.(BV,DW)':'&unit=eq.'+eq(unit))+'&order=unit.asc&limit=2');
+    if(!rows?.length)return reply(404,{error:'Ainda não há arquivo confirmado para esta semana.'});
+    if(unit==='ALL'&&(!rows.some(r=>r.unit==='BV')||!rows.some(r=>r.unit==='DW')))return reply(409,{error:'Consolidado indisponível: falta confirmar o arquivo de uma das áreas.'});
+    return reply(200,{archives:rows,current_week:currentProgrammingWeek()});
+   }
    if(req.method==='POST'&&req.body?.action==='sync-own-status'){
     const own='actor=eq.'+eq(member.google_subject)+'&state=in.(pending,conflict)&select=id,state&order=id.asc';
     let jobs=await pageAll(db,'vistoria_weekly_direct_jobs?'+own);
