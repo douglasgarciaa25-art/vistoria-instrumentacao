@@ -506,3 +506,31 @@ test('histórico gerencial exige membro aprovado, usa somente leitura e valida s
  assert.match(sql,/w<>date_trunc\('week',now\(\)/);assert.match(sql,/vistoria_archive_reference/);assert.match(sql,/vistoria_archive_binding/);
  assert.match(ui,/<details id="wdManagerHistory" class="wd-team">/);assert.match(ui,/downloadArchivedPdf/);
 });
+
+import {archiveAssets,createArchivePdf,weekName,syncManagerDrive} from './weekly-manager-drive.mjs';
+test('arquivos gerenciais do Drive incluem PDFs e JSON com semana ISO',async()=>{
+ assert.deepEqual(weekName('2026-12-28'),{year:'2026',week:'Semana 53'});
+ assert.deepEqual(weekName('2027-01-04'),{year:'2027',week:'Semana 01'});
+ const bv={week:w,unit:'BV',captured_at:'2026-12-04T17:00:00Z',groups:[{planned:true,manager:{metrics:[{label:'HH',value:'01:00'}],justifications:['Teste']},items:[{os:'123',tag:'TAG',day:'SEGUNDA',description:'Inspeção',executed:'SIM',planned_minutes:60,total_minutes:60,technicians:[{name:'Técnico',start:'07:00',end:'08:00',minutes:60}]}]},{planned:false,items:[]}]};
+ assert.deepEqual(archiveAssets([bv]).map(x=>x.key),['json','BV']);
+ const dw={...bv,unit:'DW'};
+ assert.deepEqual(archiveAssets([bv,dw]).map(x=>x.key),['json','BV','DW','ALL']);
+ const pdf=await createArchivePdf([bv,dw],w);
+ assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
+ assert.ok(pdf.length>1000);
+});
+test('worker do Drive reserva IDs uma única vez, conserva fila e não duplica arquivos',async()=>{
+ const mappings=new Map(),writes=[],pending={week:w,changed_at:'2026-12-04T17:00:00Z'},rows=[{week:w,unit:'BV',groups:[]},{week:w,unit:'DW',groups:[]}];let n=0,fail=true,closed=0;
+ const db=async(path,opts)=>{const body=opts?.body?JSON.parse(opts.body):{};
+ if(path.startsWith('vistoria_weekly_manager_drive_lock?'))return [{id:1}];
+ if(path.startsWith('vistoria_weekly_manager_drive_queue?')){if(opts){closed++;return [];}return [pending];}
+ if(path.startsWith('vistoria_weekly_manager_archive?'))return rows;
+ if(path.startsWith('vistoria_weekly_manager_drive_files?')){if(opts?.method==='POST'){mappings.set(body.resource_key,body);return [body];}const key=decodeURIComponent(path.split('resource_key=eq.')[1].split('&')[0]);if(opts?.method==='PATCH'){Object.assign(mappings.get(key),body);return [];}return mappings.has(key)?[mappings.get(key)]:[];}
+ throw Error('unexpected '+path);};
+ const options={db,root:async()=>'central',reserve:async()=>String(++n),write:async(x)=>{writes.push(x);if(fail&&x.name==='Gerencial BV.pdf'){fail=false;throw Error('falha');}},makePdf:async()=>Buffer.from('%PDF-test')};
+ assert.equal((await syncManagerDrive(options)).state,'pending');assert.equal(closed,0);
+ const reserved=n;assert.equal((await syncManagerDrive(options)).state,'synced');assert.equal(closed,1);
+ assert.equal(n,reserved+2);const count=writes.length;
+ assert.equal((await syncManagerDrive(options)).state,'synced');assert.equal(writes.length,count);assert.equal(n,reserved+2);
+ assert.equal(new Set(writes.filter(x=>x.name==='Gerencial BV.pdf').map(x=>x.id)).size,1);
+});
