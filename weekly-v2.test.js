@@ -625,3 +625,25 @@ test('não execução justificada exige status NÃO, identidade única e semana 
  const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
  assert.match(ui,/data-not-executed="true"/);assert.match(ui,/Não executada — justificada/);assert.match(ui,/!teamDone&&!notReason/);
 });
+
+
+test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confirmados',async()=>{
+ const {readLiveManager}=await import('./api/weekly-v2.mjs');
+ const labels=['Total programado HH','Quantidade de ordens programadas','Ordens concluídas','HH Realizado','Não Programado N° Ordens','Não Programado HH','Aderência à programação','Utilização padrão','Disponível padrão','Aderência ao HH Programado'];
+ for(const unit of ['BV','DW']){
+  const p=Array.from({length:35},()=>Array(15).fill('')),c=Array.from({length:35},()=>Array(15).fill(''));
+  p[0][10]='Utilização Padrão';p[1]=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executada','Roger','','','Total','Roger','Dias'];
+  c[1]=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH','Roger','','','Total'];
+  p[2][11]='QUINTA';p[2][10]='0:00';c[2]=['1','Teste','QUINTA','TAG','1','08:00','09:00','1:00','1:00'];
+  labels.forEach((l,i)=>{p[7+i*2][10]=l;p[8+i*2][10]=i===4?'0':i===5?'0:00':'0';});
+  p[28][10]='[VT abcdefabcdefabcdefabcdef] Semana 2026-11-30 | OS 1 | TAG | QUINTA | Motivo: teste atualizado';
+  const names=['Programadas','Corretivas'].map(s=>s+' Instrumentação '+unit);
+  const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:names.map(title=>({properties:{title,gridProperties:{columnCount:15,rowCount:35}}}))}}),mcp__Google_Drive__get_spreadsheet_range:async({sheet_name})=>({result:{values:sheet_name===names[0]?p:c}}),mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[]}})};
+  const result=await readLiveManager(unit,tools);assert.match(result.justifications[0],/teste atualizado/);assert.equal(result.daily.rows[0].cells[0].value,'1:00');assert.equal(result.metrics[4].value,'1');assert.equal(result.metrics[5].value,'1:00');
+  const handler=makeHandler({auth:async()=>tech,db:async()=>[],liveManager:async u=>{assert.equal(u,unit);return result;}});
+  const r=await invoke(handler,'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(r.status,200);assert.deepEqual(r.body.manager.justifications,result.justifications);
+  const fail=await invoke(makeHandler({auth:async()=>tech,db:async()=>[],liveManager:async()=>{throw Error('offline')}}),'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(fail.status,503);
+  assert.equal((await invoke(makeHandler({auth:async()=>null}),'POST',{action:'direct-manager-pdf',unit,week:w})).status,403);
+ }
+ const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/action:'direct-manager-pdf'/);assert.match(ui,/downloadManagerPdf\(unit,fresh.manager/);
+});
