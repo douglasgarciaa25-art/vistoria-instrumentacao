@@ -681,13 +681,10 @@ test('Filtros ficam recolhidos no início e situação permanece dentro do grupo
 });
 
 
-test('rotina compacta reaproveita as fotos originais perto da TAG sem alterar corretiva',()=>{
+test('rotina mantém layout original e reduz somente espaçamento dos textos',()=>{
  const source=readFileSync('form-wizard.js','utf8');
- assert.match(source,/function syncRoutinePhotoPosition\(\)/);
- assert.match(source,/reference\.after\(photo\)/);
- assert.match(source,/photoAnchor\.after\(photo\)/);
- assert.match(source,/syncRoutineIdentification\(\);syncRoutinePhotoPosition\(\)/);
- assert.match(source,/TAG do equipamento<\/label>/);
- assert.doesNotMatch(source,/Basta selecionar a TAG para iniciar/);
- assert.match(source,/data-inspection-mode="routine"\]>\.quick-save-row\{position:static/);
+ assert.match(source,/#routinePanel>h3:first-child\{margin:0;line-height:1\.3\}/);
+ assert.match(source,/#routinePanel>h3:first-child\+p\.muted\{margin:0;line-height:1\.4\}/);
+ assert.match(source,/Basta selecionar a TAG para iniciar a vistoria/);
+ assert.doesNotMatch(source,/syncRoutinePhotoPosition/);
 });
