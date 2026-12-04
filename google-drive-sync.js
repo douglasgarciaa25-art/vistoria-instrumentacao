@@ -1559,6 +1559,7 @@
    if(details){details.hidden=count===0;const title=details.querySelector('summary');if(title)title.textContent=count===null?'Alterações locais pendentes':'Alterações locais pendentes ('+count+')';}
   }
   function paintCloudOverview(confirmed,alert){
+   if(!$('cloud-connection-state'))return;
    const online=navigator.onLine!==false,connected=validToken(),working=fullSyncRunning||frontPermissionBusy;
    const result=cloudOverviewState({online,connected,working,confirmed,alert,stages:frontStages});
    const connection=$('cloud-connection-state');if(connection){connection.dataset.state=result.connection;connection.textContent=!online?'Sem internet':connected?'Conectado':connecting||sessionCheck?'Reconectando…':'Desconectado';}
