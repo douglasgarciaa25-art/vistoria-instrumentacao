@@ -269,25 +269,26 @@ test('substituir geração durante envio impede recibo antigo de apagar versão 
 });
 
 test('cancelar somente um item não interrompe outro da mesma conta',async()=>{
- let start,finish,requested=0;
+ let start,finish,requested=0,activeId;
  const entered=new Promise(resolve=>{start=resolve});
  const wait=new Promise(resolve=>{finish=resolve});
- const {queue}=setup({handler:async()=>{
+ const {queue}=setup({handler:async(url)=>{
   requested++;
-  if(requested===1){start();await wait;}
+  if(requested===1){activeId=new URL(url,'https://test.invalid').searchParams.get('id');start();await wait;}
   return Response.json({revision:2});
  }});
  await queue.put(fixture('a-first','conta-A',1));
  await queue.put(fixture('b-second','conta-A',1));
  const running=queue.run();
  await entered;
- const first=(await queue.list()).find(x=>x.id==='a-first');
+ assert.ok(['a-first','b-second'].includes(activeId));
+ const first=(await queue.list()).find(x=>x.id===activeId);
  assert.equal(await queue.cancel(first),true);
  finish();
  await running;
  const jobs=await queue.list();
  assert.equal(jobs.length,1);
- assert.equal(jobs[0].id,'b-second');
+ assert.equal(jobs[0].id,activeId==='a-first'?'b-second':'a-first');
  assert.equal(jobs[0].state,'sent');
  assert.equal(requested,2);
 });

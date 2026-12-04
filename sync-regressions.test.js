@@ -30,7 +30,8 @@ test('PWA guarda todos os scripts efetivamente usados no modo offline',()=>{
  const sw=file('sw.js');
  assert.ok(scripts.length>=15);
  for(const src of scripts)assert.ok(sw.includes("'/" + src + "'"),'Script sem cache offline: '+src);
- assert.match(sw,/fetch\(event\.request,\{cache:'no-cache'\}\)/);
+ assert.match(sw,/fetch\(event\.request,\{cache:'no-store'\}\)/);
+ assert.match(sw,/cache\.addAll\(FILES\.map\(path=>new Request\(path,\{cache:'reload'\}\)\)\)/);
  assert.match(sw,/cache\.match\(url\.pathname\)/);
 });
 test('salvamento local usa fila e captura ID com dados do mesmo formulário',()=>{

@@ -33,5 +33,7 @@ export async function purgeExpired({db=teamDb,inspect=inspectExpiredFile,remove=
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  if(!authorizedCron(req,process.env.CRON_SECRET))return res.status(403).json({error:'Acesso não autorizado'});
+ // Despacho isolado: a rotina de índice não executa a limpeza da lixeira.
+ if(req.query?.pdfIndex==='1'){const {default:handler}=await import('./finalized-pdf-index.mjs');return handler(req,res);}
  try{return res.status(200).json(await purgeExpired());}catch{return res.status(503).json({error:'Limpeza pendente; será retomada na próxima execução'});}
 }
