@@ -71,13 +71,23 @@ function save(){clearTimeout(saveTimer);$('saveState').textContent='Alterações
 if(typeof document.addEventListener==='function'){const flush=()=>{if(saveTimer&&historyReady)persistCurrent().catch(e=>notify(e.message))};document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flush()});if(typeof window!=='undefined')window.addEventListener('pagehide',flush)}
 // Organização por área, independente da área técnica dos pontos.
 const VISTORIA_AREA_KEY='vistoria-report-areas-v1';
-const VISTORIA_SHOW_FINALIZED_KEY='vistoria-show-finalizadas-v1';
-function vistoriaShowFinalizedPreference(){
- try{return localStorage.getItem(VISTORIA_SHOW_FINALIZED_KEY)==='1';}catch{return false;}
+const VISTORIA_SITUATION_KEY='vistoria-situation-v1';
+function vistoriaSituationPreference(){
+ try{const saved=localStorage.getItem(VISTORIA_SITUATION_KEY);if(['','__all','__finalized','Pendente','Em acompanhamento','Corrigido','Sem pendência'].includes(saved))return saved;return localStorage.getItem('vistoria-show-finalizadas-v1')==='1'?'__all':'';}catch{return '';}
 }
-function vistoriaSaveFinalizedPreference(checked){
- try{localStorage.setItem(VISTORIA_SHOW_FINALIZED_KEY,checked?'1':'0');}catch{}
- return !!checked;
+function vistoriaSaveSituation(value){
+ try{localStorage.setItem(VISTORIA_SITUATION_KEY,value);}catch{}
+ return value;
+}
+function vistoriaSetSituation(value,source){
+ vistoriaSaveSituation(value);
+ const local=$('filterStatus');if(local)local.value=value;
+ for(const select of document.querySelectorAll('select[data-vistoria-situation]')){if(select===source)continue;select.value=value;select.dispatchEvent(new Event('vistoria-situation-refresh'));}
+ renderHistory();
+}
+function vistoriaUpdateSituationCount(select,count){
+ const option=Array.from(select?.options||[]).find(o=>o.value==='__finalized');
+ if(option)option.textContent='Finalizadas ('+count+' pontos)';
 }
 const vistoriaAreaOpen=new Map();
 // Keep the user's disclosure state across refreshes, filters and moves by report ID.
@@ -396,7 +406,13 @@ function vistoriaAllPointsClosed(doc){
 }
 function vistoriaPointClosed(p){return ['Corrigido','Sem pendência'].includes(p?.status);}
 function vistoriaClosedPointCount(doc){return (doc?.records||[]).filter(vistoriaPointClosed).length;}
-function vistoriaHistoryPoints(doc,show){return (doc?.records||[]).filter(p=>show||!vistoriaPointClosed(p));}
+function vistoriaPointMatchesSituation(p,mode){
+ if(mode===true||mode==='__all')return true;
+ if(mode==='__finalized')return vistoriaPointClosed(p);
+ if(!mode)return !vistoriaPointClosed(p);
+ return p?.status===mode;
+}
+function vistoriaHistoryPoints(doc,show){return (doc?.records||[]).filter(p=>vistoriaPointMatchesSituation(p,show));}
 function vistoriaHasNewDraft(doc){
  const p=doc?.pending;
  return !!p&&p.editing==null&&!!(p.fields?.tag||p.fields?.problem||p.fields?.pointWorkOrder||p.photos?.length);
@@ -416,11 +432,10 @@ function vistoriaStatusHtml(doc){
 function vistoriaStatusAction(doc){
  return vistoriaReportStatus(doc).kind==='done'?'Reabrir vistoria':'Marcar como finalizada';
 }
-function vistoriaFinalizedLabel(count,show){
- return 'Mostrar finalizadas ('+count+' pontos)'+(show&&count===0?' — nenhuma encontrada nos filtros atuais':'');
-}
 function vistoriaVisible(doc,showFinalized){
- return !!showFinalized||vistoriaReportStatus(doc).kind!=='done';
+ if(showFinalized===true||showFinalized==='__all')return true;
+ if(!showFinalized)return vistoriaReportStatus(doc).kind!=='done';
+ return (doc?.records||[]).some(p=>vistoriaPointMatchesSituation(p,showFinalized));
 }
 function refreshVistoriaCloudStatuses(){
  const lists=new Set();
@@ -499,7 +514,7 @@ async function setVistoriaFinalized(id){
  });
 }
 async function refreshHistory(){const rows=await requestResult(db.transaction('reports').objectStore('reports').getAll());historyItems=rows.sort((a,b)=>b.updated.localeCompare(a.updated));renderHistory();vistoriaRefreshAreaOptions();refreshVistoriaCloudStatuses();document.dispatchEvent(new CustomEvent('vistoria-history-refreshed'))}
-function renderHistory(){const query=$('historySearch').value.trim().toLocaleLowerCase('pt-BR');const matching=historyItems.filter(r=>matchesFilters(r.document)).filter(r=>[r.document.meta.author,r.document.meta.title,r.document.meta.number,r.document.meta.workOrder,r.document.meta.date,vistoriaReportArea(r.document),...r.document.records.flatMap(v=>[v.tag,v.area,v.pointWorkOrder,v.completionBy,v.owner])].join(' ').toLocaleLowerCase('pt-BR').includes(query));const showFinalized=!!$('showFinalizedReports')?.checked;const rows=matching.filter(r=>vistoriaVisible(r.document,showFinalized)).sort(vistoriaTodayFirst);const finalLabel=$('finalizedReportsLabel');if(finalLabel)finalLabel.textContent=vistoriaFinalizedLabel(matching.reduce((sum,r)=>sum+vistoriaClosedPointCount(r.document),0),showFinalized);const host=$('historyList');for(const d of host.querySelectorAll('details[data-area-group]'))vistoriaAreaOpen.set(d.dataset.areaGroup,d.open);for(const d of host.querySelectorAll('details[data-tag-group]'))vistoriaTagOpen.set(d.dataset.tagGroup,d.open);const catalog=vistoriaAreaCatalog();const groups=vistoriaGroupRows(rows,catalog);const card=r=>{const d=r.document;return `<div class="entry${vistoriaLaunchedToday(r)?' vistoria-today':''}" data-area-report-id="${esc(r.id)}"><span class="area-drag-handle" draggable="true" title="Arraste para outra área" aria-hidden="true">⠿</span><h3>${esc(d.meta.title||'Relatório de vistoria')}</h3>${vistoriaLaunchedToday(r)?'<span class="vistoria-today-label">'+(vistoriaIsToday(r)?'Executada hoje':'Vistoria de hoje')+'</span>':''}<p class="report-reference">${esc(d.meta.number||'')}</p><p class="report-technician"><b>Técnico:</b> ${esc(String(d.meta.author||'').trim()||'Não informado')}</p>${vistoriaStatusHtml(d)}${vistoriaFolderSignalsHtml([r])}<p>${esc(datefmt(d.meta.date))} · ${d.records.length} ponto(s)${r.id===activeReportId?' · <b>Em edição</b>':''}</p><p class="muted">${esc(vistoriaHistoryPoints(d,showFinalized).map(v=>v.tag).slice(0,5).join(' · '))}</p><div class="actions"><button type="button" data-review-report="${esc(r.id)}">Ver relatório</button><button type="button" class="secondary" data-open-report="${esc(r.id)}">Abrir / editar</button><button type="button" class="secondary vistoria-finalize-action" data-finalize-report="${esc(r.id)}">${vistoriaStatusAction(d)}</button><details class="report-more"><summary>Mais opções</summary><div class="report-more-actions"><button type="button" class="secondary" data-rename-report="${esc(r.id)}">Renomear vistoria</button><button type="button" class="secondary" data-move-report-area="${esc(r.id)}">Mover para área</button><button type="button" class="secondary" data-duplicate-report="${esc(r.id)}">Duplicar vistoria</button><button type="button" class="danger" data-remove-report="${esc(r.id)}">Mover para lixeira</button></div></details></div></div>`};const markup=groups.length?groups.map(([key,group])=>`<details class="vistoria-area-group" data-area-group="${esc(key)}" ${query||vistoriaAreaOpen.get(key)===true?'open':''}><summary><span class="vistoria-area-summary-title">${esc(group.name)}${vistoriaFolderSignalsHtml(group.rows)}</span><small class="vistoria-area-count">${group.rows.length} vistoria(s)</small></summary><div class="vistoria-area-body">${vistoriaAreaTodayHtml(group.rows)}${key?`<div class="area-folder-actions"><button type="button" class="secondary" data-rename-area="${esc(key)}">Renomear área</button><button type="button" class="danger" data-delete-area="${esc(key)}">Excluir área</button></div>`:''}${vistoriaTagFoldersHtml(key,group.rows,showFinalized,card,!!query)||'<p class="muted">Nenhuma vistoria visível nesta área.</p>'}</div></details>`).join(''):`<p class="empty">${query?'Nenhum formulário encontrado.':'Seus formulários aparecerão aqui ao preencher a vistoria.'}</p>`;vistoriaReplaceHistoryMarkup(host,markup);vistoriaRefreshAreaOptions()}
+function renderHistory(){const query=$('historySearch').value.trim().toLocaleLowerCase('pt-BR');const matching=historyItems.filter(r=>matchesFilters(r.document,'__all')).filter(r=>[r.document.meta.author,r.document.meta.title,r.document.meta.number,r.document.meta.workOrder,r.document.meta.date,vistoriaReportArea(r.document),...r.document.records.flatMap(v=>[v.tag,v.area,v.pointWorkOrder,v.completionBy,v.owner])].join(' ').toLocaleLowerCase('pt-BR').includes(query));const showFinalized=$('filterStatus').value;const rows=matching.filter(r=>matchesFilters(r.document,showFinalized)&&vistoriaVisible(r.document,showFinalized)).sort(vistoriaTodayFirst);vistoriaUpdateSituationCount($('filterStatus'),matching.reduce((sum,r)=>sum+vistoriaClosedPointCount(r.document),0));const host=$('historyList');for(const d of host.querySelectorAll('details[data-area-group]'))vistoriaAreaOpen.set(d.dataset.areaGroup,d.open);for(const d of host.querySelectorAll('details[data-tag-group]'))vistoriaTagOpen.set(d.dataset.tagGroup,d.open);const catalog=vistoriaAreaCatalog();const groups=vistoriaGroupRows(rows,catalog);const card=r=>{const d=r.document;return `<div class="entry${vistoriaLaunchedToday(r)?' vistoria-today':''}" data-area-report-id="${esc(r.id)}"><span class="area-drag-handle" draggable="true" title="Arraste para outra área" aria-hidden="true">⠿</span><h3>${esc(d.meta.title||'Relatório de vistoria')}</h3>${vistoriaLaunchedToday(r)?'<span class="vistoria-today-label">'+(vistoriaIsToday(r)?'Executada hoje':'Vistoria de hoje')+'</span>':''}<p class="report-reference">${esc(d.meta.number||'')}</p><p class="report-technician"><b>Técnico:</b> ${esc(String(d.meta.author||'').trim()||'Não informado')}</p>${vistoriaStatusHtml(d)}${vistoriaFolderSignalsHtml([r])}<p>${esc(datefmt(d.meta.date))} · ${d.records.length} ponto(s)${r.id===activeReportId?' · <b>Em edição</b>':''}</p><p class="muted">${esc(vistoriaHistoryPoints(d,showFinalized).map(v=>v.tag).slice(0,5).join(' · '))}</p><div class="actions"><button type="button" data-review-report="${esc(r.id)}">Ver relatório</button><button type="button" class="secondary" data-open-report="${esc(r.id)}">Abrir / editar</button><button type="button" class="secondary vistoria-finalize-action" data-finalize-report="${esc(r.id)}">${vistoriaStatusAction(d)}</button><details class="report-more"><summary>Mais opções</summary><div class="report-more-actions"><button type="button" class="secondary" data-rename-report="${esc(r.id)}">Renomear vistoria</button><button type="button" class="secondary" data-move-report-area="${esc(r.id)}">Mover para área</button><button type="button" class="secondary" data-duplicate-report="${esc(r.id)}">Duplicar vistoria</button><button type="button" class="danger" data-remove-report="${esc(r.id)}">Mover para lixeira</button></div></details></div></div>`};const markup=groups.length?groups.map(([key,group])=>`<details class="vistoria-area-group" data-area-group="${esc(key)}" ${query||vistoriaAreaOpen.get(key)===true?'open':''}><summary><span class="vistoria-area-summary-title">${esc(group.name)}${vistoriaFolderSignalsHtml(group.rows)}</span><small class="vistoria-area-count">${group.rows.length} vistoria(s)</small></summary><div class="vistoria-area-body">${vistoriaAreaTodayHtml(group.rows)}${key?`<div class="area-folder-actions"><button type="button" class="secondary" data-rename-area="${esc(key)}">Renomear área</button><button type="button" class="danger" data-delete-area="${esc(key)}">Excluir área</button></div>`:''}${vistoriaTagFoldersHtml(key,group.rows,showFinalized,card,!!query)||'<p class="muted">Nenhuma vistoria visível nesta área.</p>'}</div></details>`).join(''):`<p class="empty">${query?'Nenhum formulário encontrado.':'Seus formulários aparecerão aqui ao preencher a vistoria.'}</p>`;vistoriaReplaceHistoryMarkup(host,markup);vistoriaRefreshAreaOptions()}
 function blankReport(){records=[];reset();$('title').value='Relatório de vistoria técnica';['reportArea','folderLabels','finalizedAt','reopenedAt','number','workOrder','objective','conclusion','revision','approver','approvalDate','homologator','homologDate','revisionNote'].forEach(k=>$(k).value='');$('date').value=today();activeReportId=newId();render()}
 async function guarded(action){if(busy||historyBusy)return notify('Aguarde a operação em andamento.');if(!historyReady)return notify('O armazenamento ainda não está disponível.');historyBusy=true;try{await action()}catch(e){notify('Não foi possível concluir: '+e.message)}finally{historyBusy=false}}
 async function createNew(){await guarded(async()=>{await persistCurrent();blankReport();await persistCurrent();notify('Nova vistoria aberta. A anterior permanece na lista.');($('identification')||$('meta')).scrollIntoView({behavior:'smooth'})})}
@@ -567,9 +582,7 @@ async function createVistoriaFromWeekly(entry){
 }
 $('newReport').onclick=createNew;$('clear').onclick=createNew;
 $('saveReport').onclick=()=>guarded(async()=>{await persistCurrent();notify('Formulário salvo.')});
-const finalFilter=document.createElement('label');finalFilter.className='vistoria-finalized-filter';finalFilter.innerHTML='<input type="checkbox" id="showFinalizedReports"><span id="finalizedReportsLabel" aria-live="polite">Mostrar finalizadas (0)</span>';$('historyList').before(finalFilter);
-$('showFinalizedReports').checked=vistoriaShowFinalizedPreference();
-$('showFinalizedReports').onchange=()=>{vistoriaSaveFinalizedPreference($('showFinalizedReports').checked);renderHistory();};
+$('filterStatus').value=vistoriaSituationPreference();
 const dailyStyle=document.createElement('style');dailyStyle.textContent='.vistoria-area-today{margin:8px 0 12px;padding:9px 12px;border:1px solid #93c5fd;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px;font-weight:700}#historyList .entry.vistoria-today{outline:2px solid #2563eb;outline-offset:0;border-top:1px solid #93c5fd;border-right:1px solid #93c5fd;border-bottom:1px solid #93c5fd;border-radius:8px;background:#eff6ff;padding:14px;margin:10px 0}#historyList .vistoria-tag-today-label{display:inline-block;background:#dbeafe;color:#1e40af;font-size:11px;font-weight:700;border:1px solid #93c5fd;border-radius:5px;padding:3px 6px;white-space:nowrap}.vistoria-today-label{display:inline-block;font-size:12px;font-weight:700;background:#dbeafe;color:#1e40af;padding:4px 8px;border-radius:5px;margin-bottom:5px}';document.head.append(dailyStyle);
 let vistoriaLastDay=today();function vistoriaRefreshDay(){const day=today();if(day!==vistoriaLastDay){vistoriaLastDay=day;renderHistory();}}
 setInterval(vistoriaRefreshDay,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)vistoriaRefreshDay();});window.addEventListener('focus',vistoriaRefreshDay);

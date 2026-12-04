@@ -329,20 +329,20 @@ test('áreas locais iniciam recolhidas, abrem na busca e preservam escolha expl�
  state.set('britagem',false);assert.equal(evaluate(state,'britagem'),'');
 });
 
-test('Mostrar finalizadas mantém áreas e pastas abertas ou fechadas e informa a quantidade',()=>{
- const source=readFileSync('history.js','utf8');
- const cloud=readFileSync('google-drive-sync.js','utf8');
- const snippet=source.slice(source.indexOf('function vistoriaFinalizedLabel'),source.indexOf('function vistoriaVisible'));
- const label=new Function(snippet+';return vistoriaFinalizedLabel;')();
- assert.equal(label(2,true),'Mostrar finalizadas (2 pontos)');
- assert.match(label(0,true),/nenhuma encontrada/);
- const handler=source.match(/\$\('showFinalizedReports'\)\.onchange=(.*);/)[1];
- const checkbox={checked:false}, states=[false,true,false], calls=[];
- const toggle=new Function('$','vistoriaSaveFinalizedPreference','renderHistory','return '+handler)(()=>checkbox,checked=>calls.push(checked),()=>calls.push('render'));
- for(const checked of [true,false,true,false]){checkbox.checked=checked;toggle();assert.deepEqual(states,[false,true,false]);}
- assert.deepEqual(calls,[true,'render',false,'render',true,'render',false,'render']);
- assert.doesNotMatch(source,/vistoriaRevealFinalizedAreas/);
- assert.doesNotMatch(cloud,/vistoriaRevealFinalizedAreas/);
+test('Situação substitui a caixa e preserva áreas e pastas',()=>{
+ const source=readFileSync('history.js','utf8'), cloud=readFileSync('google-drive-sync.js','utf8'), html=readFileSync('index.html','utf8');
+ const snippet=source.slice(source.indexOf('function vistoriaAllPointsClosed'),source.indexOf('function refreshVistoriaCloudStatuses'));
+ const {visible,points}=new Function(snippet+';return {visible:vistoriaVisible,points:vistoriaHistoryPoints};')();
+ const mixed={meta:{},records:[{status:'Pendente'},{status:'Corrigido'},{status:'Em acompanhamento'},{status:'Sem pendência'}]};
+ assert.equal(points(mixed,'__all').length,4);
+ assert.deepEqual(points(mixed,'__finalized').map(p=>p.status),['Corrigido','Sem pendência']);
+ assert.deepEqual(points(mixed,'').map(p=>p.status),['Pendente','Em acompanhamento']);
+ assert.deepEqual(points(mixed,'Pendente').map(p=>p.status),['Pendente']);
+ assert.equal(visible(mixed,'__finalized'),true);
+ assert.equal(visible({meta:{},records:[{status:'Pendente'}]},'__finalized'),false);
+ assert.match(html,/<select id="filterStatus">.*value="__finalized"/);
+ assert.doesNotMatch(source,/showFinalizedReports|vistoriaRevealFinalizedAreas/);
+ assert.doesNotMatch(cloud,/showFinalizedReports|vistoriaRevealFinalizedAreas/);
  assert.match(cloud,/disclosureState\.areas\.set\(d\.dataset\.cloudArea,d\.open\)/);
  assert.match(cloud,/disclosureState\.tags\.set\(folder\.dataset\.cloudTag,folder\.open\)/);
 });
