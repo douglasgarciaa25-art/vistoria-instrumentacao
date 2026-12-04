@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const source=readFileSync(new URL('./pwa.js',import.meta.url),'utf8');
-function setup({saveError=false,busy=false,autoActivate=true,activateElsewhere=false}={}){
+function setup({saveError=false,busy=false,autoActivate=true,activateElsewhere=false,cloudBusy=false}={}){
  const events=[],timers=new Map();let next=0,button=null;
  class Target{
   constructor(){this.handlers=new Map();this.state='installed';this.inert=false;this.style={};}
@@ -19,9 +19,10 @@ function setup({saveError=false,busy=false,autoActivate=true,activateElsewhere=f
  doc.getElementById=id=>{if(!nodes.has(id))nodes.set(id,new Target());return nodes.get(id)};
  doc.querySelector=s=>s==='main'?main:{append:b=>{button=b}};doc.createElement=()=>new Target();
  doc.visibilityState='visible';
- const ctx={document:doc,navigator:{serviceWorker:sw,onLine:true},matchMedia:()=>({matches:false}),addEventListener(){},historyReady:true,busy,historyBusy:false,persistCurrent:async()=>{events.push('save');if(saveError)throw Error('Falha no armazenamento')},location:{reload(){events.push('reload')}},notify:m=>events.push(m),setTimeout:fn=>{timers.set(++next,fn);return next},clearTimeout:id=>timers.delete(id)};
+ const cloud={isSyncBusy:()=>cloudBusy,setUpdatePriority:value=>{events.push(value?'prioridade':'retomar');}};
+ const ctx={...(cloudBusy?{window:{VistoriaGoogleDrive:cloud}}:{}),document:doc,navigator:{serviceWorker:sw,onLine:true},matchMedia:()=>({matches:false}),addEventListener(){},historyReady:true,busy,historyBusy:false,persistCurrent:async()=>{events.push('save');if(saveError)throw Error('Falha no armazenamento')},location:{reload(){events.push('reload')}},notify:m=>events.push(m),setTimeout:fn=>{timers.set(++next,fn);return next},clearTimeout:id=>timers.delete(id)};
  vm.runInNewContext(source,ctx);
- return {events,timers,main,sw,reg,worker,click:async()=>{await new Promise(resolve=>setImmediate(resolve));assert.ok(button,'botão criado após registro');if(activateElsewhere){reg.waiting=null;worker.state='activated';sw.controller=worker;}const fn=[...button.handlers.get('click')][0];return fn()},button:()=>button};
+ return {events,timers,main,sw,reg,worker,finishCloud:()=>{cloudBusy=false;},click:async()=>{await new Promise(resolve=>setImmediate(resolve));assert.ok(button,'botão criado após registro');if(activateElsewhere){reg.waiting=null;worker.state='activated';sw.controller=worker;}const fn=[...button.handlers.get('click')][0];return fn()},button:()=>button};
 }
 test('salva antes de ativar e recarrega uma única vez',async()=>{const s=setup();await s.click();assert.deepEqual(s.events,['save','activate','reload']);});
 test('falha de salvamento não ativa nem recarrega e desbloqueia botão',async()=>{const s=setup({saveError:true});await s.click();assert.deepEqual(s.events,['save','Falha no armazenamento']);assert.equal(s.button().disabled,false);assert.equal(s.main.inert,false);});
@@ -38,3 +39,7 @@ test('instalação fica visível abaixo do backup na aba Nuvem',()=>{
  assert.doesNotMatch(layout,/extras\.append\(extrasTitle,backup,install\)/);
  assert.match(html,/id="installApp"[^>]*>Baixar \/ instalar aplicativo/);
 });
+
+
+test('atualização tem prioridade sobre a sincronização e salva antes de recarregar',async()=>{const s=setup({cloudBusy:true});const pending=s.click();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(s.events,['prioridade']);s.finishCloud();for(const cb of [...s.timers.values()])cb();await pending;assert.deepEqual(s.events,['prioridade','save','activate','reload']);});
+test('sincronização cede nos limites seguros de cada registro',()=>{const cloud=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.match(cloud,/setUpdatePriority:value=>/);assert.match(cloud,/for \(const row of local\) \{\s*if\(appUpdatePriority\)return/);assert.match(cloud,/for\(const item of remote\)\{\s*if\(appUpdatePriority\)return/);});

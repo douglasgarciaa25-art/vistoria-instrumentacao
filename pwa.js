@@ -35,12 +35,22 @@
   async function apply(){
    if(updating)return;
    if(typeof historyReady==='undefined'||!historyReady||typeof persistCurrent!=='function'){message('Aguarde o carregamento das vistorias antes de atualizar.');return;}
-   if((typeof busy!=='undefined'&&busy)||(typeof historyBusy!=='undefined'&&historyBusy)||(typeof cloudWorking!=='undefined'&&cloudWorking)||(typeof window!=='undefined'&&window.VistoriaGoogleDrive?.isSyncBusy?.())){message('Conclua a operação em andamento e tente novamente.');return;}
+   if((typeof busy!=='undefined'&&busy)||(typeof historyBusy!=='undefined'&&historyBusy)){message('Conclua a operação em andamento e tente novamente.');return;}
+   const weekly=document.getElementById('view-weekly'),hours=document.getElementById('wdForm');
+   if(weekly?.hidden===false&&hours?.hidden===false){message('Salve ou feche o lançamento de horas antes de atualizar.');return;}
+   const cloud=typeof window!=='undefined'?window.VistoriaGoogleDrive:null;
    const main=document.querySelector('main'),wasInert=main?.inert;
    updating=true;action.disabled=true;action.textContent='Salvando…';if(main)main.inert=true;
    let reloading=false;
    try{
-    await persistCurrent();
+    cloud?.setUpdatePriority?.(true);
+    if(cloud?.isSyncBusy?.()||(typeof cloudWorking!=='undefined'&&cloudWorking)){
+     action.textContent='Priorizando atualização…';
+     for(let attempt=0;attempt<150&&(cloud?.isSyncBusy?.()||(typeof cloudWorking!=='undefined'&&cloudWorking));attempt++)await new Promise(resolve=>setTimeout(resolve,200));
+     if(cloud?.isSyncBusy?.()||(typeof cloudWorking!=='undefined'&&cloudWorking))throw Error('Ainda há uma operação de sincronização protegida. Seus dados estão preservados; tente atualizar novamente.');
+    }
+    if((typeof busy!=='undefined'&&busy)||(typeof historyBusy!=='undefined'&&historyBusy))throw Error('Conclua a operação em andamento e tente novamente.');
+    action.textContent='Salvando…';await persistCurrent();
     action.textContent='Atualizando…';
     if(!reg.waiting&&sw.controller===shownController&&shownWorker?.state!=='activated'&&navigator.onLine!==false)await reg.update();
     const worker=reg.waiting;
@@ -48,7 +58,7 @@
     else if(!(sw.controller&&(sw.controller!==shownController||shownWorker?.state==='activated')))throw Error('Nova versão ainda não disponível. Tente novamente.');
     reloading=true;location.reload();
    }catch(error){action.textContent='Tentar atualizar';message(error?.message||'Não foi possível atualizar. Tente novamente.');}
-   finally{if(!reloading){updating=false;action.disabled=false;if(main)main.inert=wasInert;}}
+   finally{if(!reloading){cloud?.setUpdatePriority?.(false);updating=false;action.disabled=false;if(main)main.inert=wasInert;}}
   }
   const watch=()=>{const worker=reg.installing;if(worker&&worker!==observed){observed=worker;worker.addEventListener('statechange',ready);}ready();};
   // Automatic updates only from the home screen, after the editor and sync are idle.
@@ -60,13 +70,13 @@
     typeof saveTimer!=='undefined'&&!saveTimer&&typeof busy!=='undefined'&&!busy&&
     typeof historyBusy!=='undefined'&&!historyBusy&&typeof editing!=='undefined'&&editing===null&&
     typeof window!=='undefined'&&typeof window.VistoriaGoogleDrive?.isSyncBusy==='function'&&
-    !window.VistoriaGoogleDrive.isSyncBusy();
+    true;
   }
   function autoApply(){
    if(reg.waiting&&!updating&&action&&autoUpdateSafe())void apply();
   }
-  reg.addEventListener('updatefound',watch);watch();
-  if(typeof setInterval==='function')setInterval(autoApply,15000);
+  reg.addEventListener('updatefound',watch);watch();if(navigator.onLine!==false)void reg.update().catch(()=>{});
+  if(typeof setInterval==='function')setInterval(autoApply,2000);
   // Detecta atualizações instaladas enquanto o usuário estava em outro aplicativo.
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){watch();if(navigator.onLine!==false)void reg.update().catch(()=>{});}});
  }).catch(()=>{state.textContent='Modo offline indisponível. O aplicativo funciona com internet.'});
