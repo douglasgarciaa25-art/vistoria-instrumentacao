@@ -205,15 +205,15 @@
   const record=entry=>{const {fields:f,raw,extra,moved}=entry;if(!f.os||!f.Motivo){paragraph(raw);return;}const color=moved?(/corretiva/i.test(f.type)?amber:blue):red;
    const type=moved?'Remanejamento - '+(/corretiva/i.test(f.type)?'Corretiva':/programada/i.test(f.type)?'Programada':f.type):'Justificativa registrada';
    const head=[f.os,f.tag].filter(Boolean).join(' | ');
-   const lines=[];const add=(s,size=10,ff=font,c=ink)=>{for(const l of wrap(s,CW-28,ff,size))lines.push({l,size,ff,c,h:size+3});};
+   const lines=[];const add=(s,size=10,ff=font,c=ink)=>{for(const l of wrap(s,CW-28,ff,size))lines.push({l,size,ff,c,h:size+2});};
    add(head,12,bold);add(type+(moved&&f.De&&f.Para?' | '+cap(f.De)+' > '+cap(f.Para):f.day?' | '+cap(f.day):'')+(f['Técnico']?' | Técnico: '+f['Técnico']:''),9,bold,color);
    if(f.Atividade)add('Atividade: '+f.Atividade);add('Motivo: '+f.Motivo,10,bold);
    const meta=[f['Registrado por']?'Registrado por: '+f['Registrado por']:'',f['Data/hora']||'',f['Dia original']&&f['Dia original']!==f.De?'Dia original: '+f['Dia original']:'',f.week&&(!confirmed||f.week!=='Semana '+selectedWeek)?f.week:'',...extra].filter(Boolean).join(' | ');if(meta)add(meta,8.5,font,muted);
-   let at=0;const full=lines.reduce((n,l)=>n+l.h,16);if(full<=H-150)ensure(full+6);
-   while(at<lines.length){ensure(35);let count=0,h=16;while(at+count<lines.length&&h+lines[at+count].h<=y-42){h+=lines[at+count].h;count++;}if(!count){page();continue;}p.drawRectangle({x:M,y:y-h,width:CW,height:h,color:white,borderColor:line,borderWidth:.8});p.drawRectangle({x:M+1,y:y-h+5,width:3,height:h-10,color});let yy=y-10;for(const l of lines.slice(at,at+count)){yy-=l.size;draw(l.l,M+11,yy,l.size,l.ff,l.c);yy-=3;}at+=count;y-=h+6;}
+   let at=0;const full=lines.reduce((n,l)=>n+l.h,12);if(full<=H-150)ensure(full+5);
+   while(at<lines.length){ensure(35);let count=0,h=12;while(at+count<lines.length&&h+lines[at+count].h<=y-42){h+=lines[at+count].h;count++;}if(!count){page();continue;}p.drawRectangle({x:M,y:y-h,width:CW,height:h,color:white,borderColor:line,borderWidth:.8});p.drawRectangle({x:M+1,y:y-h+5,width:3,height:h-10,color});let yy=y-7;for(const l of lines.slice(at,at+count)){yy-=l.size;draw(l.l,M+11,yy,l.size,l.ff,l.c);yy-=2;}at+=count;y-=h+5;}
   };
   if(!entries.length)paragraph('Nenhuma justificativa registrada na planilha.');
-  for(const [title,items] of [['01  Remanejamentos de OS',entries.filter(e=>e.moved)],['02  Demais justificativas registradas',entries.filter(e=>!e.moved)]]){if(items.length){section(title);for(const entry of items)record(entry);}}
+  for(const [title,items] of [['01  Remanejamentos de OS',entries.filter(e=>e.moved)],['02  Demais justificativas registradas',entries.filter(e=>!e.moved)]]){if(items.length){ensure(34);y-=5;draw(title,M,y,14,bold,accent);y-=17;for(const entry of items)record(entry);}}
   const pages=doc.getPages();pages.forEach((pg,i)=>{pg.drawRectangle({x:M,y:33,width:CW,height:.6,color:line});const footer='Fonte: '+m.source_sheet+' · '+m.source_range+' | Atualização: '+stamp;const f=wrap(footer,CW-55,font,7.5);f.slice(0,2).forEach((s,j)=>pg.drawText(clean(s),{x:M,y:23-j*9,size:7.5,font,color:muted}));pg.drawText((i+1)+' / '+pages.length,{x:W-M-36,y:23,size:8,font,color:muted});});
   const blob=new Blob([await doc.save()],{type:'application/pdf'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Painel-gerencial-'+unit+'-'+(confirmed?selectedWeek:'programacao-atual')+'-'+new Date(m.captured_at).toISOString().replace(/[:.]/g,'-')+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
  }
