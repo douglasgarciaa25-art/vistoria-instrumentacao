@@ -639,7 +639,7 @@ test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confi
   p[28][10]='[VT abcdefabcdefabcdefabcdef] Semana 2026-11-30 | OS 1 | TAG | QUINTA | Motivo: teste atualizado';
   const names=['Programadas','Corretivas'].map(s=>s+' Instrumentação '+unit);
   const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:names.map(title=>({properties:{title,gridProperties:{columnCount:15,rowCount:35}}}))}}),mcp__Google_Drive__get_spreadsheet_range:async({sheet_name})=>({result:{values:sheet_name===names[0]?p:c}}),mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[]}})};
-  const result=await readLiveManager(unit,tools);assert.match(result.justifications[0],/teste atualizado/);assert.equal(result.daily.rows[0].cells[0].value,'1:00');assert.equal(result.metrics[4].value,'1');assert.equal(result.metrics[5].value,'1:00');
+  const result=await readLiveManager(unit,tools);assert.match(result.justifications[0],/teste atualizado/);assert.equal(result.daily.rows.find(r=>r.day==='QUINTA').cells[0].value,'1:00');assert.equal(result.metrics[4].value,'1');assert.equal(result.metrics[5].value,'1:00');
   const handler=makeHandler({auth:async()=>tech,db:async()=>[],liveManager:async u=>{assert.equal(u,unit);return result;}});
   const r=await invoke(handler,'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(r.status,200);assert.deepEqual(r.body.manager.justifications,result.justifications);
   const fail=await invoke(makeHandler({auth:async()=>tech,db:async()=>[],liveManager:async()=>{throw Error('offline')}}),'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(fail.status,503);
