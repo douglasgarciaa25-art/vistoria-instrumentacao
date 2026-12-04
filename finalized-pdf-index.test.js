@@ -26,7 +26,7 @@ test('worker reserva IDs persistentes e só cria/retira atalhos, preservando a o
   if(path.startsWith('vistoria_final_pdf_links?')){if(opts?.method==='POST'){links.set(body.report_id,body);return [];}if(path.includes('active=eq.true'))return [...links.values()].filter(x=>x.active);const id=decodeURIComponent(path.split('report_id=eq.')[1].split('&')[0]);if(opts?.method==='PATCH'){Object.assign(links.get(id),body);return [];}return links.has(id)?[links.get(id)]:[];}
   throw Error(path);
  };
- const options={db,root:async()=>'root_test',list:async()=>[{id:'pdf-test',mimeType:'application/pdf',size:'100',name:'Original.pdf',createdTime:'2026-12-04T15:00:00Z'}],readPdf:async()=>Buffer.from('fake'),parse:async()=>({id:'report-test',document:doc}),readReport:async()=>current,reserve:async()=>String(++n),write:async x=>writes.push(x),hide:async x=>hidden.push(x)};
+ const options={existingFolders:{},db,root:async()=>'root_test',list:async()=>[{id:'pdf-test',mimeType:'application/pdf',size:'100',name:'Original.pdf',createdTime:'2026-12-04T15:00:00Z'}],readPdf:async()=>Buffer.from('fake'),parse:async()=>({id:'report-test',document:doc}),readReport:async()=>current,reserve:async()=>String(++n),write:async x=>writes.push(x),hide:async x=>hidden.push(x)};
  assert.equal((await syncFinalizedPdfShortcuts(options)).linked,1);
  assert.equal(n,5);assert.equal(writes.at(-1).target,'pdf-test');assert.equal(links.get('report-test').active,true);assert.equal(links.get('report-test').ready,true);
  assert.equal((await syncFinalizedPdfShortcuts(options)).linked,0);assert.equal(n,5);
