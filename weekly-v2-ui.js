@@ -168,7 +168,7 @@
   const bars=[['Total programado',0,rgb(0,.44,.75)],['HH realizado',3,rgb(.26,.64,.43)],['Não programado',5,rgb(.83,.47,.04)],['Disponível padrão',8,rgb(.47,.56,.67)]].map(([name,i,color])=>({name,color,value:Math.max(0,hh(m.metrics[i]?.value))}));const max=Math.max(1,...bars.map(b=>b.value));section('Comparativo de HH');for(const b of bars){ensure(40);draw(b.name+' · '+wdHH(b.value),M,y,10,bold);y-=18;p.drawRectangle({x:M,y:y-7,width:CW,height:9,color:line});if(b.value)p.drawRectangle({x:M,y:y-7,width:CW*b.value/max,height:9,color:b.color});y-=22;}
   section('Justificativas');for(const j of m.justifications?.length?m.justifications:['Nenhuma justificativa registrada na planilha.'])paragraph(j);
   const pages=doc.getPages();pages.forEach((pg,i)=>pg.drawText('Página '+(i+1)+' / '+pages.length,{x:W-M-88,y:20,size:9,font,color:muted}));
-  const blob=new Blob([await doc.save()],{type:'application/pdf'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Painel-gerencial-'+unit+'-'+(confirmed?selectedWeek:'programacao-atual')+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  const blob=new Blob([await doc.save()],{type:'application/pdf'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Painel-gerencial-'+unit+'-'+(confirmed?selectedWeek:'programacao-atual')+'-'+new Date(m.captured_at).toISOString().replace(/[:.]/g,'-')+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
  }
  function renderNativeManager(unit){
   const block=$('wdNativeManager'),summary=$('wdSummary'),charts=$('wdChart');
