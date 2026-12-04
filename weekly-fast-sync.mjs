@@ -115,10 +115,10 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
    if(!Array.isArray(rows)||str(rows[0]?.[ci])!==j.technician||str(rows[0]?.[(other.planned?6:5)+3*other.techs.length])!=='Total')throw Error('Colunas alteradas');
    if(other.planned){if(JSON.stringify(weeklyLayout(rows[0],true).techs)!==JSON.stringify(other.techs))throw Error('Equipe alterada na planilha');const current=rows.slice(1).filter(r=>str(r[0])&&str(r[1])).map(r=>({os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),planned_minutes:str(r[4])?Math.round(Number(str(r[4]).replace(',','.'))*60):null}));const signature=C.directSignature([{...other,items:current}],j.unit);if(signature!==sig)throw Error('Programação mudou na planilha. Reconfirme a semana.');}
    for(const [i,r] of rows.slice(1).entries()){if(other.name===name&&i+3===row)continue;const d=day(j.week,r[2]);if(!str(r[0])||!d||!str(r[ci])||!str(r[ci+1]))continue;
-    const span=C.duration(C.directTime(str(r[ci])),C.directTime(str(r[ci+1])),0),epoch=Date.parse(d+'T00:00:00Z')/60000;spans.push([epoch+span.start_min,epoch+span.end_min,d,span.minutes]);}
+    const span=C.duration(C.directTime(str(r[ci])),C.directTime(str(r[ci+1])),0),epoch=Date.parse(d+'T00:00:00Z')/60000;spans.push([epoch+span.start_min,epoch+span.end_min,d,span.minutes,str(r[0])]);}
   }
   const epoch=Date.parse(date+'T00:00:00Z')/60000, start=epoch+j.start_min,end=epoch+j.end_min;
-  if(!resetting&&(spans.some(x=>x[0]<end&&start<x[1])||spans.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0)+j.end_min-j.start_min>720))throw Error('Sobreposição ou limite de 12 HH na planilha');
+  const hoursConflict=!resetting&&C.directHoursConflict(spans,date,start,end);if(hoursConflict)throw Error(hoursConflict);
   const current=await cells(name,row,last);
   const watched=resetting?Array.from({length:total+1},(_,i)=>i):[0,1,2,3,4,5,ix,ix+1,ix+2,total];if(watched.some(k=>JSON.stringify(raw(current[k])||null)!==JSON.stringify(raw(c[k])||null)))throw Error('A linha mudou durante a conferência');
   const requests=[],write=(col,values)=>requests.push({updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:col,endColumnIndex:col+values.length},rows:[{values:values.map(v=>v===null?{}:({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}}))}],fields:'userEnteredValue'}});

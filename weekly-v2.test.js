@@ -436,3 +436,14 @@ test('layout compacto de execução mantém os rádios nativos e justificativa o
 test('divergência de HH abaixo e acima usa o mesmo destaque vermelho e mensagem explícita',()=>{const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/Incompatível com o programado — Acima do planejado/);assert.match(ui,/Incompatível com o programado — Abaixo do planejado/);assert.match(ui,/\.wd-variance\[data-variance=short\],#view-weekly \.wd-variance\[data-variance=excess\]\{background:#fde4e4;color:#a12626/);assert.match(ui,/✓ Conforme planejado/);});
 
 test('justificativa de diferença autentica técnico e mantém operação separada da não execução',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');let data;const handler=makeHandler({auth:async()=>tech,db:async()=>[],justifyDifference:async b=>{data=b;return {state:'synced'}}});const b={action:'direct-justify-difference',week:currentProgrammingWeek(),unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Motivo',expected_planned:120,expected_actual:60};assert.equal((await invoke(handler,'POST',{...b,expected_actual:120})).status,400);assert.equal((await invoke(handler,'POST',b)).status,200);assert.equal(data.actor,tech.google_subject);assert.equal(data.expectedActual,60);assert.equal(data.executed,undefined);const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Justificar diferença/);assert.match(ui,/Diferença justificada/);assert.match(ui,/action:'direct-justify-difference'/);});
+
+test('reprogramação valida novo dia e informa OS e horário que causam conflito',()=>{
+ const week='2026-11-30',old=C.directDay(week,'QUARTA'),day=C.directDay(week,'QUINTA'),base=d=>Date.parse(d+'T00:00:00Z')/60000;
+ const other=[base(old)+540,base(old)+660,old,120,'123'];
+ assert.equal(C.directHoursConflict([other],day,base(day)+540,base(day)+660),'');
+ const same=[base(day)+600,base(day)+660,day,60,'456',true];
+ assert.match(C.directHoursConflict([same],day,base(day)+540,base(day)+660),/03\/12\/2026.*OS 456.*10:00–11:00.*aguardando sincronização/);
+ assert.equal(C.directHoursConflict([same],day,base(day)+660,base(day)+720),'');
+ const limit=[base(day),base(day)+660,day,660,'789'];
+ assert.match(C.directHoursConflict([limit],day,base(day)+720,base(day)+840),/Limite de 12 HH.*Já apontado: 11h 00min; saldo: 1h 00min/);
+});
