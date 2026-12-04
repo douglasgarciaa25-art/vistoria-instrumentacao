@@ -373,3 +373,28 @@ test('formulário de horas compacto: aviso de programação ocupa toda a largura
  assert.match(ui,/id="wdExecuted"/);
  assert.match(ui,/id="wdOpenVistoria"/);
 });
+
+import {mergeWeeklyJustification,markWeeklyNotExecuted} from './weekly-fast-sync.mjs';
+test('justificativas preservam registros manuais e reenvio não duplica OS',()=>{
+ const key='1234567890abcdef12345678',manual='Nota manual\nOutra nota';
+ const first=mergeWeeklyJustification(manual,key,'OS 001 | Motivo: bloqueio');
+ assert.equal(first,manual+'\n[VT '+key+'] OS 001 | Motivo: bloqueio');
+ assert.equal(mergeWeeklyJustification(first,key,'OS 001 | Motivo: bloqueio'),first);
+ assert.equal(mergeWeeklyJustification(first,key,'OS 001 | Motivo: falta de acesso'),manual+'\n[VT '+key+'] OS 001 | Motivo: falta de acesso');
+ assert.throws(()=>mergeWeeklyJustification(first+'\n'+first,key,'x'),/duplicada/);
+});
+test('não execução sem justificativa é recusada antes da trava ou planilha',async()=>{
+ let accessed=false;
+ await assert.rejects(markWeeklyNotExecuted({unit:'BV',rowKey:'x',signature:'s',actor:'actor',reason:'   '},{db:async()=>{accessed=true;throw Error('unexpected')}}),/justificativa/);
+ assert.equal(accessed,false);
+});
+test('API valida motivo e usa identidade autenticada, sem horários fictícios',async()=>{
+ const current=C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
+ const payload={week:current,action:'direct-not-executed',unit:'DW',row_key:'row',signature:'sig',technician:'Outro técnico',actor:'forjado'};
+ let sent;
+ const handler=makeHandler({auth:async()=>tech,db:async()=>[],notExecuted:async data=>{sent=data;return {state:'synced'}}});
+ assert.equal((await invoke(handler,'POST',{...payload,reason:'   '})).status,400);
+ assert.equal(sent,undefined);
+ const result=await invoke(handler,'POST',{...payload,reason:'Equipamento indisponível'});
+ assert.equal(result.status,200);assert.equal(sent.actor,tech.google_subject);assert.equal(sent.registeredBy,tech.technician_name);assert.equal(sent.reason,'Equipamento indisponível');assert.equal(sent.start,undefined);assert.equal(sent.end,undefined);
+});
