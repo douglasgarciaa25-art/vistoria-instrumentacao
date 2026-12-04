@@ -27,8 +27,8 @@ export function googleAdapter(request=weeklyGoogleRequest){
  return {
   mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id})=>{exact(spreadsheet_id);return {result:await request('?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))'))}},
   mcp__Google_Drive__get_spreadsheet_range:async({spreadsheet_id,sheet_name,range})=>{exact(spreadsheet_id);return {result:await request('/values/'+encodeURIComponent(a1(sheet_name,range))+'?valueRenderOption=FORMATTED_VALUE')}},
-  mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{exact(spreadsheet_id);for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||a1(m[1],m[2])!==r)throw Error('Intervalo não autorizado');}return {result:await request('?includeGridData=true&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent('sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,dataValidation,effectiveValue,effectiveFormat(numberFormat,backgroundColor,backgroundColorStyle)))))'))}},
-  mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);if(!Array.isArray(requests)||requests.length>3||requests.some(r=>Object.keys(r).length!==1||!r.updateCells||r.updateCells.fields!=='userEnteredValue'||![0,2093958954,1184093932,839412743].includes(r.updateCells.range.sheetId)||r.updateCells.range.startRowIndex<2))throw Error('Escrita fora do escopo');return {result:await request(':batchUpdate',{method:'POST',body:{requests}})}}
+  mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{exact(spreadsheet_id);for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||a1(m[1],m[2])!==r)throw Error('Intervalo não autorizado');}return {result:await request('?includeGridData=true&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent('sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,note,dataValidation,effectiveValue,effectiveFormat(numberFormat,backgroundColor,backgroundColorStyle)))))'))}},
+  mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);if(!Array.isArray(requests)||requests.length>3||requests.some(r=>Object.keys(r).length!==1||!r.updateCells||!(r.updateCells.fields==='userEnteredValue'||(r.updateCells.fields==='userEnteredValue,note'&&r.updateCells.range.startColumnIndex===2&&r.updateCells.range.endColumnIndex===3&&r.updateCells.range.endRowIndex===r.updateCells.range.startRowIndex+1))||![0,2093958954,1184093932,839412743].includes(r.updateCells.range.sheetId)||r.updateCells.range.startRowIndex<2))throw Error('Escrita fora do escopo');return {result:await request(':batchUpdate',{method:'POST',body:{requests}})}}
  };
 }
 
@@ -45,6 +45,7 @@ export async function refreshInstrumentation(tools,db){
   const v=response.result?.values;if(!Array.isArray(v)||v[1]?.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|'+(planned?'HH Estimado':'HH'))throw Error('Cabeçalho alterado: '+name);
   const {starts,total,techs,active}=weeklyLayout(v[1],planned);
   const items=v.slice(2).map((r,i)=>({r,row:i+3})).filter(x=>str(x.r[0])&&str(x.r[1])).map(({r,row})=>({row,os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),area:area(r[3]),planned_minutes:num(r[4])===null?null:Math.round(num(r[4])*60),executed:planned?str(r[5]):'',total_minutes:minutes(r[total]),technicians:starts.map((j,k)=>({name:techs[k],start:str(r[j]),end:str(r[j+1]),minutes:minutes(r[j+2])}))}));
+  if(!extra&&items.length){const lastRow=items[items.length-1].row;const notes=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!C3:C"+lastRow]});const data=notes.result?.sheets?.find(s=>s.properties?.sheetId===id)?.data?.[0];if(!data)throw Error('Notas de remanejamento indisponíveis');for(const item of items){const n=data.rowData?.[item.row-1-(data.startRow??2)]?.values?.[0]?.note;const move=C.readMoveNote(n,item);if(move)item.remanejamento={week:move.week,original:move.original,day:move.day};}}
   const manager=planned?await nativeManager(tools,spreadsheet_id,name,v,total):null;
   const group={name,unit,planned,techs,active_techs:active,items,read_only:extra,...(manager?{manager}:{})};if(extra){if(planned&&!manager)throw Error('Painel gerencial não compatível');const pair=extraGroups.get(unit)||[];pair.push(group);extraGroups.set(unit,pair);}else groups.push(group);
  }catch(e){if(!extra)throw e;extraGroups.delete(unit);}}
@@ -216,11 +217,12 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
    if(condition&&(condition.type!=='ONE_OF_LIST'||!condition.values?.some(v=>str(v.userEnteredValue)===day)))throw Error('Dia não permitido pela validação original da planilha.');
   };
   const first=await read();check(first);await busyJobs();const current=await read();check(current);
-  if(current.some((v,i)=>JSON.stringify(raw(v))!==JSON.stringify(raw(first[i]))))throw Error('Linha modificada durante a conferência.');
-  // Escrever exclusivamente C, sem alterar fórmulas, horários ou status.
-  await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests:[{updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:2,endColumnIndex:3},rows:[{values:[{userEnteredValue:{stringValue:day}}]}],fields:'userEnteredValue'}}]});written=true;
+  if(current.some((v,i)=>JSON.stringify(raw(v))!==JSON.stringify(raw(first[i])))||String(current[2]?.note??'')!==String(first[2]?.note??''))throw Error('Linha modificada durante a conferência.');
+  const moveNote=C.writeMoveNote(current[2]?.note,target,day,week);
+  // Escrever exclusivamente o dia e sua nota em C, sem alterar fórmulas, horários ou status.
+  await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests:[{updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:2,endColumnIndex:3},rows:[{values:[{userEnteredValue:{stringValue:day},note:moveNote}]}],fields:'userEnteredValue,note'}}]});written=true;
   const verified=await read();
-  if(rowKeyOf(verified)!==nextKey||Array.from({length:layout.total+1},(_,i)=>i).some(i=>i!==2&&JSON.stringify(raw(verified[i]))!==JSON.stringify(raw(current[i]))))throw Error('Mudança efetuada, mas a conferência da linha precisa ser revisada na planilha.');
+  if(rowKeyOf(verified)!==nextKey||verified[2]?.note!==moveNote||Array.from({length:layout.total+1},(_,i)=>i).some(i=>i!==2&&JSON.stringify(raw(verified[i]))!==JSON.stringify(raw(current[i]))))throw Error('Mudança efetuada, mas a conferência da linha precisa ser revisada na planilha.');
   await refresh(tools,db);
   // Não sobrescrever uma vinculação alterada por outra operação.
   const updated=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
