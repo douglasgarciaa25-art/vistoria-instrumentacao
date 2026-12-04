@@ -427,3 +427,5 @@ test('não execução BV/DW escreve somente F e quadro existente, conserva HH e 
   await assert.rejects(markWeeklyNotExecuted(args,options),/já está concluída/);assert.equal(writes.length,2);assert.equal(released,3);
  }
 });
+
+test('layout compacto de execução mantém os rádios nativos e justificativa obrigatória',()=>{const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/class="wd-execution-options" role="radiogroup"/);assert.match(ui,/type="radio" name="wdExecution" id="wdExecuted"/);assert.match(ui,/type="radio" name="wdExecution" id="wdNotExecuted"/);assert.match(ui,/\.wd-execution-option input\[type=radio\].*width:18px/);assert.match(ui,/id="wdReasonLabel" hidden/);assert.match(ui,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);});
