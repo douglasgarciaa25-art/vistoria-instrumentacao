@@ -48,7 +48,7 @@
   $('reportOtherStatus').hidden=!stats.other;
   $('reportOtherStatus').textContent=stats.other?stats.other+' ponto(s) com situação não classificada.':'';
  }
- const storage=document.createElement('div');storage.id='view-cloud';storage.className='app-view';storage.innerHTML='<div class="view-heading"><div><p class="eyebrow">GOOGLE DRIVE</p><h2>Vistorias na nuvem Google</h2><p>Organize suas vistorias, acompanhe a equipe e sincronize com segurança.</p></div></div>';
+ const storage=document.createElement('div');storage.id='view-cloud';storage.className='app-view';storage.innerHTML='<div class="view-heading"><div><p class="eyebrow">GOOGLE DRIVE</p><h2>Nuvem</h2></div></div>';
  cloud.id='googleCloudHost';
  meta.id='identification';home.append(history);editor.append(meta,$('form'));report.append(review);const extras=document.createElement('details');extras.className='card cloud-extras';const extrasTitle=document.createElement('summary');extrasTitle.textContent='Backup';extras.append(extrasTitle,backup);storage.append(cloud,extras,install);oldLayout.remove();main.prepend(home,editor,report,storage);
  // Secondary report settings are kept accessible without crowding the first step.

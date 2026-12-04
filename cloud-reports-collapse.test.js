@@ -71,3 +71,14 @@ test('pastas mostram criticidade por TAG, sem duplicar registros ou sinalizar po
  const b={id:'b',document:{meta:{date:'2026-12-01'},records:[{tag:'A',priority:'Crítica',status:'Sem pendência'}]}};
  assert.deepEqual(vistoriaFolderCounts([a,a,b],'A'),{critical:1,pending:1,progress:0,closed:2,other:0,today:1});assert.deepEqual(vistoriaFolderSignals([a],'B'),[['today','1 de hoje'],['progress','1 em acompanhamento']]);assert.deepEqual(vistoriaFolderSignals([b],'A'),[['done','Sem pendências']]);assert.equal(vistoriaFolderCounts([a],'A','2026-12-03').today,0);assert.equal(vistoriaFolderTodayFirst(['A',{rows:[a]}],['A',{rows:[b]}]),-1);
 });
+
+
+test('nuvem compacta preserva ações, status e controles nos grupos recolhidos',()=>{
+ assert.match(cloud,/panel\.append\(heading,total,progress,membersDetails\)/);
+ assert.match(cloud,/membersDetails\.append\(membersTitle,list,note,button\)/);
+ assert.match(cloud,/noticeDetails\.append\(noticeTitle,noticeActions,noticeState\)/);
+ assert.match(cloud,/panel\.append\(team,advanced\)/);
+ assert.match(cloud,/panel\.querySelector\('\.cloud-account-settings'\),\$\('gdrive-sync-diagnostics'\),\$\('gdrive-background-permissions'\),\$\('gdrive-sync-journal'\)/);
+ assert.match(css,/#gdrive-now\{grid-column:1\/-1;grid-row:1/);
+ assert.match(css,/\.cloud-disclosure>summary\{padding:10px 12px;min-height:44px/);
+});

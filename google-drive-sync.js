@@ -1248,7 +1248,7 @@
   }
   async function showReports(member,box,status){
     const section=document.createElement('section');section.className='cloud-team-reports';section.dataset.disclosureSubject=member.google_subject;const disclosureState=cloudDisclosureState(member.google_subject);disclosureState.situation=vistoriaSituationPreference();box.append(section);
-    const heading=document.createElement('h4');heading.textContent='Vistorias compartilhadas';section.append(heading);const hint=document.createElement('p');hint.className='cloud-subtitle';hint.textContent='As alterações salvas são enviadas automaticamente. Com internet e o aplicativo aberto, os avisos de atualização acionam a sincronização; a consulta periódica permanece como segurança, mantendo o mesmo ID.';section.append(hint);const queueDetails=document.createElement('details');queueDetails.className='cloud-disclosure cloud-queue-details';const queueTitle=document.createElement('summary');queueTitle.textContent='Envios e sincronização automática';queueDetails.append(queueTitle);section.append(queueDetails);
+    const heading=document.createElement('h4');heading.textContent='Vistorias compartilhadas';section.append(heading);const hint=document.createElement('p');hint.className='cloud-subtitle';hint.textContent='As alterações salvas são enviadas automaticamente. Com internet e o aplicativo aberto, os avisos de atualização acionam a sincronização; a consulta periódica permanece como segurança, mantendo o mesmo ID.';const queueDetails=document.createElement('details');queueDetails.className='cloud-disclosure cloud-queue-details';const queueTitle=document.createElement('summary');queueTitle.textContent='Envios e sincronização automática';queueDetails.append(queueTitle,hint);section.append(queueDetails);
     const autoLabel=document.createElement('p');autoLabel.textContent='✓ Compartilhamento automático de vistorias de trabalho e lixeira da equipe ativo. Cópias de segurança locais permanecem separadas.';queueDetails.append(autoLabel);
 
     const queuePanel=document.createElement('div');queuePanel.setAttribute('role','status');queueDetails.append(queuePanel);
@@ -1277,7 +1277,7 @@
     rememberTeamIds(remote);
     const local=await reports();
     const archiveKeys=await idbReq(db.transaction('draft').objectStore('draft').getAllKeys());
-    const searchLabel=document.createElement('label');searchLabel.className='cloud-search-label';searchLabel.textContent='Buscar vistoria';section.append(searchLabel);const search=document.createElement('input');search.type='search';search.placeholder='Pesquisar TAG, OS, título ou referência';search.setAttribute('aria-label','Buscar vistoria compartilhada');searchLabel.append(search);
+    const searchLabel=document.createElement('label');searchLabel.className='cloud-search-label';searchLabel.textContent='Buscar vistoria';section.insertBefore(searchLabel,queueDetails);const search=document.createElement('input');search.type='search';search.placeholder='Pesquisar TAG, OS, título ou referência';search.setAttribute('aria-label','Buscar vistoria compartilhada');searchLabel.append(search);
 
     // Consulta autenticada, sob demanda, também nos relatórios que só existem no Drive central.
     const osPanel=document.createElement('details');const osTitle=document.createElement('summary');
@@ -1776,7 +1776,9 @@
    const list=document.createElement('div');list.className='cloud-sync-people';
    const note=document.createElement('p');note.className='muted';note.textContent='Confirmação das vistorias compartilhadas. Diagnósticos com mais de 5 minutos não confirmam o estado atual.';
    const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='Atualizar situação';
-   panel.append(heading,total,progress,list,note,button);host.append(panel);
+   const membersDetails=document.createElement('details');membersDetails.className='cloud-disclosure cloud-members-details';
+   const membersTitle=document.createElement('summary');membersTitle.textContent='Ver situação dos técnicos';membersDetails.append(membersTitle,list,note,button);
+   panel.append(heading,total,progress,membersDetails);host.append(panel);
    let running=false;
    const labels={confirmed:'Sincronizado',pending:'Com pendências',stale:'Sem confirmação recente',unconfirmed:'Sem diagnóstico recebido',invited:'Aguardando primeiro acesso'};
    async function refresh(){
@@ -1878,9 +1880,8 @@
     panel.className='card cloud-dashboard';
      panel.innerHTML=`<div class="cloud-intro">
          <div class="cloud-mark" aria-hidden="true">☁</div>
-         <div><span class="cloud-overline">ARMAZENAMENTO E SINCRONIZAÇÃO</span>
-           <h3>Seu Google Drive</h3>
-           <p>Relatórios e fotos organizados em um só lugar.</p>
+         <div><h3>Google Drive</h3>
+           <p>Conexão e sincronização</p>
          </div>
        </div>
        <div class="cloud-primary-actions">
@@ -1903,8 +1904,12 @@
     if(anchor)anchor.prepend(panel);
     const team=document.createElement('section');
     team.className='cloud-team-panel';
-     team.innerHTML='<div class="cloud-section-head"><div><span class="cloud-overline">TRABALHO COMPARTILHADO</span><h3>Minha equipe</h3><p>Compartilhe e acompanhe vistorias com segurança.</p></div><button type="button" class="secondary" id="gdrive-team-refresh">Atualizar</button><button type="button" id="gdrive-team-local-sync" aria-label="Sincronizar vistorias locais com a equipe">Sincronizar com a equipe</button></div><p id="gdrive-team-status" class="cloud-team-status" role="status" aria-live="polite"></p><p id="gdrive-team-sync-result" class="cloud-team-status" role="status" aria-live="polite"></p><details class="cloud-disclosure cloud-local-queue"><summary>Alterações locais aguardando sincronização</summary><div id="gdrive-queue" role="status" aria-live="polite"></div></details><div id="gdrive-team-users"></div>';
-    panel.append(team);
+     team.innerHTML='<div class="cloud-section-head"><div><h3>Minha equipe</h3></div><button type="button" class="secondary" id="gdrive-team-refresh">Atualizar</button><button type="button" id="gdrive-team-local-sync" aria-label="Sincronizar vistorias locais com a equipe">Sincronizar com a equipe</button></div><p id="gdrive-team-status" class="cloud-team-status" role="status" aria-live="polite"></p><p id="gdrive-team-sync-result" class="cloud-team-status" role="status" aria-live="polite"></p><details class="cloud-disclosure cloud-local-queue"><summary>Alterações locais pendentes</summary><div id="gdrive-queue" role="status" aria-live="polite"></div></details><div id="gdrive-team-users"></div>';
+    // Preserve all existing diagnostic controls and IDs inside one optional section.
+    const advanced=document.createElement('details');advanced.className='cloud-disclosure cloud-advanced-group';
+    const advancedTitle=document.createElement('summary');advancedTitle.textContent='Conexão e diagnóstico';advanced.append(advancedTitle);
+    for(const node of [panel.querySelector('.cloud-account-settings'),$('gdrive-sync-diagnostics'),$('gdrive-background-permissions'),$('gdrive-sync-journal')])if(node)advanced.append(node);
+    panel.append(team,advanced);
     const noticeFeed=document.createElement('div');noticeFeed.id='gdrive-new-notice-feed';noticeFeed.setAttribute('role','log');noticeFeed.setAttribute('aria-live','polite');noticeFeed.style.cssText='position:fixed;top:12px;right:12px;left:auto;width:min(390px,calc(100vw - 24px));max-height:75vh;overflow:auto;z-index:1000;pointer-events:none;';document.body.append(noticeFeed);
     const noticeButton=document.createElement('button');noticeButton.type='button';noticeButton.className='secondary';
     const testNotice=document.createElement('button');testNotice.type='button';testNotice.className='secondary';testNotice.textContent='Testar notificação';
@@ -1996,7 +2001,9 @@
       button.style.cssText='width:100%;min-width:0;min-height:48px;margin:0;white-space:normal;text-align:center;';
     }
     noticeActions.append(noticeButton,testNotice);
-    team.querySelector('.cloud-section-head').after(noticeActions,noticeState);
+    const noticeDetails=document.createElement('details');noticeDetails.className='cloud-disclosure cloud-notice-details';
+    const noticeTitle=document.createElement('summary');noticeTitle.textContent='Notificações';noticeDetails.append(noticeTitle,noticeActions,noticeState);
+    team.append(noticeDetails);
     $('gdrive-team-refresh').onclick=async()=>{await syncTeam();await showTeam();};
     $('gdrive-team-local-sync').onclick=async()=>{const button=$('gdrive-team-local-sync'),status=$('gdrive-team-sync-result');if(teamRunning||historyBusy||busy)return notify('Aguarde a operação atual.');if(!validToken())return notify('Conecte sua conta Google antes de sincronizar com a equipe.');if(!navigator.onLine)return notify('Sem internet. As vistorias locais permanecem salvas.');if(!confirm('Enviar as vistorias locais ainda não compartilhadas para a equipe aprovada? As vistorias abertas serão preservadas e poderão ser enviadas após fechar a edição.'))return;button.disabled=true;try{await persistCurrent();const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Sua conta precisa estar aprovada na equipe.');localStorage.setItem('vistoria-team-auto:'+member.google_subject,'1');status.textContent='Sincronizando vistorias locais com a equipe…';await syncTeam();await showTeam();}catch(e){status.textContent='Não foi possível sincronizar: '+e.message;}finally{button.disabled=false;}};
     $('gdrive-client-id').value=localStorage.getItem(CLIENT_KEY)||'176075378816-q3bad015gckijtjocifmod48al6m1e8q.apps.googleusercontent.com';
