@@ -361,3 +361,15 @@ test('alteração do dia da OS acessível a técnico aprovado sem exigir lançam
  assert.match(ui,/id="wdMoveDaySave"/);assert.match(ui,/action:'direct-move-day'/);
  assert.match(server,/startColumnIndex:2,endColumnIndex:3/);assert.match(server,/Esta OS possui horas ou conclusão registrada/);assert.match(server,/vistoria_weekly_fast_control\?id=eq\.1/);
 });
+
+
+test('formulário de horas compacto: aviso de programação ocupa toda a largura e OS protegida desabilita o dia',()=>{
+ const ui=readFileSync('weekly-v2-ui.js','utf8');
+ assert.match(ui,/#wdMoveDayHint\{grid-column:1\/-1/);
+ assert.match(ui,/class="wd-move-day"/);
+ assert.match(ui,/wd-os-number/);
+ assert.match(ui,/\$\('wdMoveDay'\)\.disabled=locked/);
+ assert.match(ui,/action:'direct-move-day'/);
+ assert.match(ui,/id="wdExecuted"/);
+ assert.match(ui,/id="wdOpenVistoria"/);
+});
