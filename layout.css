@@ -232,3 +232,33 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #historyList .vistoria-local-draft-label{display:block;color:#675778;font-size:13px;font-weight:650;line-height:1.4;margin:5px 0}
 #historyList .entry[data-local-draft="true"] .area-drag-handle{display:none}
 #historyList .entry[data-local-draft="true"] [data-remove-report]{min-height:44px}
+
+/* Início: ferramentas secundárias e lixeira mais compactas, sem alterar operações. */
+#view-home > details.card:is(.trash-panel,:has(#catalogSearch),:has(#tagHistorySearch)){
+ padding:12px 14px;margin-bottom:10px;border-radius:12px;min-width:0;
+}
+#view-home > details.card:is(.trash-panel,:has(#catalogSearch),:has(#tagHistorySearch)) > summary{
+ font-size:14px;font-weight:700;line-height:1.35;min-height:44px;align-content:center;cursor:pointer;
+}
+#view-home > details.card:is(.trash-panel,:has(#catalogSearch),:has(#tagHistorySearch))[open] > summary{
+ margin-bottom:8px;
+}
+#view-home .trash-panel > p.muted{font-size:12px;line-height:1.45;margin:6px 0}
+#view-home .trash-panel > .actions{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0;
+}
+#view-home .trash-panel > .actions > button{
+ width:100%;min-width:0;min-height:44px;padding:8px 6px;font-size:12px;line-height:1.3;white-space:normal;
+}
+#view-home .trash-panel #syncTrash{grid-column:1/-1;grid-row:1}
+#view-home .trash-panel > .actions > button[hidden]{display:none!important}
+#view-home .trash-panel:has(#trashList > p:only-child) :is(#emptyTrash,#emptyTeamTrash):disabled{display:none!important}
+#view-home .trash-panel #trashSyncState{font-size:11px;margin:6px 0;overflow-wrap:anywhere}
+#view-home .trash-panel #trashList > p.muted{margin:8px 0 0;font-size:13px;line-height:1.4}
+#view-home .trash-panel #trashList .entry{padding:10px 0;margin:8px 0 0;overflow-wrap:anywhere}
+#view-home .trash-panel #trashList .entry h3{font-size:14px;margin:0 0 5px}
+#view-home .trash-panel #trashList .entry p{font-size:12px;line-height:1.4;margin:4px 0}
+#view-home .trash-panel #trashList .entry button{min-height:44px;font-size:12px;margin:6px 6px 0 0;white-space:normal}
+@media(max-width:360px){
+ #view-home .trash-panel > .actions{grid-template-columns:minmax(0,1fr)}
+}
