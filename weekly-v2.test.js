@@ -348,3 +348,16 @@ test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administra
  vm.runInNewContext(fn,ctx);assert.equal(ctx.renderNativeManager('DW'),true);assert.equal(els.wdNativeManager.hidden,false);assert.equal(els.wdSummary.hidden,true);assert.equal(els.wdChart.hidden,true);assert.match(els.wdNativeManager.innerHTML,/Alenir/);assert.match(els.wdNativeManager.innerHTML,/Urias/);assert.match(els.wdNativeManager.innerHTML,/#57bb8a/);const techHtml=els.wdNativeManager.innerHTML;ctx.member.admin=true;ctx.renderNativeManager('DW');assert.equal(els.wdNativeManager.innerHTML,techHtml);
  assert.match(src,/el.hidden=!member\?\.admin\|\|!g\|\|wdReadOnly\(\)/);
 });
+
+
+test('alteração do dia da OS acessível a técnico aprovado sem exigir lançamento de horas',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
+ const week=currentProgrammingWeek();let args;
+ const handler=makeHandler({auth:async()=>tech,db:async()=>[],dayMove:async b=>{args=b;return {state:'synced',day:b.day};}});
+ const result=await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig'});
+ assert.equal(result.status,200);assert.equal(args.actor,tech.google_subject);assert.equal(args.day,'SEXTA');
+ assert.equal((await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'INVALIDO',signature:'sig'})).status,400);
+ const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');
+ assert.match(ui,/id="wdMoveDaySave"/);assert.match(ui,/action:'direct-move-day'/);
+ assert.match(server,/startColumnIndex:2,endColumnIndex:3/);assert.match(server,/Esta OS possui horas ou conclusão registrada/);assert.match(server,/vistoria_weekly_fast_control\?id=eq\.1/);
+});

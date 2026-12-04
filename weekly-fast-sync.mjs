@@ -165,3 +165,69 @@ export async function runHoursImmediate(jobId,{db=teamDb,canEdit=weeklyGoogleCan
  }catch(e){if(acquired)try{await finish('error','Envio imediato não concluído; fila preservada.');}catch{}try{return await status();}catch{return {state:'pending'};}}
  async function finish(s,detail){await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:s,p_detail:detail})});}
 }
+
+/* Reprogramação de OS sem horas: uma única célula da programação original.
+ * A mesma trava é usada pelo apontamento imediato e pelo sincronizador agendado. */
+export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature,actor},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
+ const allowedDays=['SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO','DOMINGO'];
+ if(!['BV','DW'].includes(unit)||typeof planned!=='boolean'||!allowedDays.includes(day)||!C.validDate(week)||C.monday(week)!==week||!actor||typeof rowKey!=='string')throw Error('Solicitação de alteração inválida.');
+ if(week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now())))throw Error('Selecione a semana atual.');
+ const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();
+ const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
+ if(!lock?.length)throw Error('Sincronização em andamento. Tente novamente.');
+ let written=false,success=false;
+ const tools=googleAdapter(request),spreadsheet_id=SOURCE,str=v=>String(v??'').trim();
+ const key=r=>C.directRowKey({os:r[0],description:r[1],day:r[2],tag:r[3]});
+ const busyJobs=async()=>{
+  const pending=await db('vistoria_weekly_direct_jobs?unit=eq.'+unit+'&state=in.(pending,conflict)&select=state,target,planned&limit=500');
+  const roster=await db('vistoria_weekly_roster_jobs?unit=eq.'+unit+'&state=eq.pending&select=id&limit=1');
+  if(!Array.isArray(pending)||!Array.isArray(roster)||roster.length||pending.some(j=>j.state==='pending'||(j.planned===planned&&C.directRowKey(j.target||{})===rowKey)))throw Error('Há envios ou alterações de equipe em aberto. Resolva antes de mudar o dia.');
+ };
+ try{
+  if(!await canEdit())throw Error('Conta central sem permissão de edição.');
+  await busyJobs();
+  const original=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
+  if(original?.source_id!==SOURCE||C.directSignature(original.groups,unit)!==signature)throw Error('Programação atualizada. Recarregue a lista.');
+  const g=original.groups.find(x=>x.unit===unit&&x.planned===planned&&!x.read_only);
+  const found=g?.items.filter(x=>C.directRowKey(x)===rowKey)||[];
+  if(found.length!==1)throw Error('OS não encontrada ou ambígua.');
+  const target=found[0];
+  if(target.day===day){success=true;return {state:'synced',day};}
+  if(target.executed==='SIM'||target.technicians?.some(t=>t.start||t.end||Number(t.minutes)>0)||Number(target.total_minutes)>0)throw Error('Esta OS possui horas ou conclusão registrada. O dia não foi alterado.');
+  const nextKey=C.directRowKey({...target,day});
+  const ids={BV:{true:0,false:2093958954},DW:{true:1184093932,false:839412743}};
+  const name=(planned?'Programadas':'Corretivas')+' Instrumentação '+unit,id=ids[unit][String(planned)];
+  const meta=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
+  const prop=meta.sheets.find(x=>x.properties.sheetId===id&&x.properties.title===name)?.properties;
+  if(!prop||g.name!==name)throw Error('Aba original indisponível.');
+  const all=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A2:'+weeklyCol(prop.gridProperties.columnCount-1)+prop.gridProperties.rowCount})).result.values;
+  if(!Array.isArray(all)||all[0]?.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|'+(planned?'HH Estimado':'HH'))throw Error('Cabeçalho da planilha alterado.');
+  const layout=weeklyLayout(all[0],planned),last=weeklyCol(layout.total);
+  if(JSON.stringify(layout.techs)!==JSON.stringify(g.techs))throw Error('Equipe alterada.');
+  const matches=all.slice(1).map((r,i)=>({r,row:i+3})).filter(x=>key(x.r)===rowKey);
+  if(matches.length!==1||all.slice(1).some(r=>key(r)===nextKey))throw Error('OS duplicada ou alterada. Atualize a lista.');
+  const {row}=matches[0];
+  const read=async()=>{const result=(await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!A"+row+":"+last+row]})).result;const values=result.sheets?.find(x=>x.properties.sheetId===id)?.data?.[0]?.rowData?.[0]?.values;if(!Array.isArray(values))throw Error('Linha indisponível.');return values;};
+  const raw=x=>x?.userEnteredValue||null,display=x=>str(x?.formattedValue),rowKeyOf=values=>key(values.map(display));
+  const check=values=>{
+   if(rowKeyOf(values)!==rowKey||!raw(values[2])?.stringValue||raw(values[2])?.formulaValue)throw Error('Dia ou identidade da OS mudou.');
+   if(planned&&display(values[5]).toUpperCase()==='SIM'||layout.starts.some(i=>raw(values[i])||raw(values[i+1])))throw Error('Já existem horários ou conclusão na planilha.');
+   const condition=values[2]?.dataValidation?.condition;
+   if(condition&&(condition.type!=='ONE_OF_LIST'||!condition.values?.some(v=>str(v.userEnteredValue)===day)))throw Error('Dia não permitido pela validação original da planilha.');
+  };
+  const first=await read();check(first);await busyJobs();const current=await read();check(current);
+  if(current.some((v,i)=>JSON.stringify(raw(v))!==JSON.stringify(raw(first[i]))))throw Error('Linha modificada durante a conferência.');
+  // Escrever exclusivamente C, sem alterar fórmulas, horários ou status.
+  await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests:[{updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:2,endColumnIndex:3},rows:[{values:[{userEnteredValue:{stringValue:day}}]}],fields:'userEnteredValue'}}]});written=true;
+  const verified=await read();
+  if(rowKeyOf(verified)!==nextKey||Array.from({length:layout.total+1},(_,i)=>i).some(i=>i!==2&&JSON.stringify(raw(verified[i]))!==JSON.stringify(raw(current[i]))))throw Error('Mudança efetuada, mas a conferência da linha precisa ser revisada na planilha.');
+  await refresh(tools,db);
+  // Não sobrescrever uma vinculação alterada por outra operação.
+  const updated=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
+  const newSignature=C.directSignature(updated?.groups||[],unit);
+  if(!updated?.groups?.find(x=>x.unit===unit&&x.planned===planned)?.items.some(x=>C.directRowKey(x)===nextKey))throw Error('Dia alterado na planilha; referência ainda não confirmada.');
+  if(planned&&newSignature&&newSignature!==signature)await db('vistoria_weekly_direct_binding?unit=eq.'+unit+'&week=eq.'+encodeURIComponent(week)+'&signature=eq.'+encodeURIComponent(signature),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({signature:newSignature,confirmed_by:actor,confirmed_at:new Date().toISOString()})});
+  success=true;return {state:'synced',day};
+ }catch(e){if(written)throw Error('A planilha recebeu a alteração. Recarregue e confira o dia antes de tentar novamente. '+e.message);throw e;}
+ finally{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:success?'ok':'error',p_detail:success?'Dia da OS confirmado':'Alteração de dia não confirmada; conferir programação'})}).catch(()=>{});}
+}
