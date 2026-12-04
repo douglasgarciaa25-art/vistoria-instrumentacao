@@ -3,7 +3,7 @@ import {compileFunction} from 'node:vm';
 import {randomUUID,createHash} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
 import {canonicalReport} from './team-merge.mjs';
-import {checkCentralDrive,readPrivateReport,finalizedPdfSource,readFinalizedPdf,reserveFinalizedPdfId,writeFinalizedPdfResource,hideFinalizedPdfShortcut} from './team-drive.mjs';
+import {checkCentralDrive,readPrivateReport,finalizedPdfSource,readFinalizedPdf,reserveFinalizedPdfId,writeFinalizedPdfResource,hideFinalizedPdfShortcut,finalizedPdfExistingFolders} from './team-drive.mjs';
 const eq=encodeURIComponent,hash=x=>createHash('sha256').update(x).digest('hex');
 let library;
 function pdfLib(){if(!library){const mod={exports:{}};compileFunction(readFileSync(new URL('./pdf-lib.min.js',import.meta.url),'utf8'),['module','exports'])(mod,mod.exports);library=mod.exports;}return library;}
@@ -30,7 +30,7 @@ export function classification(doc){
 export function snapshotHash(doc){const copy=structuredClone(doc);delete copy.meta.sourcePdf;delete copy.meta.sourcePdfName;delete copy.meta.sourcePdfRecovered;delete copy.pending;return hash(canonicalReport(copy));}
 export function matchesFinalizedPdf(packet,doc){const classificationNow=classification(doc),classificationPdf=classification(packet?.document);return classificationNow&&classificationPdf&&snapshotHash(doc)===snapshotHash(packet.document)?classificationNow:null;}
 const resourceTable='vistoria_final_pdf_resources',mappingTable='vistoria_final_pdf_links',control='vistoria_final_pdf_control?id=eq.1';
-export async function syncFinalizedPdfShortcuts({db=teamDb,root=checkCentralDrive,list=finalizedPdfSource,readPdf=readFinalizedPdf,parse=pdfPacket,readReport=readPrivateReport,reserve=reserveFinalizedPdfId,write=writeFinalizedPdfResource,hide=hideFinalizedPdfShortcut,deadline=Date.now()+38000,now=()=>new Date()}={}){
+export async function syncFinalizedPdfShortcuts({db=teamDb,root=checkCentralDrive,list=finalizedPdfSource,readPdf=readFinalizedPdf,parse=pdfPacket,readReport=readPrivateReport,reserve=reserveFinalizedPdfId,write=writeFinalizedPdfResource,hide=hideFinalizedPdfShortcut,existingFolders=finalizedPdfExistingFolders,deadline=Date.now()+38000,now=()=>new Date()}={}){
  const lease=randomUUID(),stamp=now().toISOString(),until=new Date(Date.parse(stamp)+180000).toISOString();
  const patch=(path,body,rep=false)=>db(path,{method:'PATCH',headers:{Prefer:rep?'return=representation':'return=minimal'},body:JSON.stringify(body)});
  const locked=await patch(control+'&or=(lease_until.is.null,lease_until.lt.'+eq(stamp)+')',{lease,lease_until:until},true);if(locked?.length!==1)return {state:'busy'};
@@ -40,7 +40,7 @@ export async function syncFinalizedPdfShortcuts({db=teamDb,root=checkCentralDriv
  const same=(a,b)=>a?.revision===b?.revision&&a?.drive_file_id===b?.drive_file_id&&!b?.deleted_at&&!b?.purged_at;
  const linkPath=id=>mappingTable+'?report_id=eq.'+eq(id);
  const save=body=>db(mappingTable+'?on_conflict=report_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(body)});
- async function reserveResource(key){const path=resourceTable+'?resource_key=eq.'+eq(key);let row=(await db(path))[0];if(!row){if(!canWork())throw Error('Prazo');const file_id=await reserve();const ack=await db(resourceTable+'?on_conflict=resource_key',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify({resource_key:key,file_id})});row=ack?.[0]||(await db(path))[0];}if(!row?.file_id)throw Error('ID persistente ausente');return row.file_id;}
+ async function reserveResource(key){const path=resourceTable+'?resource_key=eq.'+eq(key);let row=(await db(path))[0];if(!row){if(!canWork())throw Error('Prazo');const file_id=existingFolders[key]?.id||await reserve();const ack=await db(resourceTable+'?on_conflict=resource_key',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify({resource_key:key,file_id})});row=ack?.[0]||(await db(path))[0];}if(!row?.file_id||existingFolders[key]&&row.file_id!==existingFolders[key].id)throw Error('ID persistente ausente ou divergente');return row.file_id;}
  async function resource(key,parent,name){const id=await reserveResource(key);if(!canWork())throw Error('Prazo');await write({id,parent,name});return id;}
  async function deactivate(link){await hide({id:link.shortcut_id,parent:link.parent_id,target:link.target_id});await patch(linkPath(link.report_id)+'&shortcut_id=eq.'+eq(link.shortcut_id),{active:false,ready:false});state.removed++;}
  try{
