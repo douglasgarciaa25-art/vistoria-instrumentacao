@@ -652,7 +652,7 @@
       for(const card of document.querySelectorAll('.cloud-report-card[data-report-id]')){const label=card.querySelector('[data-team-sync-status]');if(label)label.textContent=states.get(card.dataset.reportId)||'Aguardando confirmação';}
       host.replaceChildren();
       const title=document.createElement('p');title.textContent=pending.length+' vistoria(s) com alterações locais a verificar na sincronização.';host.append(title);
-      for(const item of pending){const row=document.createElement('p');row.textContent=[item.document.meta?.workOrder?'OS '+item.document.meta.workOrder:'',item.document.meta?.number||item.document.meta?.title||item.id,states.get(item.id)||'Aguardando envio',navigator.onLine?'':'Sem internet'].filter(Boolean).join(' · ');host.append(row);}
+      for(const item of pending){const row=document.createElement('p');row.textContent=[item.document.meta?.workOrder?'OS '+item.document.meta.workOrder:'',item.document.meta?.number||item.document.meta?.title||item.id,syncRecordFailures.get(item.id)||states.get(item.id)||'Aguardando envio',navigator.onLine?'':'Sem internet'].filter(Boolean).join(' · ');host.append(row);}
     }catch{if(generation===queueGeneration){cloudPendingSnapshot=null;paintCloudPending();host.textContent='Não foi possível consultar as alterações locais.';}}finally{queueRunning=false;if(generation!==queueGeneration&&queueMember)void showPendingQueue(queueMember);}
   }
   // Não sobrescrever nem publicar dados digitados que ainda não foram salvos.
@@ -1017,7 +1017,8 @@
     const runToken=accessToken;
     const setResult=message=>{if(accessToken===runToken)setTeamSyncStatus(message);};
     let teamSent=0,teamReceived=0,teamConflicts=0,teamDeferred=0,teamRecovered=0,trashPending=0,trashFailures=0,trashChecked=false;const trashDetails=[];
-    const conflictFields=[],failures=[];
+    const conflictFields=[],failures=[],deferredDetails=[];
+    const defer=(id,reason)=>{teamDeferred++;deferredDetails.push(id+': '+reason);syncRecordFailures.set(id,reason);};
     const failed=(id,e)=>{teamDeferred++;failures.push(id+': '+(e?.message||'Falha na sincronização'));if(typeof syncRecordFailures!=='undefined')syncRecordFailures.set(id,e?.message||'Falha na sincronização');};
     const trashFailed=(id,e)=>{trashFailures++;trashPending++;trashDetails.push(id+': '+(e?.message||'Falha na lixeira'));failed(id,e);};
     if(typeof syncRecordFailures!=='undefined')syncRecordFailures.clear();
@@ -1067,7 +1068,7 @@
       // até um membro aprovado restaurar a vistoria; nunca apagar o documento pendente.
       const held=typeof sharedTrashIndex!=='undefined'&&sharedTrashAccount===member.google_subject?new Set(sharedTrashIndex.map(x=>x.report_id)):new Set();
       // Envios retidos por exclusão confirmada não são pendências ativas.
-      teamDeferred+=[...queued].filter(id=>!held.has(id)).length;
+      for(const id of queued)if(!held.has(id))defer(id,'Envio em fila; aguardando recibo da equipe.');
       const visibleConflicts=queuedConflicts.filter(j=>!held.has(j.id));
       if(visibleConflicts.length){if(typeof syncRecordFailures!=='undefined')for(const job of visibleConflicts)syncRecordFailures.set(job.id,'Envio em conflito; registro preservado');teamConflicts+=visibleConflicts.length;conflictFields.push('Fila: '+visibleConflicts.length+' envio(s) exigem revisão; versões preservadas');for(const job of visibleConflicts.slice(0,2)){const label=[job.document?.meta?.number,job.document?.meta?.workOrder?'OS '+job.document.meta.workOrder:'',...new Set((job.document?.records||[]).map(p=>p.tag).filter(Boolean))].filter(Boolean).slice(0,4).join(' · ');conflictFields.push((label||job.id)+' — envio '+job.id+': alterações ainda não comprovadas na nuvem');}}
       let local=await reports();
@@ -1098,10 +1099,10 @@
           try{
             const hash=await digest(item.document);
             const latest=await idbReq(db.transaction('reports').objectStore('reports').get(item.id));
-            if(!latest||await digest(latest.document)!==hash){teamDeferred++;continue;}
+            if(!latest||await digest(latest.document)!==hash){defer(item.id,'A vistoria mudou durante o envio; nova tentativa automática.');continue;}
             const marker=await idbReq(db.transaction('draft').objectStore('draft').get('deleted-report:'+item.id));
-            if(marker){teamDeferred++;continue;}
-            if(!await activeMatchesSaved(item.id,hash)){teamDeferred++;continue;}
+            if(marker){defer(item.id,'Marca de exclusão local; aguarda conferência da lixeira.');continue;}
+            if(!await activeMatchesSaved(item.id,hash)){defer(item.id,'Editor aberto ou alteração ainda não salva; salve e feche a vistoria para sincronizar.');continue;}
             if(accessToken!==runToken||!validToken()||queueMember?.google_subject!==member.google_subject)break;
             const d=await reportRequest('POST',item.id,{document:item.document,revision:0});
             if(d.revision!==1)throw Error('Recibo de criação inválido.');
@@ -1160,7 +1161,7 @@
         if(row&&localHash!==previous.hash){
           if(previous.revision!==item.revision){
             // Conciliação automática inclusive com editor aberto, se estiver integralmente salvo.
-            if(!await activeMatchesSaved(item.report_id,localHash)){teamDeferred++;continue;}
+            if(!await activeMatchesSaved(item.report_id,localHash)){defer(item.report_id,'Editor aberto ou alteração ainda não salva; salve e feche a vistoria para sincronizar.');continue;}
             try{
               const current=await reportRequest('GET',item.report_id);
               if(current.revision!==item.revision)throw Error('Revisão remota alterada; nova tentativa automática');
@@ -1240,7 +1241,7 @@
         if(!row)continue;
         const hash=await digest(row.document);
         if(hash===previous.hash)continue;
-        if(!await activeMatchesSaved(item.report_id,hash)){teamDeferred++;continue;}
+        if(!await activeMatchesSaved(item.report_id,hash)){defer(item.report_id,'Editor aberto ou alteração ainda não salva; salve e feche a vistoria para sincronizar.');continue;}
           const d=await sendTeamRevision(member.google_subject,row,previous,hash);
           if(accessToken!==runToken||queueMember?.google_subject!==member.google_subject)break;
           baseline[item.report_id]={revision:d.revision,hash};
@@ -1262,8 +1263,9 @@
         '. Enviadas: '+teamSent+'; recebidas: '+teamReceived+'; conflitos: '+teamConflicts+'; pendentes: '+teamDeferred+'.'+
          (teamRecovered?' Resolvidas automaticamente: '+teamRecovered+'. Versões originais disponíveis no histórico local.':'')+
         (failures.length?' Falhas (nova tentativa automática): '+failures.slice(0,8).join(' | ')+(failures.length>8?' | e outras '+(failures.length-8):'')+'.':'')+
+        (deferredDetails.length?' Pendências: '+deferredDetails.slice(0,5).join(' | ')+'.':'')+
         (conflictFields.length?' Campos em conflito: '+conflictFields.join(' | ')+'. Versões preservadas.':''));
-      const outcome={member,pending:teamDeferred,failures:failures.length,conflicts:teamConflicts,missing,details:[...failures,...conflictFields].slice(0,3),trash:{checked:trashChecked,pending:trashPending,failures:trashFailures,details:trashDetails.slice(0,8)}};
+      const outcome={member,pending:teamDeferred,failures:failures.length,conflicts:teamConflicts,missing,details:[...failures,...deferredDetails,...conflictFields].slice(0,5),trash:{checked:trashChecked,pending:trashPending,failures:trashFailures,details:trashDetails.slice(0,8)}};
       if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(outcome,runToken);
       return outcome;
     }catch(e){setResult('Equipe: sincronização pendente — '+e.message);if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(null,runToken);}
@@ -1584,7 +1586,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v217';
+  const SYNC_DIAGNOSTIC_VERSION='v218';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
@@ -1619,15 +1621,15 @@
    const persistent=$('gdrive-persistent');if(persistent)persistent.hidden=connected&&persistentSessionConfirmed;
    const button=$('gdrive-now');if(button){button.disabled=working;button.textContent=working?'Sincronizando…':'Sincronizar agora';}
    const last=$('cloud-last-sync'),stamp=connected&&queueMember?lastFrontConfirmation():0;
-   if(last)last.textContent=stamp?'Última sincronização completa: '+new Date(stamp).toLocaleString('pt-BR'):'Sem confirmação completa nesta conta.';
+   if(last)last.textContent=stamp?(confirmed?'Última sincronização completa: ':'Última confirmação anterior: ')+new Date(stamp).toLocaleString('pt-BR'):'Sem confirmação completa nesta conta.';
    const bar=$('cloud-overview-progress');if(bar){bar.value=connected&&online?result.percent:0;}
    const label=$('cloud-overview-stage');if(label){label.dataset.state=result.sync;label.textContent=!online?'Aguardando internet':!connected?'Aguardando conexão':working?(result.current||'Verificando serviços')+' · '+result.percent+'% verificado':confirmed?'Todos os serviços confirmados':alert?'Sincronização com pendências':result.count+' de '+result.total+' serviços confirmados';}
    if(!connected){const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}}
    paintCloudPending();
   }
   function paintFrontDiagnostics(){
-   for(const id of ['front-sync-diagnostics','gdrive-sync-diagnostics']){const el=$(id);if(!el)continue;const last=lastFrontConfirmation();el.querySelector('[data-sync-last]').textContent=last?'Última sincronização completa: '+new Date(last).toLocaleString('pt-BR'):'Sem confirmação completa neste aparelho.';
-    const versionLine=el.querySelector('[data-sync-version]');if(versionLine){let verifiedVersion='';try{if(queueMember?.google_subject)verifiedVersion=localStorage.getItem('vistoria-sync-version:'+queueMember.google_subject)||'';}catch{}versionLine.textContent=verifiedVersion===SYNC_DIAGNOSTIC_VERSION?'Verificação desta versão concluída.':'Verificação automática desta versão aguardando confirmação completa.';}
+   for(const id of ['front-sync-diagnostics','gdrive-sync-diagnostics']){const el=$(id);if(!el)continue;const last=lastFrontConfirmation();el.querySelector('[data-sync-last]').textContent=last?(fullSyncState==='confirmed'&&frontStages.every(x=>x.state==='ok')?'Última sincronização completa: ':'Última confirmação anterior: ')+new Date(last).toLocaleString('pt-BR'):'Sem confirmação completa neste aparelho.';
+    const versionLine=el.querySelector('[data-sync-version]');if(versionLine){let verifiedVersion='';try{if(queueMember?.google_subject)verifiedVersion=localStorage.getItem('vistoria-sync-version:'+queueMember.google_subject)||'';}catch{}versionLine.textContent=verifiedVersion===SYNC_DIAGNOSTIC_VERSION&&fullSyncState==='confirmed'&&frontStages.every(x=>x.state==='ok')?'Verificação desta versão concluída.':'Verificação atual aguardando confirmação de todos os serviços.';}
     const done=frontStages.filter(x=>x.state==='ok').length;el.querySelector('[data-sync-progress]').value=done;el.querySelector('[data-sync-progress-label]').textContent=done+' de '+frontStages.length+' serviços confirmados';
     const host=el.querySelector('[data-sync-stages]');host.replaceChildren();for(const stage of frontStages){const line=document.createElement('p');line.className='sync-stage';line.dataset.state=stage.state;line.textContent=({ok:'✓ Confirmado',running:'Verificando',pending:'Pendente',waiting:'A verificar'}[stage.state]||'A verificar')+' — '+stage.name;host.append(line);}
     const issues=el.querySelector('[data-sync-issues]');if(issues){issues.replaceChildren();const team=frontTeamOutcome?.team;for(const [label,details] of [['Vistorias e equipe',team?.details],['Lixeira',team?.trash?.details]])for(const detail of details||[]){const line=document.createElement('p');line.className='sync-stage';line.dataset.state='pending';line.textContent=label+': '+detail;issues.append(line);}}
