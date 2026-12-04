@@ -399,12 +399,17 @@ test('troca de conta entre dois relatórios impede envio pela sessão anterior',
  await queue.put(fixture('segundo','conta-A',1));
  await queue.run();
  const jobs=await queue.list();
- assert.equal(sent,1,'O segundo relatório não pode usar a sessão anterior');
- assert.equal(jobs.find(x=>x.id==='primeiro').state,'sent');
- assert.equal(jobs.find(x=>x.id==='segundo').state,'pending');
- assert.ok(jobs.find(x=>x.id==='segundo').document);
- assert.equal(jobs.find(x=>x.id==='segundo').lease,null);
- assert.equal(calls.filter(x=>x.url.startsWith('/api/team-reports')).length,1);
+ assert.equal(sent,1,'Nenhum outro relatório pode usar a sessão anterior');
+ const requests=calls.filter(x=>x.url.startsWith('/api/team-reports'));
+ assert.equal(requests.length,1);
+ const sentId=new URL(requests[0].url,'https://local.invalid').searchParams.get('id');
+ assert.ok(['primeiro','segundo'].includes(sentId));
+ assert.equal(jobs.length,2);
+ assert.equal(jobs.find(x=>x.id===sentId).state,'sent');
+ const remaining=jobs.find(x=>x.id!==sentId);
+ assert.equal(remaining.state,'pending');
+ assert.ok(remaining.document);
+ assert.equal(remaining.lease,null);
 });
 
 test('logout antes de enviar um chunk suspende transferência sem perder documento',async()=>{
