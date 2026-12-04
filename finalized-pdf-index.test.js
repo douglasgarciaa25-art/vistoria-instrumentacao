@@ -28,16 +28,27 @@ test('worker reserva IDs persistentes e só cria/retira atalhos, preservando a o
  };
  const options={db,root:async()=>'root_test',list:async()=>[{id:'pdf-test',mimeType:'application/pdf',size:'100',name:'Original.pdf',createdTime:'2026-12-04T15:00:00Z'}],readPdf:async()=>Buffer.from('fake'),parse:async()=>({id:'report-test',document:doc}),readReport:async()=>current,reserve:async()=>String(++n),write:async x=>writes.push(x),hide:async x=>hidden.push(x)};
  assert.equal((await syncFinalizedPdfShortcuts(options)).linked,1);
- assert.equal(n,5);assert.equal(writes.at(-1).target,'pdf-test');assert.equal(links.get('report-test').active,true);
+ assert.equal(n,5);assert.equal(writes.at(-1).target,'pdf-test');assert.equal(links.get('report-test').active,true);assert.equal(links.get('report-test').ready,true);
  assert.equal((await syncFinalizedPdfShortcuts(options)).linked,0);assert.equal(n,5);
  row={...row,revision:2};current={...doc,meta:{...doc.meta,finalizedAt:''}};
  assert.equal((await syncFinalizedPdfShortcuts(options)).removed,1);assert.equal(hidden[0].target,'pdf-test');assert.equal(links.get('report-test').active,false);assert.equal(writes.length,5);
+ // Falha após reserva (e possivelmente após gravação): ID permanece conhecido e é reutilizado.
+ row={...row,revision:3};current=doc;
+ const interrupted={...options,write:async x=>{if(x.target)throw Error('Falha de rede');}};
+ assert.equal((await syncFinalizedPdfShortcuts(interrupted)).failed,1);assert.equal(links.get('report-test').ready,false);assert.equal(n,5);
+ assert.equal((await syncFinalizedPdfShortcuts(options)).linked,1);assert.equal(links.get('report-test').ready,true);assert.equal(n,5);
+ row={...row,revision:4,deleted_at:'2026-12-04T20:00:00Z'};
+ assert.equal((await syncFinalizedPdfShortcuts(options)).removed,1);assert.equal(links.get('report-test').active,false);
 });
 test('cron separado exige autorização e não executa lógica de vistoria',async()=>{
  const secret='test-only-'.repeat(5);let count=0,out;const handler=createFinalizedHandler({secret,sync:async()=>{count++;return {state:'ok'}}});const res={setHeader(){},status(s){out=s;return this},json(){return this}};
  await handler({method:'GET',headers:{}},res);assert.equal(out,403);assert.equal(count,0);
  assert.equal(authorizedFinalizedCron({method:'POST',headers:{authorization:'Bearer '+secret}},secret),false);
  await handler({method:'GET',headers:{authorization:'Bearer '+secret}},res);assert.equal(out,200);assert.equal(count,1);
+ const v=JSON.parse(readFileSync('vercel.json','utf8'));
+ assert.equal(v.builds.filter(b=>b.use==='@vercel/node').length,12);
+ assert.equal(v.routes.find(x=>x.src==='/api/finalized-pdf-index').dest,'/api/team-trash-retention.mjs?pdfIndex=1');
+ assert.match(readFileSync('api/team-trash-retention.mjs','utf8'),/if\(req\.query\?\.pdfIndex==='1'\).*return handler\(req,res\)/);
  const sql=readFileSync('finalized-pdf-index.sql','utf8');assert.match(sql,/enable row level security/);assert.doesNotMatch(sql,/alter table public\.vistoria_report_index|delete from/);
  const source=readFileSync('team-drive.mjs','utf8').split('/* Organizador de atalhos:')[1];assert.doesNotMatch(source,/method:'DELETE'/);assert.match(source,/f.mimeType!==SHORTCUT/);
 });
