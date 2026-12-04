@@ -398,3 +398,32 @@ test('API valida motivo e usa identidade autenticada, sem horários fictícios',
  const result=await invoke(handler,'POST',{...payload,reason:'Equipamento indisponível'});
  assert.equal(result.status,200);assert.equal(sent.actor,tech.google_subject);assert.equal(sent.registeredBy,tech.technician_name);assert.equal(sent.reason,'Equipamento indisponível');assert.equal(sent.start,undefined);assert.equal(sent.end,undefined);
 });
+
+test('não execução BV/DW escreve somente F e quadro existente, conserva HH e justificativa manual',async()=>{
+ for(const unit of ['BV','DW']){
+  const id=unit==='BV'?0:1184093932,name='Programadas Instrumentação '+unit,week='2026-11-30',target={os:'00001',description:'Teste sintético',tag:'TAG-TESTE',day:'SEXTA',planned_minutes:60};
+  const groups=[{unit,planned:true,techs:['Teste A'],items:[target]}];
+  const header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executada','Teste A','','','Total','Teste A','Dias'];
+  const row=[target.os,target.description,target.day,target.tag,'1','', '08:00','09:00','1:00','1:00'];
+  const cells=row.map(v=>v?{formattedValue:v,userEnteredValue:{stringValue:v}}:{});
+  cells[8].userEnteredValue={formulaValue:'=H3-G3'};cells[9].userEnteredValue={formulaValue:'=I3'};
+  cells[5].dataValidation={condition:{type:'ONE_OF_LIST',values:[{userEnteredValue:'SIM'},{userEnteredValue:'NÃO'}]}};
+  const frozen=JSON.stringify(cells.slice(6)),writes=[];let note='Nota manual',released=0,refreshed=0,locked=false;
+  const db=async(path)=>{if(path.startsWith('vistoria_weekly_fast_control?')){if(locked)return [];locked=true;return [{id:1}];}if(path.startsWith('vistoria_weekly_direct_jobs?')||path.startsWith('vistoria_weekly_roster_jobs?'))return [];if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{original_payload:{source_id:rosterSheetId,groups}}];if(path.startsWith('rpc/vistoria_weekly_fast_finish')){locked=false;released++;return [];}throw Error('DB inesperado '+path)};
+  const request=async(path,opt)=>{
+   if(path.startsWith('?fields='))return {sheets:[{properties:{sheetId:id,title:name,gridProperties:{rowCount:50,columnCount:12}},merges:[{startRowIndex:28,endRowIndex:36,startColumnIndex:10,endColumnIndex:12}]}]};
+   if(path.startsWith('/values/')){const v=Array.from({length:35},()=>[]);v[1]=header;v[2]=cells.map(x=>x.formattedValue||'');v[27][10]='Justificativas';return {values:v};}
+   if(path.startsWith('?includeGridData'))return {sheets:[{properties:{sheetId:id},data:[{startRow:2,rowData:[{values:structuredClone(cells)}]},{startRow:28,startColumn:10,rowData:[{values:[{formattedValue:note,userEnteredValue:{stringValue:note}}]}]}]}]};
+   if(path===':batchUpdate'){assert.equal(locked,true);for(const r of opt.body.requests){writes.push(r);const {range,rows}=r.updateCells;assert.equal(range.sheetId,id);const val=rows[0].values[0].userEnteredValue.stringValue;if(range.startRowIndex===2&&range.startColumnIndex===5){cells[5]={...cells[5],formattedValue:val,userEnteredValue:{stringValue:val}};}else if(range.startRowIndex===28&&range.startColumnIndex===10)note=val;else assert.fail('Escrita fora do escopo');}return {};}
+   throw Error('Google inesperado '+path);
+  };
+  const args={unit,rowKey:C.directRowKey(target),week,signature:C.directSignature(groups,unit),actor:'authenticated',registeredBy:'Teste autenticado',technician:'Teste A',reason:'Equipamento indisponível'};
+  const options={db,request,canEdit:async()=>true,refresh:async()=>{refreshed++},now:()=>new Date('2026-12-04T13:00:00Z'),leaseId:()=> 'fixture'};
+  assert.deepEqual(await markWeeklyNotExecuted(args,options),{state:'synced'});
+  assert.equal(cells[5].formattedValue,'NÃO');assert.equal(JSON.stringify(cells.slice(6)),frozen);assert.match(note,/Nota manual\n\[VT [a-f0-9]{24}\] Semana 2026-11-30 \| OS 00001/);assert.match(note,/Motivo: Equipamento indisponível/);
+  assert.equal(writes.length,2);assert.equal(refreshed,1);
+  await markWeeklyNotExecuted(args,options);assert.equal(writes.length,2);assert.equal(refreshed,2);
+  cells[5]={...cells[5],formattedValue:'SIM',userEnteredValue:{stringValue:'SIM'}};
+  await assert.rejects(markWeeklyNotExecuted(args,options),/já está concluída/);assert.equal(writes.length,2);assert.equal(released,3);
+ }
+});
