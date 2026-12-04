@@ -485,3 +485,25 @@ test('programação acima de 12 HH não bloqueia apontamento real após remaneja
 
 
 test('remanejamento exige motivo antes de adquirir trava ou acessar planilha',async()=>{const {moveWeeklyOrderDay}=await import('./weekly-fast-sync.mjs');for(const reason of [undefined,'   ','x'.repeat(1001)])await assert.rejects(moveWeeklyOrderDay({unit:'BV',planned:true,rowKey:'row',day:'SEXTA',week:w,signature:'sig',actor:'actor',reason},{db:async()=>assert.fail('Não deve acessar banco')}),/justificativa/);const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');assert.match(ui,/id="wdMoveReason"/);assert.match(ui,/wdMoveReason'\)\.value\.trim\(\)/);assert.match(server,/managerId,startRowIndex:28/);assert.match(server,/readJustification\(\)!==justification/);});
+
+test('painel concilia programadas e corretivas por nome e dia em BV, DW e áreas futuras',async()=>{
+ const {reconcileManagerHours}=await import('./weekly-fast-sync.mjs');
+ const slot=(name,start='',end='',minutes=0)=>({name,start,end,minutes});
+ const row=(os,day,technicians)=>({os,day,technicians,total_minutes:technicians.reduce((n,t)=>n+t.minutes,0)});
+ const original={daily:{names:['Roger','Gabriel'],rows:[{day:'QUINTA',cells:[{value:'3:00',color:'#f8dedc'},{value:'0:00',color:'#57bb8a'}]}]},weekend:{names:['Gabriel','Roger'],rows:[{day:'SÁBADO',cells:[{value:'0:00'},{value:'0:00'}]}]},metrics:[{label:'Não Programado N° Ordens',value:'0'},{label:'Não Programado HH',value:'0:00'},{label:'Disponível padrão',value:'99,00'}]};
+ for(const unit of ['BV','DW','ÁREA NOVA']){
+  const p={unit,planned:true,techs:['Roger','Gabriel'],manager:structuredClone(original),items:[row('1','QUINTA',[slot('Roger','08:00','11:00',180),slot('Gabriel')])]};
+  const c={unit,planned:false,techs:['Gabriel','Roger'],items:[row('10508823','QUINTA',[slot('Gabriel'),slot('Roger','11:00','13:00',120)]),row(10509403,'QUINTA',[slot('Gabriel'),slot('Roger','13:00','15:00',120)]),row('10509402','QUINTA',[slot('Gabriel'),slot('Roger','15:00','16:00',60)]),row('4','SÁBADO',[slot('Gabriel','08:00','09:00',60),slot('Roger')])]};
+  const result=reconcileManagerHours(p,c);
+  assert.equal(result.daily.rows.find(x=>x.day==='QUINTA').cells[0].value,'8:00');
+  assert.equal(result.daily.rows.find(x=>x.day==='QUINTA').cells[0].color,'');
+  assert.equal(result.daily.rows.find(x=>x.day==='QUINTA').cells[1].color,'#57bb8a');
+  assert.equal(result.weekend.rows.find(x=>x.day==='SÁBADO').cells[0].value,'1:00');
+  assert.equal(result.metrics[0].value,'4');assert.equal(result.metrics[1].value,'6:00');assert.equal(result.metrics[2].value,'99,00');
+  assert.equal(result.validation.state,'corrected');assert.deepEqual(p.manager,original);
+  const corrected=reconcileManagerHours({...p,manager:result},c);assert.equal(corrected.validation.state,'ok');
+  const invalid=structuredClone(c);invalid.items[0].technicians[1].minutes=60;
+  const review=reconcileManagerHours(p,invalid);assert.equal(review.validation.state,'review');assert.equal(review.daily.rows.find(x=>x.day==='QUINTA').cells[0].value,'3:00');assert.equal(review.metrics[1].value,'0:00');
+  const ambiguous={...c,techs:['Roger','Roger']};assert.equal(reconcileManagerHours(p,ambiguous).validation.state,'review');
+ }
+});
