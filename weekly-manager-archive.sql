@@ -39,6 +39,10 @@ begin
      and public.vistoria_weekly_manager_archive.groups is distinct from excluded.groups;
  end loop;
  return new;
+exception when others then
+ -- Falha de arquivo nunca deve impedir sincronização de horas; nova leitura tentará novamente.
+ raise warning 'Falha no arquivo gerencial semanal: %', SQLSTATE;
+ return new;
 end;
 $$;
 revoke execute on function public.vistoria_capture_weekly_manager_archive() from public,anon,authenticated;
