@@ -429,3 +429,5 @@ test('não execução BV/DW escreve somente F e quadro existente, conserva HH e 
 });
 
 test('layout compacto de execução mantém os rádios nativos e justificativa obrigatória',()=>{const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/class="wd-execution-options" role="radiogroup"/);assert.match(ui,/type="radio" name="wdExecution" id="wdExecuted"/);assert.match(ui,/type="radio" name="wdExecution" id="wdNotExecuted"/);assert.match(ui,/\.wd-execution-option input\[type=radio\].*width:18px/);assert.match(ui,/id="wdReasonLabel" hidden/);assert.match(ui,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);});
+
+test('divergência de HH abaixo e acima usa o mesmo destaque vermelho e mensagem explícita',()=>{const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/Incompatível com o programado — Acima do planejado/);assert.match(ui,/Incompatível com o programado — Abaixo do planejado/);assert.match(ui,/\.wd-variance\[data-variance=short\],#view-weekly \.wd-variance\[data-variance=excess\]\{background:#fde4e4;color:#a12626/);assert.match(ui,/✓ Conforme planejado/);});
