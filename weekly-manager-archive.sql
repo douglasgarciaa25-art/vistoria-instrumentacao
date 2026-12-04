@@ -11,6 +11,24 @@ alter table public.vistoria_weekly_manager_archive enable row level security;
 revoke all on public.vistoria_weekly_manager_archive from public,anon,authenticated;
 grant select,insert,update on public.vistoria_weekly_manager_archive to service_role;
 
+create table if not exists public.vistoria_weekly_manager_drive_queue (
+ week date primary key check (extract(isodow from week)=1),
+ changed_at timestamptz not null default clock_timestamp(), pending boolean not null default true
+);
+create table if not exists public.vistoria_weekly_manager_drive_files (
+ resource_key text primary key, file_id text not null unique, content_hash text
+);
+create table if not exists public.vistoria_weekly_manager_drive_lock (
+ id integer primary key check(id=1), lease uuid, lease_until timestamptz
+);
+insert into public.vistoria_weekly_manager_drive_lock(id) values(1) on conflict do nothing;
+alter table public.vistoria_weekly_manager_drive_queue enable row level security;
+alter table public.vistoria_weekly_manager_drive_files enable row level security;
+alter table public.vistoria_weekly_manager_drive_lock enable row level security;
+revoke all on public.vistoria_weekly_manager_drive_queue,public.vistoria_weekly_manager_drive_files,public.vistoria_weekly_manager_drive_lock from public,anon,authenticated;
+grant select,insert,update on public.vistoria_weekly_manager_drive_queue,public.vistoria_weekly_manager_drive_files,public.vistoria_weekly_manager_drive_lock to service_role;
+insert into public.vistoria_weekly_manager_drive_queue(week) select distinct week from public.vistoria_weekly_manager_archive on conflict do nothing;
+
 -- Somente dados capturados durante a semana e vinculados à assinatura confirmada.
 -- JSONB evita diferenças de formatação entre JSON.stringify e o Postgres.
 create or replace function public.vistoria_capture_weekly_manager_archive()
@@ -36,7 +54,11 @@ begin
    values(w,b.unit,ref.original_updated_at,jsonb_build_array(planned,corrective))
    on conflict (week,unit) do update set captured_at=excluded.captured_at,groups=excluded.groups
    where public.vistoria_weekly_manager_archive.captured_at<=excluded.captured_at
-     and public.vistoria_weekly_manager_archive.groups is distinct from excluded.groups;
+     and (public.vistoria_weekly_manager_archive.groups #- '{0,manager,captured_at}') is distinct from (excluded.groups #- '{0,manager,captured_at}');
+   if found then
+    insert into public.vistoria_weekly_manager_drive_queue(week,changed_at,pending) values(w,clock_timestamp(),true)
+    on conflict(week) do update set changed_at=excluded.changed_at,pending=true;
+   end if;
  end loop;
  return new;
 exception when others then
