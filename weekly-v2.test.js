@@ -485,3 +485,24 @@ test('programação acima de 12 HH não bloqueia apontamento real após remaneja
 
 
 test('remanejamento exige motivo antes de adquirir trava ou acessar planilha',async()=>{const {moveWeeklyOrderDay}=await import('./weekly-fast-sync.mjs');for(const reason of [undefined,'   ','x'.repeat(1001)])await assert.rejects(moveWeeklyOrderDay({unit:'BV',planned:true,rowKey:'row',day:'SEXTA',week:w,signature:'sig',actor:'actor',reason},{db:async()=>assert.fail('Não deve acessar banco')}),/justificativa/);const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');assert.match(ui,/id="wdMoveReason"/);assert.match(ui,/wdMoveReason'\)\.value\.trim\(\)/);assert.match(server,/managerId,startRowIndex:28/);assert.match(server,/readJustification\(\)!==justification/);});
+
+test('histórico gerencial exige membro aprovado, usa somente leitura e valida semana e área',async()=>{
+ const rows=[{week:w,unit:'BV',captured_at:'2026-12-04T17:00:00Z',groups:[]}];
+ const calls=[];const db=async(path,opts)=>{calls.push({path,opts});return path.startsWith('vistoria_weekly_manager_archive?')?rows:[]};
+ const handler=makeHandler({auth:async()=>tech,db});
+ const list=await invoke(handler,'POST',{week:w,action:'manager-history-list',offset:0});
+ assert.equal(list.status,200);assert.equal(list.body.weeks.length,1);
+ assert.equal((await invoke(handler,'POST',{week:w,action:'manager-history-list',offset:1})).status,400);
+ assert.equal((await invoke(handler,'POST',{week:w,action:'manager-history-get',archive_week:'2026-12-01',unit:'BV'})).status,400);
+ assert.equal((await invoke(handler,'POST',{week:w,action:'manager-history-get',archive_week:w,unit:'INVALIDO'})).status,400);
+ assert.equal((await invoke(handler,'POST',{week:w,action:'manager-history-get',archive_week:w,unit:'ALL'})).status,409);
+ const get=await invoke(handler,'POST',{week:w,action:'manager-history-get',archive_week:w,unit:'BV'});
+ assert.equal(get.status,200);assert.equal(get.body.archives[0].unit,'BV');
+ assert.ok(calls.every(c=>!c.opts));
+ const denied=makeHandler({auth:async()=>null,db:async()=>assert.fail('Não deve acessar o arquivo')});
+ assert.equal((await invoke(denied,'POST',{week:w,action:'manager-history-list'})).status,403);
+ const sql=readFileSync('weekly-manager-archive.sql','utf8'),ui=readFileSync('weekly-v2-ui.js','utf8');
+ assert.match(sql,/primary key \(week,unit\)/);assert.match(sql,/enable row level security/);assert.match(sql,/b\.signature::jsonb is distinct from expected_signature/);
+ assert.match(sql,/w<>date_trunc\('week',now\(\)/);assert.match(sql,/vistoria_archive_reference/);assert.match(sql,/vistoria_archive_binding/);
+ assert.match(ui,/<details id="wdManagerHistory" class="wd-team">/);assert.match(ui,/downloadArchivedPdf/);
+});
