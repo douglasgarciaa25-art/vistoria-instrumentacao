@@ -679,3 +679,15 @@ test('Filtros ficam recolhidos no início e situação permanece dentro do grupo
  assert.match(cloud,/filterDetails\.open=false/);
  assert.match(cloud,/finalFilter\.append\(showFinalized\);controls\.append\(finalFilter\)/);
 });
+
+
+test('rotina compacta reaproveita as fotos originais perto da TAG sem alterar corretiva',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ assert.match(source,/function syncRoutinePhotoPosition\(\)/);
+ assert.match(source,/reference\.after\(photo\)/);
+ assert.match(source,/photoAnchor\.after\(photo\)/);
+ assert.match(source,/syncRoutineIdentification\(\);syncRoutinePhotoPosition\(\)/);
+ assert.match(source,/TAG do equipamento<\/label>/);
+ assert.doesNotMatch(source,/Basta selecionar a TAG para iniciar/);
+ assert.match(source,/data-inspection-mode="routine"\]>\.quick-save-row\{position:static/);
+});
