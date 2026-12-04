@@ -129,10 +129,42 @@ export async function readFinalizedPdf(id){
  const response=await drive(API+'/'+encodeURIComponent(id)+'?alt=media');const bytes=Buffer.from(await response.arrayBuffer());if(bytes.length!==Number(f.size))throw Error('PDF alterado durante leitura');return bytes;
 }
 export async function reserveFinalizedPdfId(){const r=await (await drive(API+'/generateIds?count=1&space=drive&type=files')).json();const id=r.ids?.[0];if(!fileIdOK(id))throw Error('ID não confirmado');return id;}
+// Pastas criadas e verificadas no Drive em 04/12/2026. Não alterar seus metadados.
+export const finalizedPdfExistingFolders=Object.freeze({
+  "root": {
+    "id": "1dIsZ0XMfBgWHeSI6WOa6HdNu1MVDI3KS",
+    "parent": "1-C5IkghBYJZDNfmKjPS4Toj3LtxxrWMU",
+    "name": "Vistorias finalizadas"
+  },
+  "year:2026": {
+    "id": "1gA7BSFU0lv8PFvB6-J-QrjXWY-Tp7b0t",
+    "parent": "1dIsZ0XMfBgWHeSI6WOa6HdNu1MVDI3KS",
+    "name": "2026"
+  },
+  "week:2026:Semana 49": {
+    "id": "13iqEQjOg-C1VdyNPXmKw14wrQTFlcoei",
+    "parent": "1gA7BSFU0lv8PFvB6-J-QrjXWY-Tp7b0t",
+    "name": "Semana 49"
+  },
+  "unit:2026:Semana 49:BV": {
+    "id": "12m4brUz3mr0iTVT7tL1b1QKTsAE8cDcd",
+    "parent": "13iqEQjOg-C1VdyNPXmKw14wrQTFlcoei",
+    "name": "BV"
+  },
+  "unit:2026:Semana 49:DW": {
+    "id": "1nbV3rB6F3VYETpnH0ymVTyRmo-FdBWZ3",
+    "parent": "13iqEQjOg-C1VdyNPXmKw14wrQTFlcoei",
+    "name": "DW"
+  }
+});
 export async function writeFinalizedPdfResource({id,parent,name,target}){
  if(!fileIdOK(id)||!fileIdOK(parent)||target&&!fileIdOK(target))throw Error('Recurso de índice inválido');
  const mimeType=target?SHORTCUT:FOLDER;
  let old;try{old=await finalMeta(id);}catch(e){if(e.message!=='Drive central: 404')throw e;}
+ const known=Object.values(finalizedPdfExistingFolders).find(x=>x.id===id);
+ // A exceção vale apenas para os cinco IDs de pastas previamente verificados.
+ // Atalhos sempre exigem marcação do organizador; pastas existentes nunca são escritas.
+ if(known){if(target||known.parent!==parent||known.name!==name||!old||old.trashed||old.mimeType!==FOLDER||old.id!==id||old.name!==name||old.parents?.length!==1||old.parents[0]!==parent)throw Error('Pasta pré-criada fora do escopo');return id;}
  const valid=f=>f.id===id&&f.mimeType===mimeType&&f.appProperties?.vistoria===FINAL_MARK&&f.parents?.length===1&&f.parents[0]===parent&&f.name===name&&(!target||f.shortcutDetails?.targetId===target);
  if(old){if(!valid(old))throw Error('Recurso fora do escopo do índice');if(old.trashed){if(!target)throw Error('Pasta do índice removida');await drive(API+'/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:false})});}return id;}
  if(target){const f=await finalMeta(target);if(f.trashed||f.mimeType!=='application/pdf'||f.parents?.length!==1||f.parents[0]!==FINAL_PDF_SOURCE)throw Error('PDF original não confirmado');}
