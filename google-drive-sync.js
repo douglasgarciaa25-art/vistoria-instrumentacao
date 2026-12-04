@@ -776,8 +776,18 @@
   const teamState=id=>reportRequest('GET',id,null,false,false,null,null,null,true);
   window.VistoriaTeamTrash={
     known:isSharedTrashReport,
-    getIndex(){return sharedTrashAccount===queueMember?.google_subject?{items:sharedTrashIndex.filter(x=>!x.purged_at).map(x=>({...x,...(trashSummaries.get(trashSummaryKey(sharedTrashAccount,x))?.data||{})})).sort((a,b)=>Date.parse(b.deleted_at)-Date.parse(a.deleted_at)),stamp:sharedTrashStamp,admin:queueMember?.status==='approved'}:{items:[],stamp:null,admin:false};},
+    getIndex(){return sharedTrashAccount===queueMember?.google_subject?{items:sharedTrashIndex.filter(x=>!x.purged_at).map(x=>({...x,...(trashSummaries.get(trashSummaryKey(sharedTrashAccount,x))?.data||{})})).sort((a,b)=>Date.parse(b.deleted_at)-Date.parse(a.deleted_at)),stamp:sharedTrashStamp,admin:queueMember?.status==='approved',canPurge:queueMember?.status==='approved'&&queueMember?.role==='admin'&&validToken()}:{items:[],stamp:null,admin:false,canPurge:false};},
     async sync(){if(!validToken()||navigator.onLine===false)throw Error('Conecte-se à equipe para atualizar a lixeira.');if(teamRunning){scheduleTeamSync(500);return;}await syncTeam();},
+    async purge(items){
+      if(!validToken()||navigator.onLine===false)throw Error('Conecte-se à equipe para excluir definitivamente.');
+      if(!Array.isArray(items)||!items.length||items.length>500)throw Error('Selecione de 1 a 500 vistorias da lixeira.');
+      const token=accessToken,{member}=await teamRequest();
+      if(member?.status!=='approved'||member.role!=='admin'||accessToken!==token)throw Error('Operação reservada ao administrador.');
+      const result=await reportRequest('POST','',{action:'admin-purge-trash',confirm:'EXCLUIR',items:items.map(({report_id,revision})=>({report_id,revision}))});
+      if(result.count!==items.length||accessToken!==token)throw Error('Exclusão não confirmada neste aparelho. Atualize a lixeira.');
+      await syncSharedTrashIndex(member);await window.refreshTrash?.();scheduleTeamSync(100);
+      notify(result.count+' vistoria(s) excluída(s) da equipe. Limpeza dos arquivos programada.');
+    },
     async move(id){
       if(!validToken()||navigator.onLine===false)throw Error('Conecte-se à equipe para mover a vistoria em todos os aparelhos.');
       const {member}=await teamRequest();
