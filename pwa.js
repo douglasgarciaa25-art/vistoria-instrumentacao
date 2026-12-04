@@ -13,7 +13,7 @@
   function paintVersion(){
    const number=document.getElementById('cloud-version-number'),status=document.getElementById('cloud-version-status');
    if(number)number.textContent='Versão em uso: v215';
-   if(status){const available=Boolean(reg.waiting||reg.installing);status.dataset.state=available?'available':versionChecked&&!versionError?'checked':'unknown';status.textContent=updating?'Atualizando aplicativo…':reg.waiting?'Nova versão disponível — use Atualizar aplicativo no topo.':reg.installing?'Preparando nova versão…':navigator.onLine===false?'Offline — verificação de atualização indisponível.':versionError?'Não foi possível verificar novas versões.':versionChecked?'Nenhuma atualização disponível na última verificação.':'Verificando novas versões…';}
+   if(status){const available=Boolean(reg.waiting||reg.installing);status.setAttribute('data-state',available?'available':versionChecked&&!versionError?'checked':'unknown');status.textContent=updating?'Atualizando aplicativo…':reg.waiting?'Nova versão disponível — use Atualizar aplicativo no topo.':reg.installing?'Preparando nova versão…':navigator.onLine===false?'Offline — verificação de atualização indisponível.':versionError?'Não foi possível verificar novas versões.':versionChecked?'Nenhuma atualização disponível na última verificação.':'Verificando novas versões…';}
   }
   async function checkVersion(){try{await reg.update();versionChecked=true;versionError=false;}catch{versionError=true;}paintVersion();}
   document.addEventListener('vistoria-cloud-version-ready',paintVersion);
