@@ -82,3 +82,17 @@ test('nuvem compacta preserva ações, status e controles nos grupos recolhidos'
  assert.match(css,/#gdrive-now\{grid-column:1\/-1;grid-row:1/);
  assert.match(css,/\.cloud-disclosure>summary\{padding:10px 12px;min-height:44px/);
 });
+
+
+test('painel distingue conexão e confirmação dos serviços sem fabricar percentuais',()=>{
+ const block=cloud.slice(cloud.indexOf('  function cloudOverviewState('),cloud.indexOf('  let cloudPendingSnapshot='));
+ const state=new Function(block+';return cloudOverviewState;')();
+ const stages=[{state:'ok'},{state:'ok'},{state:'running',name:'Áreas'},{state:'waiting'},{state:'waiting'},{state:'waiting'}];
+ const result=state({online:true,connected:true,working:true,confirmed:false,alert:false,stages});
+ assert.equal(result.percent,33);assert.equal(result.current,'Áreas');assert.equal(result.sync,'running');
+ assert.equal(state({online:false,connected:true,working:false,confirmed:true,alert:false,stages}).sync,'offline');
+ assert.match(cloud,/connect\.hidden=connected/);
+ assert.match(cloud,/cloudPendingSnapshot\.generation===queueGeneration/);
+ assert.match(cloud,/details\.hidden=count===0/);
+ assert.match(readFileSync('pwa.js','utf8'),/Nenhuma atualização disponível na última verificação/);
+});

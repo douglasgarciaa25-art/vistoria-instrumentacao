@@ -202,3 +202,27 @@
  .cloud-dashboard .cloud-filter-grid{grid-template-columns:minmax(0,1fr)}
  .cloud-dashboard .cloud-filter-grid select{font-size:16px}
 }
+
+/* Indicadores calculados a partir da sessão e das confirmações reais. */
+.cloud-dashboard #cloud-connection-state{display:flex;align-items:center;gap:7px;font-weight:700}
+.cloud-dashboard #cloud-connection-state::before{content:"";width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:#b84036}
+.cloud-dashboard #cloud-connection-state[data-state=connected]{color:#23643b}
+.cloud-dashboard #cloud-connection-state[data-state=connected]::before{background:#348552}
+.cloud-dashboard #cloud-connection-state[data-state=offline]{color:#795411}
+.cloud-dashboard #cloud-connection-state[data-state=offline]::before{background:#c58a22}
+.cloud-dashboard .cloud-overview{margin:0 20px 14px;padding:11px 12px;border:1px solid #e6e2ee;border-radius:12px;background:#faf9fc}
+.cloud-overview p{font-size:12px;margin:0 0 6px;line-height:1.4}
+.cloud-overview progress{display:block;width:100%;height:8px;accent-color:#348552;margin:7px 0;border-radius:8px}
+#cloud-overview-stage[data-state=confirmed]{color:#23643b;font-weight:700}
+#cloud-overview-stage[data-state=pending]{color:#902923;font-weight:700}
+.cloud-overview-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.cloud-overview-metrics>div{background:#fff;border:1px solid #e8e3ef;border-radius:9px;padding:9px;min-width:0}
+.cloud-overview-metrics small{display:block;font-size:11px;line-height:1.3;color:#625770}
+.cloud-overview-metrics strong{display:block;font-size:23px;line-height:1.3;color:#351463;font-variant-numeric:tabular-nums}
+.cloud-overview-metrics strong[data-state=clear]{color:#23643b}
+.cloud-overview-metrics strong[data-state=pending]{color:#a23c28}
+.cloud-dashboard .cloud-app-version{margin:0 20px 14px;padding:10px 12px;border-top:1px solid #e8e3ef;color:#625770;font-size:12px}
+.cloud-app-version p{margin:3px 0;line-height:1.4}
+#cloud-version-status[data-state=available]{color:#795411;font-weight:700}
+.cloud-dashboard [hidden]{display:none!important}
+@media(max-width:760px){.cloud-dashboard .cloud-overview,.cloud-dashboard .cloud-app-version{margin-inline:13px}}

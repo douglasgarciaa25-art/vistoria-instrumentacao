@@ -646,12 +646,13 @@
         else if(item.document?.records?.length||item.document?.deletedPoints?.length){states.set(item.id,validate(item)?'Salva no aparelho · aguardando envio':'Registro local precisa de revisão para sincronizar');pending.push(item);}
       }
       if(generation!==queueGeneration)return;
+      cloudPendingSnapshot={generation,subject:member.google_subject,count:pending.length};paintCloudPending();
       paintSyncCards(states);
       for(const card of document.querySelectorAll('.cloud-report-card[data-report-id]')){const label=card.querySelector('[data-team-sync-status]');if(label)label.textContent=states.get(card.dataset.reportId)||'Aguardando confirmação';}
       host.replaceChildren();
       const title=document.createElement('p');title.textContent=pending.length+' vistoria(s) com alterações locais a verificar na sincronização.';host.append(title);
       for(const item of pending){const row=document.createElement('p');row.textContent=[item.document.meta?.workOrder?'OS '+item.document.meta.workOrder:'',item.document.meta?.number||item.document.meta?.title||item.id,states.get(item.id)||'Aguardando envio',navigator.onLine?'':'Sem internet'].filter(Boolean).join(' · ');host.append(row);}
-    }catch{if(generation===queueGeneration)host.textContent='Não foi possível consultar as alterações locais.';}finally{queueRunning=false;if(generation!==queueGeneration&&queueMember)void showPendingQueue(queueMember);}
+    }catch{if(generation===queueGeneration){cloudPendingSnapshot=null;paintCloudPending();host.textContent='Não foi possível consultar as alterações locais.';}}finally{queueRunning=false;if(generation!==queueGeneration&&queueMember)void showPendingQueue(queueMember);}
   }
   // Não sobrescrever nem publicar dados digitados que ainda não foram salvos.
   async function activeMatchesSaved(id,savedHash) {
@@ -1543,6 +1544,34 @@
   function resetFrontStages(){frontStages=frontServices.map(name=>({name,state:'waiting'}));}
   function lastFrontConfirmation(){try{const n=Number(localStorage.getItem('vistoria-last-sync:'+queueMember?.google_subject));return Number.isFinite(n)&&n>0?n:0;}catch{return 0;}}
   function frontDiagnosticsHtml(id){return '<details id="'+id+'" class="cloud-disclosure sync-diagnostics"><summary>Detalhes da sincronização</summary><p data-sync-last class="muted"></p><p data-sync-version class="muted"></p><progress data-sync-progress max="6" value="0" aria-label="Etapas verificadas"></progress><p data-sync-progress-label class="muted"></p><div data-sync-stages></div></details>';}
+  function cloudOverviewState({online,connected,working,confirmed,alert,stages}){
+   const count=stages.filter(x=>x.state==='ok').length;
+   return {connection:!online?'offline':connected?'connected':'disconnected',sync:!online?'offline':!connected?'waiting':working?'running':confirmed?'confirmed':alert?'pending':'waiting',count,total:stages.length,percent:stages.length?Math.round(100*count/stages.length):0,current:stages.find(x=>x.state==='running')?.name||''};
+  }
+  let cloudPendingSnapshot=null;
+  function paintCloudPending(){
+   const value=$('cloud-local-pending'),host=$('gdrive-queue');if(!value||!host)return;
+   const known=cloudPendingSnapshot&&cloudPendingSnapshot.generation===queueGeneration&&cloudPendingSnapshot.subject===queueMember?.google_subject&&validToken();
+   const count=known?cloudPendingSnapshot.count:null;
+   value.textContent=count===null?'—':String(count);
+   value.dataset.state=count===null?'unknown':count?'pending':'clear';
+   const details=host.closest('.cloud-local-queue');
+   if(details){details.hidden=count===0;const title=details.querySelector('summary');if(title)title.textContent=count===null?'Alterações locais pendentes':'Alterações locais pendentes ('+count+')';}
+  }
+  function paintCloudOverview(confirmed,alert){
+   const online=navigator.onLine!==false,connected=validToken(),working=fullSyncRunning||frontPermissionBusy;
+   const result=cloudOverviewState({online,connected,working,confirmed,alert,stages:frontStages});
+   const connection=$('cloud-connection-state');if(connection){connection.dataset.state=result.connection;connection.textContent=!online?'Sem internet':connected?'Conectado':connecting||sessionCheck?'Reconectando…':'Desconectado';}
+   const connect=$('gdrive-connect');if(connect)connect.hidden=connected;
+   const persistent=$('gdrive-persistent');if(persistent)persistent.hidden=connected&&persistentSessionConfirmed;
+   const button=$('gdrive-now');if(button){button.disabled=working;button.textContent=working?'Sincronizando…':'Sincronizar agora';}
+   const last=$('cloud-last-sync'),stamp=connected&&queueMember?lastFrontConfirmation():0;
+   if(last)last.textContent=stamp?'Última sincronização completa: '+new Date(stamp).toLocaleString('pt-BR'):'Sem confirmação completa nesta conta.';
+   const bar=$('cloud-overview-progress');if(bar){bar.value=connected&&online?result.percent:0;}
+   const label=$('cloud-overview-stage');if(label){label.dataset.state=result.sync;label.textContent=!online?'Aguardando internet':!connected?'Aguardando conexão':working?(result.current||'Verificando serviços')+' · '+result.percent+'% verificado':confirmed?'Todos os serviços confirmados':alert?'Sincronização com pendências':result.count+' de '+result.total+' serviços confirmados';}
+   if(!connected){const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}}
+   paintCloudPending();
+  }
   function paintFrontDiagnostics(){
    for(const id of ['front-sync-diagnostics','gdrive-sync-diagnostics']){const el=$(id);if(!el)continue;const last=lastFrontConfirmation();el.querySelector('[data-sync-last]').textContent=last?'Última sincronização completa: '+new Date(last).toLocaleString('pt-BR'):'Sem confirmação completa neste aparelho.';
     const versionLine=el.querySelector('[data-sync-version]');if(versionLine){let verifiedVersion='';try{if(queueMember?.google_subject)verifiedVersion=localStorage.getItem('vistoria-sync-version:'+queueMember.google_subject)||'';}catch{}versionLine.textContent=verifiedVersion===SYNC_DIAGNOSTIC_VERSION?'Verificação desta versão concluída.':'Verificação automática desta versão aguardando confirmação completa.';}
@@ -1577,7 +1606,7 @@
    const connected=navigator.onLine!==false&&validToken();
    const diagnosis=frontFailureGate.status(),ok=verified||!diagnosis.alert||!connected||document.visibilityState!=='visible';
    if(panel)panel.hidden=ok;if(mark)mark.hidden=ok;
-   paintFrontDiagnostics();paintSyncJournal();
+   paintFrontDiagnostics();paintSyncJournal();paintCloudOverview(verified,diagnosis.alert);
    const cloudStatus=$('gdrive-front-check');if(cloudStatus){cloudStatus.textContent=verified?'Sincronização confirmada neste aparelho.':navigator.onLine===false?'Offline — dados preservados, aguardando internet.':!validToken()?'Aguardando conexão com Google.':fullSyncRunning?'Verificação em andamento…':diagnosis.alert?'Pendência confirmada após '+diagnosis.count+' tentativas sem sucesso.':diagnosis.count?'Nova tentativa automática em até 30 segundos. ('+diagnosis.count+' verificação(ões) sem sucesso)':'Verificando a sincronização; aguarde a confirmação.';}
    if(button){button.disabled=fullSyncRunning||frontPermissionBusy;button.textContent=fullSyncRunning||frontPermissionBusy?'Sincronizando…':'Sincronizar agora';}
    const message=$('front-sync-message');if(message)message.textContent=fullSyncRunning?'Verificando Google, equipe e apontamentos…':navigator.onLine===false?'Sem internet. Seus dados permanecem salvos no aparelho.':!validToken()?'Conecte ou restaure sua conta Google para sincronizar.':(fullSyncDetail||'Confira a sincronização de todos os serviços neste aparelho.')+(diagnosis.alert?' Verificações sem sucesso: '+diagnosis.count+'.':'');
@@ -1791,6 +1820,7 @@
      const members=result.members;
      const count=members.filter(m=>m.state==='confirmed').length;
      progress.max=Math.max(1,members.length);progress.value=count;
+     const metric=$('cloud-team-count');if(metric){metric.textContent=count+'/'+members.length;metric.dataset.state=members.length&&count===members.length?'clear':'unknown';}
      total.dataset.state=members.length&&count===members.length?'confirmed':'pending';
      total.textContent=count+' de '+members.length+' técnicos sincronizados'+(members.length&&count===members.length?' — todos confirmados':'');
      list.replaceChildren();
@@ -1808,7 +1838,7 @@
       }
       row.append(dot,detail);list.append(row);
      }
-    }catch(e){if(panel.isConnected&&token===accessToken){total.dataset.state='unconfirmed';total.textContent='Não foi possível verificar a equipe';progress.value=0;list.replaceChildren();}}
+    }catch(e){if(panel.isConnected&&token===accessToken){total.dataset.state='unconfirmed';total.textContent='Não foi possível verificar a equipe';progress.value=0;list.replaceChildren();const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}}}
     finally{running=false;button.disabled=false;}
    }
    panel.refreshSyncSummary=refresh;button.onclick=refresh;void refresh();
@@ -1818,6 +1848,7 @@
     const generation=++teamViewGeneration;
     const target=$('gdrive-team-users'),status=$('gdrive-team-status');
     if(!target||!status)return;
+    const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}
     captureCloudReportDisclosures(target);const box=document.createElement('div');target.replaceChildren(box);
     try{
       const {member}=await teamRequest('POST',{action:'request'});
@@ -1881,7 +1912,7 @@
      panel.innerHTML=`<div class="cloud-intro">
          <div class="cloud-mark" aria-hidden="true">☁</div>
          <div><h3>Google Drive</h3>
-           <p>Conexão e sincronização</p>
+           <p id="cloud-connection-state" role="status" data-state="disconnected">Verificando conexão…</p>
          </div>
        </div>
        <div class="cloud-primary-actions">
@@ -1890,6 +1921,7 @@
          <button id="gdrive-persistent" type="button" class="secondary">Manter conectado</button>
        </div>
        <p id="gdrive-status" class="cloud-connection-status" role="status" aria-live="polite">Desconectado. Conecte sua conta Google para sincronizar.</p><p id="gdrive-front-check" class="muted" role="status"></p>
+       <div class="cloud-overview"><p id="cloud-last-sync" class="muted"></p><progress id="cloud-overview-progress" max="100" value="0" aria-label="Percentual de serviços confirmados"></progress><p id="cloud-overview-stage" role="status"></p><div class="cloud-overview-metrics"><div><small>Técnicos sincronizados</small><strong id="cloud-team-count">—</strong></div><div><small>Vistorias locais pendentes</small><strong id="cloud-local-pending">—</strong></div></div></div>
        <details class="cloud-disclosure cloud-account-settings">
          <summary>Detalhes e configurações da conexão</summary>
          <p id="gdrive-session-status" class="muted" role="status" aria-live="polite">Para permanecer conectado, autorize “Manter conectado” uma vez.</p>
@@ -1910,6 +1942,8 @@
     const advancedTitle=document.createElement('summary');advancedTitle.textContent='Conexão e diagnóstico';advanced.append(advancedTitle);
     for(const node of [panel.querySelector('.cloud-account-settings'),$('gdrive-sync-diagnostics'),$('gdrive-background-permissions'),$('gdrive-sync-journal')])if(node)advanced.append(node);
     panel.append(team,advanced);
+    const version=document.createElement('footer');version.className='cloud-app-version';version.innerHTML='<strong>Versão do aplicativo</strong><p id="cloud-version-number">Verificando versão…</p><p id="cloud-version-status" role="status"></p>';panel.append(version);
+    document.dispatchEvent(new Event('vistoria-cloud-version-ready'));
     const noticeFeed=document.createElement('div');noticeFeed.id='gdrive-new-notice-feed';noticeFeed.setAttribute('role','log');noticeFeed.setAttribute('aria-live','polite');noticeFeed.style.cssText='position:fixed;top:12px;right:12px;left:auto;width:min(390px,calc(100vw - 24px));max-height:75vh;overflow:auto;z-index:1000;pointer-events:none;';document.body.append(noticeFeed);
     const noticeButton=document.createElement('button');noticeButton.type='button';noticeButton.className='secondary';
     const testNotice=document.createElement('button');testNotice.type='button';testNotice.className='secondary';testNotice.textContent='Testar notificação';

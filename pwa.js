@@ -9,10 +9,17 @@
  // Um único controle de atualização, independente do painel de instalação.
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(reg=>{
   const sw=navigator.serviceWorker;
-  let action=null,updating=false,shownController=null,shownWorker=null,observed=null;
+  let action=null,updating=false,shownController=null,shownWorker=null,observed=null,versionChecked=false,versionError=false;
+  function paintVersion(){
+   const number=document.getElementById('cloud-version-number'),status=document.getElementById('cloud-version-status');
+   if(number)number.textContent='Versão em uso: v215';
+   if(status){const available=Boolean(reg.waiting||reg.installing);status.dataset.state=available?'available':versionChecked&&!versionError?'checked':'unknown';status.textContent=updating?'Atualizando aplicativo…':reg.waiting?'Nova versão disponível — use Atualizar aplicativo no topo.':reg.installing?'Preparando nova versão…':navigator.onLine===false?'Offline — verificação de atualização indisponível.':versionError?'Não foi possível verificar novas versões.':versionChecked?'Nenhuma atualização disponível na última verificação.':'Verificando novas versões…';}
+  }
+  async function checkVersion(){try{await reg.update();versionChecked=true;versionError=false;}catch{versionError=true;}paintVersion();}
+  document.addEventListener('vistoria-cloud-version-ready',paintVersion);
   const message=text=>{help.textContent=text;if(typeof notify==='function')notify(text);};
   const ready=()=>{
-   if(!reg.waiting||updating)return;
+   paintVersion();if(!reg.waiting||updating)return;
    if(!action){
     action=document.createElement('button');action.type='button';action.id='vistoria-update';action.className='secondary';action.style.margin='8px';action.style.fontSize='12px';
     (document.querySelector('header')||document.body).append(action);
@@ -40,7 +47,7 @@
    if(weekly?.hidden===false&&hours?.hidden===false){message('Salve ou feche o lançamento de horas antes de atualizar.');return;}
    const cloud=typeof window!=='undefined'?window.VistoriaGoogleDrive:null;
    const main=document.querySelector('main'),wasInert=main?.inert;
-   updating=true;action.disabled=true;action.textContent='Salvando…';if(main)main.inert=true;
+   updating=true;paintVersion();action.disabled=true;action.textContent='Salvando…';if(main)main.inert=true;
    let reloading=false;
    try{
     cloud?.setUpdatePriority?.(true);
@@ -58,7 +65,7 @@
     else if(!(sw.controller&&(sw.controller!==shownController||shownWorker?.state==='activated')))throw Error('Nova versão ainda não disponível. Tente novamente.');
     reloading=true;location.reload();
    }catch(error){action.textContent='Tentar atualizar';message(error?.message||'Não foi possível atualizar. Tente novamente.');}
-   finally{if(!reloading){cloud?.setUpdatePriority?.(false);updating=false;action.disabled=false;if(main)main.inert=wasInert;}}
+   finally{if(!reloading){cloud?.setUpdatePriority?.(false);updating=false;paintVersion();action.disabled=false;if(main)main.inert=wasInert;}}
   }
   const watch=()=>{const worker=reg.installing;if(worker&&worker!==observed){observed=worker;worker.addEventListener('statechange',ready);}ready();};
   // Automatic updates only from the home screen, after the editor and sync are idle.
@@ -75,9 +82,9 @@
   function autoApply(){
    if(reg.waiting&&!updating&&action&&autoUpdateSafe())void apply();
   }
-  reg.addEventListener('updatefound',watch);watch();if(navigator.onLine!==false)void reg.update().catch(()=>{});
+  reg.addEventListener('updatefound',watch);watch();if(navigator.onLine!==false)void checkVersion();
   if(typeof setInterval==='function')setInterval(autoApply,2000);
   // Detecta atualizações instaladas enquanto o usuário estava em outro aplicativo.
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){watch();if(navigator.onLine!==false)void reg.update().catch(()=>{});}});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){watch();if(navigator.onLine!==false)void checkVersion();}});
  }).catch(()=>{state.textContent='Modo offline indisponível. O aplicativo funciona com internet.'});
 })();
