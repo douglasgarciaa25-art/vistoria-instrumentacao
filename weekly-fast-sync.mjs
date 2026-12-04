@@ -169,8 +169,11 @@ export async function runHoursImmediate(jobId,{db=teamDb,canEdit=weeklyGoogleCan
 
 /* Reprogramação de OS sem horas: uma única célula da programação original.
  * A mesma trava é usada pelo apontamento imediato e pelo sincronizador agendado. */
-export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature,actor},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
+export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature,actor,registeredBy,reason},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
  const allowedDays=['SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO','DOMINGO'];
+ const safe=v=>String(v??'').trim().replace(/[\r\n\t]+/g,' ').replace(/\|/g,'/');
+ const why=typeof reason==='string'?safe(reason):'';
+ if(!why||reason.trim().length>1000)throw Error('Informe a justificativa obrigatória do remanejamento (até 1000 caracteres).');
  if(!['BV','DW'].includes(unit)||typeof planned!=='boolean'||!allowedDays.includes(day)||!C.validDate(week)||C.monday(week)!==week||!actor||typeof rowKey!=='string')throw Error('Solicitação de alteração inválida.');
  if(week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now())))throw Error('Selecione a semana atual.');
  const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();
@@ -216,18 +219,41 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
    const condition=values[2]?.dataValidation?.condition;
    if(condition&&(condition.type!=='ONE_OF_LIST'||!condition.values?.some(v=>str(v.userEnteredValue)===day)))throw Error('Dia não permitido pela validação original da planilha.');
   };
-  const first=await read();check(first);await busyJobs();const current=await read();check(current);
+  // O painel gerencial fica na aba Programadas, inclusive para remanejamentos de Corretivas.
+  const managerId=ids[unit].true,managerName='Programadas Instrumentação '+unit;
+  const managerMeta=await request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),merges)'));
+  const managerSheet=managerMeta.sheets?.find(x=>x.properties?.sheetId===managerId&&x.properties?.title===managerName);
+  if(!managerSheet)throw Error('Painel gerencial indisponível. Dia não alterado.');
+  const managerValues=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:managerName,range:'A1:'+weeklyCol(managerSheet.properties.gridProperties.columnCount-1)+'29'})).result.values;
+  if(managerValues?.[1]?.slice(0,6).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|HH Estimado|Executada')throw Error('Cabeçalho do painel alterado.');
+  const managerBase=weeklyLayout(managerValues[1],true).total+1;
+  if(str(managerValues[27]?.[managerBase]).toLowerCase()!=='justificativas'||(managerSheet.merges||[]).filter(m=>m.startRowIndex===28&&m.startColumnIndex===managerBase&&m.endRowIndex>28&&m.endColumnIndex>managerBase).length!==1)throw Error('Quadro de justificativas não confirmado. Dia não alterado.');
+  const anchor=weeklyCol(managerBase)+'29';
+  const readJustification=async()=>{
+   const result=(await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+managerName+"'!"+anchor+":"+anchor]})).result;
+   const grid=result.sheets?.find(x=>x.properties?.sheetId===managerId)?.data?.find(d=>d.startRow===28&&d.startColumn===managerBase);
+   if(!grid)throw Error('Quadro de justificativas indisponível.');
+   const v=grid.rowData?.[0]?.values?.[0]?.userEnteredValue||{};
+   if(Object.keys(v).some(k=>k!=='stringValue'))throw Error('Quadro de justificativas protegido ou não textual.');
+   return v.stringValue||'';
+  };
+  const first=await read();check(first);const firstJustification=await readJustification();await busyJobs();const current=await read();check(current);
+  if(await readJustification()!==firstJustification)throw Error('Justificativas alteradas durante a conferência. Tente novamente.');
   if(current.some((v,i)=>JSON.stringify(raw(v))!==JSON.stringify(raw(first[i])))||String(current[2]?.note??'')!==String(first[2]?.note??''))throw Error('Linha modificada durante a conferência.');
   const moveNote=C.writeMoveNote(current[2]?.note,target,day,week);
-  // Escrever exclusivamente o dia e sua nota em C, sem alterar fórmulas, horários ou status.
-  await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests:[{updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:2,endColumnIndex:3},rows:[{values:[{userEnteredValue:{stringValue:day},note:moveNote}]}],fields:'userEnteredValue,note'}}]});written=true;
+  const originalDay=C.readMoveNote(current[2]?.note,target,week)?.original||target.day;
+  const eventKey=createHash('sha256').update(JSON.stringify([week,unit,planned,target.os,target.tag,target.description,target.day,day,lease])).digest('hex').slice(0,24);
+  const line='Semana '+week+' | OS '+safe(target.os)+' | '+safe(target.tag)+' | Remanejamento '+(planned?'programada':'corretiva')+' | Atividade: '+safe(target.description)+' | Dia original: '+safe(originalDay)+' | De: '+safe(target.day)+' | Para: '+day+' | Registrado por: '+safe(registeredBy||actor)+' | Data/hora: '+stamp.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})+' | Motivo: '+why;
+  const justification=mergeWeeklyJustification(firstJustification,eventKey,line);
+  // Lote atômico: dia, nota e justificativa no painel; nenhuma alteração de HH ou status.
+  await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests:[{updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:2,endColumnIndex:3},rows:[{values:[{userEnteredValue:{stringValue:day},note:moveNote}]}],fields:'userEnteredValue,note'}},{updateCells:{range:{sheetId:managerId,startRowIndex:28,endRowIndex:29,startColumnIndex:managerBase,endColumnIndex:managerBase+1},rows:[{values:[{userEnteredValue:{stringValue:justification}}]}],fields:'userEnteredValue'}}]});written=true;
   const verified=await read();
-  if(rowKeyOf(verified)!==nextKey||verified[2]?.note!==moveNote||Array.from({length:layout.total+1},(_,i)=>i).some(i=>i!==2&&JSON.stringify(raw(verified[i]))!==JSON.stringify(raw(current[i]))))throw Error('Mudança efetuada, mas a conferência da linha precisa ser revisada na planilha.');
+  if(await readJustification()!==justification||rowKeyOf(verified)!==nextKey||verified[2]?.note!==moveNote||Array.from({length:layout.total+1},(_,i)=>i).some(i=>i!==2&&JSON.stringify(raw(verified[i]))!==JSON.stringify(raw(current[i]))))throw Error('Mudança efetuada, mas a conferência da linha precisa ser revisada na planilha.');
   await refresh(tools,db);
   // Não sobrescrever uma vinculação alterada por outra operação.
   const updated=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
   const newSignature=C.directSignature(updated?.groups||[],unit);
-  if(!updated?.groups?.find(x=>x.unit===unit&&x.planned===planned)?.items.some(x=>C.directRowKey(x)===nextKey))throw Error('Dia alterado na planilha; referência ainda não confirmada.');
+  if(!updated?.groups?.find(x=>x.unit===unit&&x.planned===true)?.manager?.justifications?.includes(line)||!updated?.groups?.find(x=>x.unit===unit&&x.planned===planned)?.items.some(x=>C.directRowKey(x)===nextKey))throw Error('Dia alterado na planilha; referência ainda não confirmada.');
   if(planned&&newSignature&&newSignature!==signature)await db('vistoria_weekly_direct_binding?unit=eq.'+unit+'&week=eq.'+encodeURIComponent(week)+'&signature=eq.'+encodeURIComponent(signature),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({signature:newSignature,confirmed_by:actor,confirmed_at:new Date().toISOString()})});
   success=true;return {state:'synced',day};
  }catch(e){if(written)throw Error('A planilha recebeu a alteração. Recarregue e confira o dia antes de tentar novamente. '+e.message);throw e;}
