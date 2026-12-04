@@ -485,3 +485,42 @@ test('programação acima de 12 HH não bloqueia apontamento real após remaneja
 
 
 test('remanejamento exige motivo antes de adquirir trava ou acessar planilha',async()=>{const {moveWeeklyOrderDay}=await import('./weekly-fast-sync.mjs');for(const reason of [undefined,'   ','x'.repeat(1001)])await assert.rejects(moveWeeklyOrderDay({unit:'BV',planned:true,rowKey:'row',day:'SEXTA',week:w,signature:'sig',actor:'actor',reason},{db:async()=>assert.fail('Não deve acessar banco')}),/justificativa/);const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');assert.match(ui,/id="wdMoveReason"/);assert.match(ui,/wdMoveReason'\)\.value\.trim\(\)/);assert.match(server,/managerId,startRowIndex:28/);assert.match(server,/readJustification\(\)!==justification/);});
+
+test('remanejamento não confirmado bloqueia salvar, excluir, não executar e abrir vistoria',()=>{
+ const ui=readFileSync('weekly-v2-ui.js','utf8');
+ const pending=ui.slice(ui.indexOf(' function wdDayPending()'),ui.indexOf(' function weeklyVistoriaDraft()'));
+ const nodes={wdMoveDayFields:{hidden:false},wdMoveDay:{value:'QUINTA'},wdResult:{textContent:''}};
+ const context=vm.createContext({$:id=>nodes[id],directNew:false,directSelected:{day:'TERÇA'}});
+ vm.runInContext(pending,context);
+ assert.equal(context.wdDayPending(),true);
+ assert.equal(context.wdRequireConfirmedDay(),false);
+ assert.match(nodes.wdResult.textContent,/Nenhuma hora foi lançada/);
+ context.directSelected.day='QUINTA';assert.equal(context.wdRequireConfirmedDay(),true);
+ context.directNew=true;nodes.wdMoveDay.value='SEXTA';assert.equal(context.wdDayPending(),false);
+ assert.match(ui,/function submitDirect\(reset=false\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
+ assert.match(ui,/function submitNotExecuted\(\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
+ assert.match(ui,/function weeklyVistoriaDraft\(\)\{if\(wdDayPending\(\)\)return null/);
+ assert.match(ui,/wdSave'\)\.disabled=!valid\|\|!fieldsOk\|\|!selected\|\|directBusy\|\|!!waiting\|\|movePending/);
+ assert.match(ui,/C\.directRowKey\(v\)===C\.directRowKey\(\{\.\.\.x,day\}\)/);
+ assert.match(ui,/directForm\(matches\[0\],false,technician\)/);
+ assert.match(ui,/wdStart'\)\.value=entered\.start/);
+});
+test('conflito de terça não impede horas de quinta após remanejamento confirmado, mas quinta ocupada bloqueia',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs'),week=currentProgrammingWeek();
+ const slot=(start='',end='')=>({name:'Roger',start,end});
+ const row=(os,day,start='',end='')=>({os,day,description:'Serviço '+os,tag:'TESTE',planned_minutes:120,technicians:[slot(start,end)]});
+ for(const unit of ['BV','DW']){
+  const original=row('40540093','TERÇA'),other=row('40540091','TERÇA','08:00','10:00');
+  const group={unit,planned:true,techs:['Roger'],items:[original,other]},jobs=[];
+  const db=async(p,o)=>{if(p.includes('select=original_payload'))return [{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:[group]}}];if(p.startsWith('vistoria_weekly_direct_binding?'))return [{unit,week,signature:C.directSignature([group],unit)}];if(p==='vistoria_weekly_direct_jobs'&&o?.method==='POST'){jobs.push(JSON.parse(o.body));return [];}return [];};
+  const handler=makeHandler({auth:async()=>tech,db,hoursSync:async()=>({state:'synced'})});
+  const body={action:'direct-log',week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit,planned:true,signature:C.directSignature([group],unit),row_key:C.directRowKey(original),start:'09:00',end:'11:00',technician:'Roger',executed:true};
+  assert.equal((await invoke(handler,'POST',body)).status,409);assert.equal(jobs.length,0);
+  original.day='QUINTA';
+  const moved={...body,signature:C.directSignature([group],unit),row_key:C.directRowKey(original)};
+  assert.equal((await invoke(handler,'POST',moved)).status,200);
+  assert.equal(jobs[0].target.day,'QUINTA');
+  other.day='QUINTA';
+  assert.equal((await invoke(handler,'POST',{...moved,id:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',signature:C.directSignature([group],unit)})).status,409);assert.equal(jobs.length,1);
+ }
+});
