@@ -1,5 +1,7 @@
 -- Arquivo gerencial independente da programação reutilizada. Sem alteração de dados de origem.
 begin;
+set local lock_timeout='2s';
+set local statement_timeout='15s';
 create table if not exists public.vistoria_weekly_manager_archive (
  week date not null check (extract(isodow from week)=1),
  unit text not null check (unit in ('BV','DW')),
@@ -73,4 +75,24 @@ drop trigger if exists vistoria_archive_reference on public.vistoria_weekly_shee
 create trigger vistoria_archive_reference after insert or update of original_payload,original_updated_at on public.vistoria_weekly_sheet_reference for each row execute function public.vistoria_capture_weekly_manager_archive();
 drop trigger if exists vistoria_archive_binding on public.vistoria_weekly_direct_binding;
 create trigger vistoria_archive_binding after insert or update of week,signature on public.vistoria_weekly_direct_binding for each row execute function public.vistoria_capture_weekly_manager_archive();
+-- Captura inicial exclusivamente a partir da referência confirmada; não altera a origem.
+with ref as (
+ select original_payload,original_updated_at,date_trunc('week',original_updated_at at time zone 'America/Sao_Paulo')::date as week
+ from public.vistoria_weekly_sheet_reference
+ where id=1 and original_payload->>'source_id'='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'
+), valid as (
+ select b.week,b.unit,r.original_updated_at as captured_at,jsonb_build_array(p,c) as groups
+ from ref r join public.vistoria_weekly_direct_binding b on b.week=r.week
+ cross join lateral jsonb_array_elements(r.original_payload->'groups') p
+ cross join lateral jsonb_array_elements(r.original_payload->'groups') c
+ where b.unit in ('BV','DW') and r.week=date_trunc('week',now() at time zone 'America/Sao_Paulo')::date
+ and p->>'unit'=b.unit and p->>'planned'='true' and c->>'unit'=b.unit and c->>'planned'='false'
+ and jsonb_array_length(p->'manager'->'metrics')=10
+ and b.signature::jsonb=jsonb_build_array(p->'techs',coalesce((select jsonb_agg(jsonb_build_array(i->'os',i->'description',i->'day',i->'tag',i->'planned_minutes') order by n) from jsonb_array_elements(p->'items') with ordinality a(i,n)),'[]'::jsonb))
+), saved as (
+ insert into public.vistoria_weekly_manager_archive(week,unit,captured_at,groups)
+ select week,unit,captured_at,groups from valid on conflict(week,unit) do nothing returning week
+)
+insert into public.vistoria_weekly_manager_drive_queue(week)
+select distinct week from saved on conflict(week) do update set pending=true,changed_at=clock_timestamp();
 commit;
