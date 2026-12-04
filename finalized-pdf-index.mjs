@@ -40,8 +40,9 @@ export async function syncFinalizedPdfShortcuts({db=teamDb,root=checkCentralDriv
  const same=(a,b)=>a?.revision===b?.revision&&a?.drive_file_id===b?.drive_file_id&&!b?.deleted_at&&!b?.purged_at;
  const linkPath=id=>mappingTable+'?report_id=eq.'+eq(id);
  const save=body=>db(mappingTable+'?on_conflict=report_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(body)});
- async function resource(key,parent,name,target){const path=resourceTable+'?resource_key=eq.'+eq(key);let row=(await db(path))[0];if(!row){if(!canWork())throw Error('Prazo');const file_id=await reserve();const ack=await db(resourceTable+'?on_conflict=resource_key',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify({resource_key:key,file_id})});row=ack?.[0]||(await db(path))[0];}if(!row?.file_id)throw Error('ID persistente ausente');if(!canWork())throw Error('Prazo');await write({id:row.file_id,parent,name,target});return row.file_id;}
- async function deactivate(link){await hide({id:link.shortcut_id,parent:link.parent_id,target:link.target_id});await patch(linkPath(link.report_id)+'&shortcut_id=eq.'+eq(link.shortcut_id),{active:false});state.removed++;}
+ async function reserveResource(key){const path=resourceTable+'?resource_key=eq.'+eq(key);let row=(await db(path))[0];if(!row){if(!canWork())throw Error('Prazo');const file_id=await reserve();const ack=await db(resourceTable+'?on_conflict=resource_key',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify({resource_key:key,file_id})});row=ack?.[0]||(await db(path))[0];}if(!row?.file_id)throw Error('ID persistente ausente');return row.file_id;}
+ async function resource(key,parent,name){const id=await reserveResource(key);if(!canWork())throw Error('Prazo');await write({id,parent,name});return id;}
+ async function deactivate(link){await hide({id:link.shortcut_id,parent:link.parent_id,target:link.target_id});await patch(linkPath(link.report_id)+'&shortcut_id=eq.'+eq(link.shortcut_id),{active:false,ready:false});state.removed++;}
  try{
   // Revalidar atalhos existentes antes de indexar outros. Nunca toca arquivos originais.
   const links=await db(mappingTable+'?active=eq.true&order=report_id.asc&limit=1000');
@@ -61,17 +62,22 @@ export async function syncFinalizedPdfShortcuts({db=teamDb,root=checkCentralDriv
     const packet=await parse(await readPdf(f.id));if(!packet){state.skipped++;continue;}
     const row=await rowFor(packet.id);if(!row||row.deleted_at||row.purged_at){state.skipped++;continue;}
     const old=(await db(linkPath(packet.id)))[0];
-    if(old?.active&&old.revision===row.revision&&old.target_id===f.id)continue;
-    if(old?.active&&old.revision===row.revision&&Date.parse(old.source_created_at)>=Date.parse(f.createdTime))continue;
+    if(old?.active&&old.ready&&old.revision===row.revision&&old.target_id===f.id)continue;
+    if(old?.active&&old.ready&&old.revision===row.revision&&Date.parse(old.source_created_at)>=Date.parse(f.createdTime))continue;
     const doc=await readReport(row.drive_file_id),c=matchesFinalizedPdf(packet,doc);if(!c){state.skipped++;continue;}
     const rootId=await resource('root',central,'Vistorias finalizadas'),yearId=await resource('year:'+c.year,rootId,c.year),weekId=await resource('week:'+c.year+':'+c.week,yearId,c.week),parent=await resource('unit:'+c.year+':'+c.week+':'+c.unit,weekId,c.unit);
     if(!same(row,await rowFor(packet.id)))continue;
     const key='shortcut:'+packet.id+':'+f.id+':'+c.year+':'+c.week+':'+c.unit;
-    const shortcut=await resource(key,parent,f.name,f.id);
-    if(!same(row,await rowFor(packet.id))){await hide({id:shortcut,parent,target:f.id});continue;}
-    // O anterior permanece até confirmação do novo; repetir reaproveita o ID reservado.
+    const shortcut=await reserveResource(key);
+    if(!same(row,await rowFor(packet.id))||!canWork())continue;
+    // Registrar a intenção antes de criar o atalho; se o processo cair após a criação,
+    // a revalidação sempre conhece seu ID e pode ocultá-lo quando necessário.
     if(old?.active&&old.shortcut_id!==shortcut)await deactivate(old);
-    await save({report_id:packet.id,revision:row.revision,shortcut_id:shortcut,parent_id:parent,target_id:f.id,source_created_at:f.createdTime,snapshot_hash:snapshotHash(doc),active:true});
+    await save({report_id:packet.id,revision:row.revision,shortcut_id:shortcut,parent_id:parent,target_id:f.id,source_created_at:f.createdTime,snapshot_hash:snapshotHash(doc),active:true,ready:false});
+    if(!same(row,await rowFor(packet.id))){await deactivate({report_id:packet.id,shortcut_id:shortcut,parent_id:parent,target_id:f.id});continue;}
+    await write({id:shortcut,parent,name:f.name,target:f.id});
+    if(!same(row,await rowFor(packet.id))){await deactivate({report_id:packet.id,shortcut_id:shortcut,parent_id:parent,target_id:f.id});continue;}
+    await patch(linkPath(packet.id)+'&shortcut_id=eq.'+eq(shortcut),{ready:true});
     state.linked++;
    }catch{state.failed++;}
    finally{cursor=i+1;await patch(control+'&lease=eq.'+eq(lease),{scan_cursor:cursor});}
