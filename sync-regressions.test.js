@@ -741,3 +741,17 @@ test('envio grande consulta bytes confirmados antes de retomar após falha de re
  const result=await ctx.resumableUpload(null,new Blob([new Uint8Array(5000000)]),'image/png',{});
  assert.equal(result.id,'stored');assert.deepEqual(ranges,['bytes 0-4194303/5000000','bytes */5000000','bytes 4194304-4999999/5000000']);
 });
+
+
+test('diagnóstico separa vistorias e lixeira sem confirmar índice não verificado',()=>{
+ const src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  function frontTrashOK('),src.indexOf('  function markTeamStages('));
+ const check=new Function(block+';return {frontTrashOK,frontReportsOK};')();
+ const result={pending:1,failures:1,conflicts:0,missing:0,trash:{checked:true,pending:1,failures:1}};
+ assert.equal(check.frontReportsOK(result),true);assert.equal(check.frontTrashOK(result),false);
+ assert.equal(check.frontTrashOK({...result,trash:{checked:false,pending:0,failures:0}}),false);
+ assert.equal(check.frontReportsOK({...result,missing:1}),false);
+ assert.match(src,/const state=indexed\|\|await teamState\(row.id\)/);
+ assert.match(src,/firstTeamLocal!==await digest\(await reports\(\)\)/);
+ assert.match(src,/if\(retryTeamOnly\)/);
+});
