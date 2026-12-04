@@ -839,15 +839,42 @@
   async function rememberTeamSnapshot(account,id,revision,document){
     try{if(queueMember?.google_subject!==account)return;const hash=await digest(document);if(queueMember?.google_subject!==account)return;const tx=db.transaction('draft','readwrite'),done=txDone(tx);tx.objectStore('draft').put({revision,hash,document},teamSnapshotKey(account,id));await done;}catch{}
   }
+  // A base local somente é confiável quando conta, revisão e hash original coincidem.
+  async function recoverVerifiedTeamBase(account,id,previous){
+    if(!previous||!Number.isSafeInteger(previous.revision)||previous.revision<1||!previous.hash||!validToken()||queueMember?.google_subject!==account)return null;
+    const token=accessToken;
+    const sessionOK=()=>token===accessToken&&validToken()&&queueMember?.google_subject===account;
+    try{
+      const cached=await idbReq(db.transaction('draft').objectStore('draft').get(teamSnapshotKey(account,id)));
+      if(cached?.document&&cached.revision===previous.revision&&cached.hash===previous.hash&&await confirmedTeamBase(cached.document,previous.hash)&&sessionOK())return {revision:cached.revision,document:cached.document,source:'local'};
+    }catch{}
+    if(!sessionOK())return null;
+    try{
+      const packet=await reportRequest('GET',id,null,false,false,previous.revision);
+      if(packet.revision===previous.revision&&packet.document&&await confirmedTeamBase(packet.document,previous.hash)&&sessionOK())return {...packet,source:'remote'};
+    }catch(e){if(e?.status!==404)throw e;}
+    return null;
+  }
+  // Uma revisão posterior pode conter outras edições. Confirmar o envio antigo
+  // apenas por igualdade de conteúdo em uma revisão autenticada, nunca pela revisão numérica.
+  async function verifiedQueuedReceipt(job,item,account,token){
+    const sessionOK=()=>token===accessToken&&validToken()&&queueMember?.google_subject===account&&job.subject===account;
+    if(!sessionOK()||!item||item.report_id!==job.id||item.revision<=job.revision)return null;
+    const revisions=[...new Set([item.revision,job.revision+1])];
+    for(const revision of revisions){
+      if(!sessionOK())return null;
+      try{
+        const packet=await reportRequest('GET',job.id,null,false,false,revision);
+        if(packet.revision===revision&&packet.document&&await confirmedTeamBase(packet.document,job.hash)&&sessionOK())return packet;
+      }catch(e){if(e?.status!==404)throw e;}
+    }
+    return null;
+  }
   async function prepareTeamPatch(account,id,previous,next){
     try{
       const module=await import('./team-merge.mjs');
-      let base=await idbReq(db.transaction('draft').objectStore('draft').get(teamSnapshotKey(account,id)));
-      if(!base||base.revision!==previous.revision||base.hash!==previous.hash||await digest(base.document)!==previous.hash){
-        const packet=await reportRequest('GET',id,null,false,false,previous.revision);
-        if(packet.revision!==previous.revision||!await confirmedTeamBase(packet.document,previous.hash))return null;
-        base={document:packet.document};
-      }
+      const base=await recoverVerifiedTeamBase(account,id,previous);
+      if(!base)return null;
       const changes=module.buildReportDelta(base.document,next);if(!changes?.length)return null;
       const hash=async d=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(module.canonicalReport(d)))),b=>b.toString(16).padStart(2,'0')).join('');
       const patch={action:'patch-fields',revision:previous.revision,baseHash:await hash(base.document),resultHash:await hash(next),changes};
@@ -1006,9 +1033,9 @@
         for(const job of queuedConflicts){
           const item=remote.find(x=>x.report_id===job.id);
           try{if(item&&item.revision>job.revision&&accessToken===runToken&&queueMember?.google_subject===member.google_subject){
-            const packet=await reportRequest('GET',job.id);
-            if(packet.revision===item.revision&&await confirmedTeamBase(packet.document,job.hash)&&accessToken===runToken&&await window.VistoriaBackground.confirmConflict(job,packet.revision)){
-              if(baseline[job.id]?.revision===job.revision){baseline[job.id]={revision:packet.revision,hash:job.hash};localStorage.setItem(key,JSON.stringify(baseline));}teamRecovered++;continue;
+            const packet=await verifiedQueuedReceipt(job,item,member.google_subject,runToken);
+            if(packet&&accessToken===runToken&&queueMember?.google_subject===member.google_subject&&validToken()&&await window.VistoriaBackground.confirmConflict(job,packet.revision)){
+              if(baseline[job.id]?.revision===job.revision||(!baseline[job.id]&&job.revision===0)){baseline[job.id]={revision:packet.revision,hash:job.hash};localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,job.id,packet.revision,packet.document);}teamRecovered++;continue;
             }
           }}catch{}outstanding.push(job);
         }queuedConflicts=outstanding;
@@ -1098,7 +1125,7 @@
           const receivedHash=await digest(received.originalDocument||received.document);
           if(receivedHash===localHash){
             baseline[item.report_id]={revision:received.revision,hash:receivedHash};
-            localStorage.setItem(key,JSON.stringify(baseline));markTeamRenewed(item.report_id,received.revision);
+            localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,item.report_id,received.revision,received.originalDocument||received.document);markTeamRenewed(item.report_id,received.revision);
             continue;
           }
           // Sem base, não inferir quais campos são alterações locais.
@@ -1119,13 +1146,11 @@
               if(!current.originalDocument&&await confirmedTeamBase(current.document,localHash)){
                 if(!await replaceTeamLocal(item,row,current.document,member)){teamDeferred++;continue;}
                 baseline[item.report_id]={revision:current.revision,hash:await digest(current.document)};
-                localStorage.setItem(key,JSON.stringify(baseline));teamReceived++;markTeamRenewed(item.report_id,current.revision);
+                localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,item.report_id,current.revision,current.document);teamReceived++;markTeamRenewed(item.report_id,current.revision);
                 if(typeof refreshHistory==='function')await refreshHistory();
                 continue;
               }
-              let base=null;
-               try{base=await reportRequest('GET',item.report_id,null,false,false,previous.revision);}
-               catch(e){if(e?.status!==404)throw e;}
+              const base=await recoverVerifiedTeamBase(member.google_subject,item.report_id,previous);
                const remoteHash=await digest(current.originalDocument||current.document);
                const archive={reportId:item.report_id,account:member.google_subject,baseRevision:previous.revision,remoteRevision:current.revision,local:row.document,remote:current.originalDocument||current.document,choices:[],created:new Date().toISOString()};
                if(!base||base.revision!==previous.revision||!await confirmedTeamBase(base.document,previous.hash)){
@@ -1151,7 +1176,7 @@
               // O hash de referência continua sendo o conteúdo remoto confirmado.
               // O envio seguinte usa o CAS original para publicar apenas sobre essa revisão.
               baseline[item.report_id]={revision:current.revision,hash:remoteHash};
-              localStorage.setItem(key,JSON.stringify(baseline));teamReceived++;
+              localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,item.report_id,current.revision,current.originalDocument||current.document);teamReceived++;
               markTeamRenewed(item.report_id,current.revision,archived);
               if(typeof refreshHistory==='function')await refreshHistory();
             }catch(e){
@@ -1390,8 +1415,8 @@
         const baseline=JSON.parse(localStorage.getItem(key)||'{}')[item.report_id];
         if(!original||!baseline)throw Error('Não existe uma revisão-base local confirmada. Nenhum dado foi alterado.');
         const originalHash=await digest(original.document);
-        const [base,latest]=await Promise.all([reportRequest('GET',item.report_id,null,false,false,baseline.revision),reportRequest('GET',item.report_id)]);
-        if(base.revision!==baseline.revision||!await confirmedTeamBase(base.document,baseline.hash)||latest.revision===baseline.revision)throw Error('Não há conflito de revisões confirmado.');
+        const [base,latest]=await Promise.all([recoverVerifiedTeamBase(account,item.report_id,baseline),reportRequest('GET',item.report_id)]);
+        if(!base||base.revision!==baseline.revision||!await confirmedTeamBase(base.document,baseline.hash)||latest.revision===baseline.revision)throw Error('Não há base verificável para conciliar automaticamente. As duas versões foram preservadas.');
         const {mergeReport}=await import('./team-merge.mjs');
         const result=mergeReport(base.document,original.document,latest.document);
         if(!result.conflicts.length){await syncTeam();return;}

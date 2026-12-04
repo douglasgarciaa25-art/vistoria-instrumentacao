@@ -755,3 +755,28 @@ test('diagnóstico separa vistorias e lixeira sem confirmar índice não verific
  assert.match(src,/firstTeamLocal!==await digest\(await reports\(\)\)/);
  assert.match(src,/if\(retryTeamOnly\)/);
 });
+
+
+test('recuperação da revisão-base usa somente snapshot da conta com revisão e hash comprovados',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  async function recoverVerifiedTeamBase('),src.indexOf('  async function prepareTeamPatch('));
+ let cached={revision:4,hash:'original',document:{hash:'original'}},calls=[];
+ const ctx={accessToken:'t',validToken:()=>true,queueMember:{google_subject:'a'},teamSnapshotKey:(a,id)=>a+':'+id,db:{transaction:()=>({objectStore:()=>({get:()=>cached})})},idbReq:async v=>v,confirmedTeamBase:async(d,h)=>d.hash===h,reportRequest:async(...args)=>{calls.push(args);return {revision:4,document:{hash:'original'}};}};
+ vm.createContext(ctx);vm.runInContext(block,ctx);
+ assert.equal((await ctx.recoverVerifiedTeamBase('a','r',{revision:4,hash:'original'})).source,'local');assert.equal(calls.length,0);
+ cached.document.hash='alterado';
+ assert.equal((await ctx.recoverVerifiedTeamBase('a','r',{revision:4,hash:'original'})).source,'remote');assert.equal(calls.length,1);
+ assert.equal(await ctx.recoverVerifiedTeamBase('b','r',{revision:4,hash:'original'}),null);
+ ctx.reportRequest=async()=>({revision:4,document:{hash:'errado'}});
+ assert.equal(await ctx.recoverVerifiedTeamBase('a','r',{revision:4,hash:'original'}),null);
+});
+test('fila em conflito só recebe confirmação por conteúdo exato na revisão atual ou histórica',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  async function verifiedQueuedReceipt('),src.indexOf('  async function prepareTeamPatch('));
+ const ctx={accessToken:'t',validToken:()=>true,queueMember:{google_subject:'a'},confirmedTeamBase:async(d,h)=>d.hash===h,reportRequest:async(...a)=>({revision:a[5],document:{hash:a[5]===5?'queued':'newer'}})};
+ vm.createContext(ctx);vm.runInContext(block,ctx);
+ const job={id:'r',subject:'a',revision:4,hash:'queued'},item={report_id:'r',revision:8};
+ assert.equal((await ctx.verifiedQueuedReceipt(job,item,'a','t')).revision,5);
+ assert.equal(await ctx.verifiedQueuedReceipt({...job,hash:'absent'},item,'a','t'),null);
+ assert.equal(await ctx.verifiedQueuedReceipt({...job,subject:'b'},item,'a','t'),null);
+});
