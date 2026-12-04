@@ -485,3 +485,128 @@ test('programação acima de 12 HH não bloqueia apontamento real após remaneja
 
 
 test('remanejamento exige motivo antes de adquirir trava ou acessar planilha',async()=>{const {moveWeeklyOrderDay}=await import('./weekly-fast-sync.mjs');for(const reason of [undefined,'   ','x'.repeat(1001)])await assert.rejects(moveWeeklyOrderDay({unit:'BV',planned:true,rowKey:'row',day:'SEXTA',week:w,signature:'sig',actor:'actor',reason},{db:async()=>assert.fail('Não deve acessar banco')}),/justificativa/);const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');assert.match(ui,/id="wdMoveReason"/);assert.match(ui,/wdMoveReason'\)\.value\.trim\(\)/);assert.match(server,/managerId,startRowIndex:28/);assert.match(server,/readJustification\(\)!==justification/);});
+
+test('seletor semanal ISO reinicia no ano correto e mantém data ISO da segunda-feira',()=>{
+ const ui=readFileSync('weekly-v2-ui.js','utf8');
+ const fn=ui.split('\n').find(x=>x.trim().startsWith('function weekLabel(d)'));
+ assert.ok(fn);
+ const label=vm.runInNewContext(fn+';weekLabel',{C,Date,Math,String});
+ for(const [day,expected] of [['2026-11-30','Semana 49/2026'],['2026-12-28','Semana 53/2026'],['2027-01-01','Semana 53/2026'],['2027-01-04','Semana 01/2027'],['2021-01-01','Semana 53/2020'],['2024-12-30','Semana 01/2025']])assert.equal(label(day),expected);
+ assert.match(ui,/<select id="wvWeek"/);
+ assert.match(ui,/o\.value=v;o\.textContent=weekLabel\(v\)/);
+ assert.match(ui,/followCurrentWeek&&week\(\)===observedWeek/);
+ assert.match(ui,/America\/Sao_Paulo/);
+ assert.match(ui,/manualRefreshBusy\|\|loadingWeek\|\|pollBusy/);
+ assert.match(ui,/Últimos dados mantidos/);
+ assert.match(ui,/wdForm'\)\.hidden/);
+});
+
+test('histórico gerencial exige membro aprovado, usa somente leitura e valida semana e área',async()=>{
+ const rows=[{week:w,unit:'BV',captured_at:'2026-12-04T17:00:00Z',groups:[]}];
+ const calls=[];const db=async(path,opts)=>{calls.push({path,opts});return path.startsWith('vistoria_weekly_manager_archive?')?rows:[]};
+ const handler=makeHandler({auth:async()=>tech,db});
+ const list=await invoke(handler,'POST',{week:w,action:'manager-history-list',offset:0});
+ assert.equal(list.status,200);assert.equal(list.body.weeks.length,1);
+ assert.equal((await invoke(handler,'POST',{week:w,action:'manager-history-list',offset:1})).status,400);
+ assert.equal((await invoke(handler,'POST',{week:w,action:'manager-history-get',archive_week:'2026-12-01',unit:'BV'})).status,400);
+ assert.equal((await invoke(handler,'POST',{week:w,action:'manager-history-get',archive_week:w,unit:'INVALIDO'})).status,400);
+ assert.equal((await invoke(handler,'POST',{week:w,action:'manager-history-get',archive_week:w,unit:'ALL'})).status,409);
+ const get=await invoke(handler,'POST',{week:w,action:'manager-history-get',archive_week:w,unit:'BV'});
+ assert.equal(get.status,200);assert.equal(get.body.archives[0].unit,'BV');
+ assert.ok(calls.every(c=>!c.opts));
+ const denied=makeHandler({auth:async()=>null,db:async()=>assert.fail('Não deve acessar o arquivo')});
+ assert.equal((await invoke(denied,'POST',{week:w,action:'manager-history-list'})).status,403);
+ const sql=readFileSync('weekly-manager-archive.sql','utf8'),ui=readFileSync('weekly-v2-ui.js','utf8');
+ assert.match(sql,/primary key \(week,unit\)/);assert.match(sql,/enable row level security/);assert.match(sql,/b\.signature::jsonb is distinct from expected_signature/);
+ assert.match(sql,/w<>date_trunc\('week',now\(\)/);assert.match(sql,/vistoria_archive_reference/);assert.match(sql,/vistoria_archive_binding/);
+ assert.match(ui,/<details id="wdManagerHistory" class="wd-team">/);assert.match(ui,/downloadArchivedPdf/);
+});
+
+import {archiveAssets,createArchivePdf,weekName,syncManagerDrive} from './weekly-manager-drive.mjs';
+test('arquivos gerenciais do Drive incluem PDFs e JSON com semana ISO',async()=>{
+ assert.deepEqual(weekName('2026-12-28'),{year:'2026',week:'Semana 53'});
+ assert.deepEqual(weekName('2027-01-04'),{year:'2027',week:'Semana 01'});
+ const bv={week:w,unit:'BV',captured_at:'2026-12-04T17:00:00Z',groups:[{planned:true,manager:{metrics:[{label:'HH',value:'01:00'}],justifications:['Teste']},items:[{os:'123',tag:'TAG',day:'SEGUNDA',description:'Inspeção',executed:'SIM',planned_minutes:60,total_minutes:60,technicians:[{name:'Técnico',start:'07:00',end:'08:00',minutes:60}]}]},{planned:false,items:[]}]};
+ assert.deepEqual(archiveAssets([bv]).map(x=>x.key),['json','BV']);
+ const dw={...bv,unit:'DW'};
+ assert.deepEqual(archiveAssets([bv,dw]).map(x=>x.key),['json','BV','DW','ALL']);
+ const pdf=await createArchivePdf([bv,dw],w);
+ assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
+ assert.ok(pdf.length>1000);
+});
+test('worker do Drive reserva IDs uma única vez, conserva fila e não duplica arquivos',async()=>{
+ const mappings=new Map(),writes=[],pending={week:w,changed_at:'2026-12-04T17:00:00Z'},rows=[{week:w,unit:'BV',groups:[]},{week:w,unit:'DW',groups:[]}];let n=0,fail=true,closed=0;
+ const db=async(path,opts)=>{const body=opts?.body?JSON.parse(opts.body):{};
+ if(path.startsWith('vistoria_weekly_manager_drive_lock?'))return [{id:1}];
+ if(path.startsWith('vistoria_weekly_manager_drive_queue?')){if(opts){closed++;return [];}return [pending];}
+ if(path.startsWith('vistoria_weekly_manager_archive?'))return rows;
+ if(path.startsWith('vistoria_weekly_manager_drive_files?')){if(opts?.method==='POST'){mappings.set(body.resource_key,body);return [body];}const key=decodeURIComponent(path.split('resource_key=eq.')[1].split('&')[0]);if(opts?.method==='PATCH'){Object.assign(mappings.get(key),body);return [];}return mappings.has(key)?[mappings.get(key)]:[];}
+ throw Error('unexpected '+path);};
+ const options={db,root:async()=>'central',reserve:async()=>String(++n),write:async(x)=>{writes.push(x);if(fail&&x.name==='Gerencial BV.pdf'){fail=false;throw Error('falha');}},makePdf:async()=>Buffer.from('%PDF-test')};
+ assert.equal((await syncManagerDrive(options)).state,'pending');assert.equal(closed,0);
+ const reserved=n;assert.equal((await syncManagerDrive(options)).state,'synced');assert.equal(closed,1);
+ assert.equal(n,reserved+2);const count=writes.length;
+ assert.equal((await syncManagerDrive(options)).state,'synced');assert.equal(writes.length,count);assert.equal(n,reserved+2);
+ assert.equal(new Set(writes.filter(x=>x.name==='Gerencial BV.pdf').map(x=>x.id)).size,1);
+});
+
+test('remanejamento não confirmado bloqueia salvar, excluir, não executar e abrir vistoria',()=>{
+ const ui=readFileSync('weekly-v2-ui.js','utf8');
+ const pending=ui.slice(ui.indexOf(' function wdDayPending()'),ui.indexOf(' function weeklyVistoriaDraft()'));
+ const nodes={wdMoveDayFields:{hidden:false},wdMoveDay:{value:'QUINTA'},wdResult:{textContent:''}};
+ const context=vm.createContext({$:id=>nodes[id],directNew:false,directSelected:{day:'TERÇA'}});
+ vm.runInContext(pending,context);
+ assert.equal(context.wdDayPending(),true);
+ assert.equal(context.wdRequireConfirmedDay(),false);
+ assert.match(nodes.wdResult.textContent,/Nenhuma hora foi lançada/);
+ context.directSelected.day='QUINTA';assert.equal(context.wdRequireConfirmedDay(),true);
+ context.directNew=true;nodes.wdMoveDay.value='SEXTA';assert.equal(context.wdDayPending(),false);
+ assert.match(ui,/function submitDirect\(reset=false\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
+ assert.match(ui,/function submitNotExecuted\(\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
+ assert.match(ui,/function weeklyVistoriaDraft\(\)\{if\(wdDayPending\(\)\)return null/);
+ assert.match(ui,/wdSave'\)\.disabled=!valid\|\|!fieldsOk\|\|!selected\|\|directBusy\|\|!!waiting\|\|movePending/);
+ assert.match(ui,/C\.directRowKey\(v\)===C\.directRowKey\(\{\.\.\.x,day\}\)/);
+ assert.match(ui,/directForm\(matches\[0\],false,technician\)/);
+ assert.match(ui,/wdStart'\)\.value=entered\.start/);
+});
+test('conflito de terça não impede horas de quinta após remanejamento confirmado, mas quinta ocupada bloqueia',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs'),week=currentProgrammingWeek();
+ const slot=(start='',end='')=>({name:'Roger',start,end});
+ const row=(os,day,start='',end='')=>({os,day,description:'Serviço '+os,tag:'TESTE',planned_minutes:120,technicians:[slot(start,end)]});
+ for(const unit of ['BV','DW']){
+  const original=row('40540093','TERÇA'),other=row('40540091','TERÇA','08:00','10:00');
+  const group={unit,planned:true,techs:['Roger'],items:[original,other]},jobs=[];
+  const db=async(p,o)=>{if(p.includes('select=original_payload'))return [{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:[group]}}];if(p.startsWith('vistoria_weekly_direct_binding?'))return [{unit,week,signature:C.directSignature([group],unit)}];if(p==='vistoria_weekly_direct_jobs'&&o?.method==='POST'){jobs.push(JSON.parse(o.body));return [];}return [];};
+  const handler=makeHandler({auth:async()=>tech,db,hoursSync:async()=>({state:'synced'})});
+  const body={action:'direct-log',week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit,planned:true,signature:C.directSignature([group],unit),row_key:C.directRowKey(original),start:'09:00',end:'11:00',technician:'Roger',executed:true};
+  assert.equal((await invoke(handler,'POST',body)).status,409);assert.equal(jobs.length,0);
+  original.day='QUINTA';
+  const moved={...body,signature:C.directSignature([group],unit),row_key:C.directRowKey(original)};
+  assert.equal((await invoke(handler,'POST',moved)).status,200);
+  assert.equal(jobs[0].target.day,'QUINTA');
+  other.day='QUINTA';
+  assert.equal((await invoke(handler,'POST',{...moved,id:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',signature:C.directSignature([group],unit)})).status,409);assert.equal(jobs.length,1);
+ }
+});
+
+test('painel concilia programadas e corretivas por nome e dia em BV, DW e áreas futuras',async()=>{
+ const {reconcileManagerHours}=await import('./weekly-fast-sync.mjs');
+ const slot=(name,start='',end='',minutes=0)=>({name,start,end,minutes});
+ const row=(os,day,technicians)=>({os,day,technicians,total_minutes:technicians.reduce((n,t)=>n+t.minutes,0)});
+ const original={daily:{names:['Roger','Gabriel'],rows:[{day:'QUINTA',cells:[{value:'3:00',color:'#f8dedc'},{value:'0:00',color:'#57bb8a'}]}]},weekend:{names:['Gabriel','Roger'],rows:[{day:'SÁBADO',cells:[{value:'0:00'},{value:'0:00'}]}]},metrics:[{label:'Não Programado N° Ordens',value:'0'},{label:'Não Programado HH',value:'0:00'},{label:'Disponível padrão',value:'99,00'}]};
+ for(const unit of ['BV','DW','ÁREA NOVA']){
+  const p={unit,planned:true,techs:['Roger','Gabriel'],manager:structuredClone(original),items:[row('1','QUINTA',[slot('Roger','08:00','11:00',180),slot('Gabriel')])]};
+  const c={unit,planned:false,techs:['Gabriel','Roger'],items:[row('10508823','QUINTA',[slot('Gabriel'),slot('Roger','11:00','13:00',120)]),row(10509403,'QUINTA',[slot('Gabriel'),slot('Roger','13:00','15:00',120)]),row('10509402','QUINTA',[slot('Gabriel'),slot('Roger','15:00','16:00',60)]),row('4','SÁBADO',[slot('Gabriel','08:00','09:00',60),slot('Roger')])]};
+  const result=reconcileManagerHours(p,c);
+  assert.equal(result.daily.rows.find(x=>x.day==='QUINTA').cells[0].value,'8:00');
+  assert.equal(result.daily.rows.find(x=>x.day==='QUINTA').cells[0].color,'');
+  assert.equal(result.daily.rows.find(x=>x.day==='QUINTA').cells[1].color,'#57bb8a');
+  assert.equal(result.weekend.rows.find(x=>x.day==='SÁBADO').cells[0].value,'1:00');
+  assert.equal(result.metrics[0].value,'4');assert.equal(result.metrics[1].value,'6:00');assert.equal(result.metrics[2].value,'99,00');
+  assert.equal(result.validation.state,'corrected');assert.deepEqual(p.manager,original);
+  const corrected=reconcileManagerHours({...p,manager:result},c);assert.equal(corrected.validation.state,'ok');
+  const invalid=structuredClone(c);invalid.items[0].technicians[1].minutes=60;
+  const review=reconcileManagerHours(p,invalid);assert.equal(review.validation.state,'review');assert.equal(review.daily.rows.find(x=>x.day==='QUINTA').cells[0].value,'3:00');assert.equal(review.metrics[1].value,'0:00');
+  const ambiguous={...c,techs:['Roger','Roger']};assert.equal(reconcileManagerHours(p,ambiguous).validation.state,'review');
+ }
+});
