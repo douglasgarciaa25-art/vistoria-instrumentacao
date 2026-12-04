@@ -3,11 +3,13 @@ export function summarizeSyncDevices(devices,now=Date.now(),includeCounts=false)
  const times=devices.map(d=>Date.parse(d.checked_at)).filter(Number.isFinite);
  const latest=times.length?new Date(Math.max(...times)).toISOString():null;
  const hasIssues=d=>['pending','failures','conflicts','missing'].some(k=>Number(d[k])>0);
- const recent=d=>Number.isFinite(Date.parse(d.checked_at))&&now-Date.parse(d.checked_at)<=300000;
+ const recent=d=>Number.isFinite(Date.parse(d.checked_at))&&now-Date.parse(d.checked_at)<=300000&&Date.parse(d.checked_at)<=now+30000;
  const entries=devices.map((d,index)=>({name:'Aparelho '+(index+1),checked_at:d.checked_at||null,state:!recent(d)?'stale':hasIssues(d)?'pending':'confirmed',last_pending:hasIssues(d),...(includeCounts?{counts:Object.fromEntries(['pending','failures','conflicts','missing'].map(k=>[k,Math.max(0,Number(d[k])||0)]))}:{})}));
  const current=devices.filter(recent);
  const oldIssues=devices.some(d=>!recent(d)&&hasIssues(d));
- return {state:!latest?'unconfirmed':current.some(hasIssues)?'pending':current.length?'confirmed':'stale',checked_at:latest,devices:entries,old_pending:oldIssues};
+ const confirmed=entries.filter(d=>d.state==='confirmed').length,pending=entries.filter(d=>d.state==='pending').length,stale=entries.filter(d=>d.state==='stale').length;
+ const confirmedTimes=devices.filter(d=>!hasIssues(d)).map(d=>Date.parse(d.checked_at)).filter(t=>Number.isFinite(t)&&t<=now+30000);
+ return {state:!latest?'unconfirmed':pending?'pending':confirmed?'confirmed':'stale',checked_at:latest,confirmed_at:confirmedTimes.length?new Date(Math.max(...confirmedTimes)).toISOString():null,device_counts:{confirmed,pending,stale},devices:entries,old_pending:oldIssues};
 }
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');

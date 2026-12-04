@@ -1886,7 +1886,7 @@
    const total=document.createElement('p');total.className='cloud-sync-total';total.setAttribute('role','status');total.textContent='Consultando confirmação dos técnicos…';
    const progress=document.createElement('progress');progress.className='cloud-sync-progress';progress.max=1;progress.value=0;progress.setAttribute('aria-label','Proporção de técnicos sincronizados');
    const list=document.createElement('div');list.className='cloud-sync-people';
-   const note=document.createElement('p');note.className='muted';note.textContent='Confirmação das vistorias compartilhadas. Diagnósticos com mais de 5 minutos não confirmam o estado atual.';
+   const note=document.createElement('p');note.className='muted';note.textContent='Aparelhos sem diagnóstico há mais de 5 minutos ficam inativos neste indicador. Pendências antigas permanecem no histórico; pendências recentes continuam sinalizadas.';
    const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='Atualizar situação';
    const membersDetails=document.createElement('details');membersDetails.className='cloud-disclosure cloud-members-details';
    const membersTitle=document.createElement('summary');membersTitle.textContent='Ver situação dos técnicos';membersDetails.append(membersTitle,list,note,button);
@@ -1911,11 +1911,12 @@
       const row=document.createElement('div');row.className='cloud-sync-person';row.dataset.state=Object.hasOwn(labels,m.state)?m.state:'unconfirmed';
       const dot=document.createElement('span');dot.className='cloud-sync-dot';dot.setAttribute('aria-hidden','true');
       const detail=document.createElement('div');const name=document.createElement('strong');name.textContent=m.name;
-      const status=document.createElement('span');status.className='cloud-sync-label';status.textContent=labels[row.dataset.state];
-      const date=document.createElement('small');date.textContent=m.checked_at?'Última confirmação: '+new Date(m.checked_at).toLocaleString('pt-BR'):'Sem confirmação de sincronização';
+      const status=document.createElement('span');status.className='cloud-sync-label';status.textContent=m.state==='pending'&&m.device_counts?.confirmed?'Sincronização parcial — outro aparelho com pendências':labels[row.dataset.state];
+      const date=document.createElement('small');date.textContent=m.confirmed_at?'Última confirmação: '+new Date(m.confirmed_at).toLocaleString('pt-BR'):m.checked_at?'Último diagnóstico: '+new Date(m.checked_at).toLocaleString('pt-BR'):'Sem confirmação de sincronização';
       detail.append(name,status,date);
+      if(m.old_pending){const warning=document.createElement('small');warning.className='muted';warning.textContent='Aparelho sem confirmação recente: última leitura com pendências. Confira os detalhes ao reconectar.';detail.append(warning);}
       if(Array.isArray(m.devices)&&m.devices.length){
-       const devices=document.createElement('details');devices.className='cloud-disclosure sync-device-details';const summary=document.createElement('summary');summary.textContent=m.devices.length+' aparelho(s) · '+m.devices.filter(d=>d.state==='confirmed').length+' confirmado(s)';devices.append(summary);
+       const devices=document.createElement('details');devices.className='cloud-disclosure sync-device-details';const summary=document.createElement('summary');const counts=m.device_counts||{confirmed:m.devices.filter(d=>d.state==='confirmed').length,pending:m.devices.filter(d=>d.state==='pending').length,stale:m.devices.filter(d=>d.state==='stale').length};summary.textContent=m.devices.length+' aparelho(s) · '+counts.confirmed+' confirmado(s)'+(counts.pending?' · '+counts.pending+' com pendências':'')+(counts.stale?' · '+counts.stale+' sem confirmação recente':'');devices.append(summary);
        for(const d of m.devices){const line=document.createElement('p');line.className='muted';line.textContent=d.name+' — '+(d.state==='stale'?(d.last_pending?'Sem confirmação recente; última leitura com pendências':'Sem confirmação recente'):labels[d.state]||'Sem diagnóstico')+(d.checked_at?' · '+new Date(d.checked_at).toLocaleString('pt-BR'):'')+(d.counts?' · Pendências: '+d.counts.pending+'; falhas: '+d.counts.failures+'; conflitos: '+d.counts.conflicts+'; não recebidas: '+d.counts.missing:'');devices.append(line);}
        detail.append(devices);
       }
