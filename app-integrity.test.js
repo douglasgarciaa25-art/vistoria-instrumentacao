@@ -703,3 +703,14 @@ test('rascunhos sem pontos são separados sem retirar registros compartilhados o
  assert.match(source,/Descartar rascunho/);
  assert.match(readFileSync('google-drive-sync.js','utf8'),/card\.dataset\.localDraft==='true'/);
 });
+
+
+test('data da OS na vistoria usa o campo existente e está disponível sem condição de administrador',()=>{
+ const html=readFileSync('index.html','utf8'),layout=readFileSync('layout.js','utf8'),history=readFileSync('history.js','utf8');
+ assert.equal((html.match(/id="date" type="date"/g)||[]).length,1);
+ assert.match(html,/Número da Ordem de Serviço \(OS\)[\s\S]{0,300}Data da OS \/ vistoria<input id="date"/);
+ assert.match(html,/Não modifica a programação nem as horas da OS/);
+ assert.match(layout,/editDate\.onclick=\(\)=>\{show\('editor'\);\$\('date'\)/);
+ assert.match(history,/data-edit-inspection-date="true"/);
+ assert.match(history,/if\(entry\.date&&\$\('date'\)\)\$\('date'\)\.value=entry\.date/);
+});
