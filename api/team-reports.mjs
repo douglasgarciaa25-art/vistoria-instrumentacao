@@ -32,12 +32,23 @@ export async function trashSummary(row,{db=teamDb,read=readPrivateReport}={}){
  result.partial=doc.status==='rejected'||audit.status==='rejected'||!result.deleted_by;
  return result;
 }
+export async function adminPurgeSelection(member,body,db=teamDb){
+ if(member?.status!=='approved'||member.role!=='admin')return {status:403,body:{error:'Exclusão definitiva reservada ao administrador.'}};
+ const items=body?.items;
+ if(body?.confirm!=='EXCLUIR'||!Array.isArray(items)||items.length<1||items.length>500||items.some(x=>typeof x?.report_id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(x.report_id)||!Number.isSafeInteger(x.revision)||x.revision<1)||new Set(items.map(x=>x.report_id)).size!==items.length)return {status:400,body:{error:'Confirme a seleção da lixeira.'}};
+ try{
+  const count=await db('rpc/vistoria_admin_purge_trash',{method:'POST',body:JSON.stringify({p_actor_subject:member.google_subject,p_items:items.map(({report_id,revision})=>({report_id,revision}))})});
+  if(count!==items.length)throw Error('Seleção não confirmada');
+  return {status:200,body:{ok:true,count,cleanup:'pending'}};
+ }catch{return {status:409,body:{error:'Lixeira alterada ou exclusão não confirmada. Sincronize e confira a seleção.'}};}
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  const reply=(s,b)=>res.status(s).json(b);
  try{
  const m=await approvedMember(req);
  if(!m)return reply(403,{error:'Acesso não aprovado'});
+ if(req.method==='POST'&&req.body?.action==='admin-purge-trash'){const result=await adminPurgeSelection(m,req.body);return reply(result.status,result.body);}
  const id=String(req.query?.id||req.body?.id||'');
  const valid=/^[a-zA-Z0-9_-]{1,100}$/.test(id);
  const base='vistoria_report_index';
