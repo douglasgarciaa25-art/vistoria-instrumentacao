@@ -43,3 +43,20 @@ test('cópia local inalterada não sobrescreve correção publicada por outro t�
 
 test('exclusões de pontos distintos conciliam as duas lixeiras sem duplicar',()=>{const base={meta:{},records:[{pointId:'point-001'},{pointId:'point-002'}],deletedPoints:[]},l=structuredClone(base),r=structuredClone(base);l.deletedPoints.push({point:l.records.shift(),deletedAt:'2026-01-01'});r.deletedPoints.push({point:r.records.pop(),deletedAt:'2026-01-02'});const merged=mergeReport(base,l,r);assert.equal(merged.conflicts.length,0);assert.equal(merged.document.records.length,0);assert.deepEqual(merged.document.deletedPoints.map(x=>x.point.pointId).sort(),['point-001','point-002']);});
 test('ponto não pode existir simultaneamente na vistoria e na lixeira',()=>{const base={meta:{},records:[{pointId:'point-001'}],deletedPoints:[]},l=structuredClone(base),r=structuredClone(base);l.deletedPoints.push({point:l.records[0],deletedAt:'2026-01-01'});r.meta.title='Mudou';assert.equal(mergeReport(base,l,r).document,null);});
+
+
+test('confirma envio incorporado apenas se merge estrito já coincide com a nuvem',async()=>{
+ const {queuedChangesAlreadyIncluded}=await import('./team-merge.mjs');
+ const base={version:1,meta:{title:'A',objective:'Original'},records:[{pointId:'point-123456',tag:'T',photos:[],status:'Pendente'}]};
+ const queued=structuredClone(base);queued.meta.objective='Inspecionado';
+ const remote=structuredClone(queued);remote.meta.title='Título da equipe';
+ assert.equal(queuedChangesAlreadyIncluded(base,queued,remote),true);
+ assert.equal(queuedChangesAlreadyIncluded(null,queued,remote),false);
+ assert.equal(queuedChangesAlreadyIncluded(null,queued,structuredClone(queued)),true);
+ const lost=structuredClone(remote);lost.meta.objective='Outro resultado';
+ assert.equal(queuedChangesAlreadyIncluded(base,queued,lost),false);
+ const photo=structuredClone(queued);photo.records[0].photos=[{src:'foto-local'}];
+ assert.equal(queuedChangesAlreadyIncluded(base,photo,remote),false);
+ const deleted=structuredClone(base);deleted.records=[];
+ assert.equal(queuedChangesAlreadyIncluded(base,deleted,remote),false);
+});

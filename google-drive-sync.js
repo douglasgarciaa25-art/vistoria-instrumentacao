@@ -870,6 +870,27 @@
     }
     return null;
   }
+  async function verifyIncorporatedQueue(job,item,account,token,previous){
+    const sessionOK=()=>!appUpdatePriority&&token===accessToken&&validToken()&&queueMember?.google_subject===account&&job.subject===account;
+    if(!sessionOK()||!item||item.report_id!==job.id||item.revision<=job.revision||!job.document||job.integrityError||!validate({id:job.id,document:job.document})||await digest(job.document)!==job.hash)return null;
+    const packet=await reportRequest('GET',job.id);
+    if(!sessionOK()||packet.revision!==item.revision||!validate({id:job.id,document:packet.document}))return null;
+    const {queuedChangesAlreadyIncluded}=await import('./team-merge.mjs');
+    let included=queuedChangesAlreadyIncluded(null,job.document,packet.document);
+    let base=null;
+    if(!included){
+      const reference=previous?.revision===job.revision?previous:job.baseHash?{revision:job.revision,hash:job.baseHash}:null;
+      if(reference)base=await recoverVerifiedTeamBase(account,job.id,reference);
+      included=!!base&&queuedChangesAlreadyIncluded(base.document,job.document,packet.document);
+    }
+    if(!included||!sessionOK())return null;
+    // Guardar originais antes de liberar a fila. O histórico local é separado
+    // do relatório ativo; não substituir nem rebasear edições locais ainda pendentes.
+    const tx=db.transaction('draft','readwrite'),done=txDone(tx);
+    tx.objectStore('draft').put({reportId:job.id,account,baseRevision:job.revision,remoteRevision:packet.revision,local:job.document,remote:packet.document,...(base?{base:base.document}:{}),choices:[],reason:'queued-changes-already-incorporated',created:new Date().toISOString()},'team-conflict:'+account+':'+job.id+':queue-'+job.generation);
+    await done;
+    return sessionOK()?packet:null;
+  }
   async function prepareTeamPatch(account,id,previous,next){
     try{
       const module=await import('./team-merge.mjs');
@@ -884,7 +905,7 @@
   async function enqueueSharedSnapshot(account,row,previous,hash){
     if(!window.VistoriaBackground?.putIfAbsent||!previous||!validate(row)||queueMember?.google_subject!==account)return false;
     if(new TextEncoder().encode(JSON.stringify(row.document)).length>12000000)return false;
-    const saved=await window.VistoriaBackground.putIfAbsent({id:row.id,subject:account,document:row.document,revision:previous.revision,hash,state:'pending',generation:crypto.randomUUID()});
+    const saved=await window.VistoriaBackground.putIfAbsent({id:row.id,subject:account,document:row.document,revision:previous.revision,baseHash:previous.hash||'',hash,state:'pending',generation:crypto.randomUUID()});
     if(saved&&navigator.serviceWorker)void navigator.serviceWorker.ready.then(reg=>reg.sync?.register('vistoria-background')).catch(()=>{});
     return saved;
   }
@@ -1025,7 +1046,7 @@
       }
       if(accessToken!==runToken||!validToken())return;
       const background=window.VistoriaBackground?await window.VistoriaBackground.list():[];
-      for(const job of background)if(job.subject===member.google_subject&&job.state==='sent'&&(baseline[job.id]?.revision===job.revision||(!baseline[job.id]&&job.revision===0&&remote.some(x=>x.report_id===job.id&&x.revision>=job.newRevision)))){baseline[job.id]={revision:job.newRevision,hash:job.hash};localStorage.setItem(key,JSON.stringify(baseline));}
+      for(const job of background)if(job.subject===member.google_subject&&job.state==='sent'&&!job.incorporated&&(baseline[job.id]?.revision===job.revision||(!baseline[job.id]&&job.revision===0&&remote.some(x=>x.report_id===job.id&&x.revision>=job.newRevision)))){baseline[job.id]={revision:job.newRevision,hash:job.hash};localStorage.setItem(key,JSON.stringify(baseline));}
       const queued=new Set(background.filter(j=>j.subject===member.google_subject&&j.state==='pending').map(j=>j.id));
       let queuedConflicts=background.filter(j=>j.subject===member.google_subject&&j.state==='conflict');
       if(receiveOnly!==true&&window.VistoriaBackground?.confirmConflict){
@@ -1037,6 +1058,8 @@
             if(packet&&accessToken===runToken&&queueMember?.google_subject===member.google_subject&&validToken()&&await window.VistoriaBackground.confirmConflict(job,packet.revision)){
               if(baseline[job.id]?.revision===job.revision||(!baseline[job.id]&&job.revision===0)){baseline[job.id]={revision:packet.revision,hash:job.hash};localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,job.id,packet.revision,packet.document);}teamRecovered++;continue;
             }
+            const incorporated=await verifyIncorporatedQueue(job,item,member.google_subject,runToken,baseline[job.id]);
+            if(incorporated&&!appUpdatePriority&&accessToken===runToken&&queueMember?.google_subject===member.google_subject&&validToken()&&await window.VistoriaBackground.confirmConflict(job,incorporated.revision,true)){teamRecovered++;continue;}
           }}catch{}outstanding.push(job);
         }queuedConflicts=outstanding;
       }
@@ -1046,7 +1069,7 @@
       // Envios retidos por exclusão confirmada não são pendências ativas.
       teamDeferred+=[...queued].filter(id=>!held.has(id)).length;
       const visibleConflicts=queuedConflicts.filter(j=>!held.has(j.id));
-      if(visibleConflicts.length){if(typeof syncRecordFailures!=='undefined')for(const job of visibleConflicts)syncRecordFailures.set(job.id,'Envio em conflito; registro preservado');teamConflicts+=visibleConflicts.length;conflictFields.push('Fila: '+visibleConflicts.length+' envio(s) exigem revisão; versões preservadas');}
+      if(visibleConflicts.length){if(typeof syncRecordFailures!=='undefined')for(const job of visibleConflicts)syncRecordFailures.set(job.id,'Envio em conflito; registro preservado');teamConflicts+=visibleConflicts.length;conflictFields.push('Fila: '+visibleConflicts.length+' envio(s) exigem revisão; versões preservadas');for(const job of visibleConflicts.slice(0,2)){const label=[job.document?.meta?.number,job.document?.meta?.workOrder?'OS '+job.document.meta.workOrder:'',...new Set((job.document?.records||[]).map(p=>p.tag).filter(Boolean))].filter(Boolean).slice(0,4).join(' · ');conflictFields.push((label||job.id)+' — envio '+job.id+': alterações ainda não comprovadas na nuvem');}}
       let local=await reports();
       const remoteIdsForTrash=new Set(remote.map(x=>x.report_id));
       for(const row of local){
@@ -1282,7 +1305,7 @@
     const autoLabel=document.createElement('p');autoLabel.textContent='✓ Compartilhamento automático de vistorias de trabalho e lixeira da equipe ativo. Cópias de segurança locais permanecem separadas.';queueDetails.append(autoLabel);
 
     const queuePanel=document.createElement('div');queuePanel.setAttribute('role','status');queueDetails.append(queuePanel);
-    const refreshBackground=async()=>{if(!window.VistoriaBackground)return;const jobs=(await window.VistoriaBackground.list()).filter(j=>j.subject===member.google_subject);queuePanel.replaceChildren();for(const job of jobs){const line=document.createElement('p');line.textContent='Vistoria '+job.id.slice(0,8)+' — '+(job.state==='sent'?'Enviada':job.state==='conflict'?'Conflito: revisar antes de reenviar':'Pendente'+(job.total?' ('+(job.progress||0)+'/'+job.total+' partes)':''));queuePanel.append(line);if(job.state==='pending'){const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancelar envio pendente';cancel.onclick=async()=>{try{if(!confirm('Cancelar somente o envio? O relatório local será preservado. Um envio já iniciado pode ter sido concluído.'))return;const current=await teamRequest();if(current.member?.google_subject!==job.subject)throw Error('Conta alterada');const removed=await window.VistoriaBackground.cancel(job);status.textContent=removed?'Envio retirado da fila. Confira a revisão remota se já estava em andamento.':'Fila alterada; atualize a situação.';await refreshBackground();}catch(e){status.textContent=e.message;}};queuePanel.append(cancel);}}};
+    const refreshBackground=async()=>{if(!window.VistoriaBackground)return;const jobs=(await window.VistoriaBackground.list()).filter(j=>j.subject===member.google_subject);queuePanel.replaceChildren();for(const job of jobs){const line=document.createElement('p');line.textContent='Vistoria '+(job.document?.meta?.number||job.id)+(job.document?.meta?.workOrder?' · OS '+job.document.meta.workOrder:'')+' — '+(job.state==='sent'?(job.incorporated?'Alterações confirmadas na nuvem; originais no histórico':'Enviada'):job.state==='conflict'?'Conflito: revisar antes de reenviar':'Pendente'+(job.total?' ('+(job.progress||0)+'/'+job.total+' partes)':''));queuePanel.append(line);if(job.state==='pending'){const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancelar envio pendente';cancel.onclick=async()=>{try{if(!confirm('Cancelar somente o envio? O relatório local será preservado. Um envio já iniciado pode ter sido concluído.'))return;const current=await teamRequest();if(current.member?.google_subject!==job.subject)throw Error('Conta alterada');const removed=await window.VistoriaBackground.cancel(job);status.textContent=removed?'Envio retirado da fila. Confira a revisão remota se já estava em andamento.':'Fila alterada; atualize a situação.';await refreshBackground();}catch(e){status.textContent=e.message;}};queuePanel.append(cancel);}}};
     await refreshBackground();
     const refreshButton=document.createElement('button');refreshButton.type='button';refreshButton.textContent='Atualizar situação dos envios';refreshButton.onclick=()=>refreshBackground().catch(e=>{status.textContent=e.message});queueDetails.append(refreshButton);
     const retryButton=document.createElement('button');retryButton.type='button';retryButton.textContent='Reagendar envios pendentes';retryButton.onclick=async()=>{

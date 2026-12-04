@@ -45,9 +45,9 @@
   if(job.state!=='pending'||!job.document||!job.hash||!job.generation)throw Error('Envio inválido');
   return transaction('readwrite',(s,t,done)=>{const q=s.get(key);q.onsuccess=()=>{const current=q.result;if(current&&!(current.state==='sent'&&current.newRevision===job.revision)){done(false);return;}s.put({...job,key,queuedAt:new Date().toISOString()});done(true);};});
  };
- async function confirmConflict(job,revision){
+ async function confirmConflict(job,revision,incorporated=false){
   if(!Number.isSafeInteger(revision)||revision<=job.revision)return false;
-  return transaction('readwrite',(s,t,done)=>{const q=s.get(keyFor(job.subject,job.id));q.onsuccess=()=>{const current=q.result;if(!current||current.state!=='conflict'||current.generation!==job.generation||current.hash!==job.hash||current.revision!==job.revision){done(false);return;}s.put({...current,state:'sent',document:null,newRevision:revision,finishedAt:new Date().toISOString(),lease:null,leaseUntil:0});done(true);};});
+  return transaction('readwrite',(s,t,done)=>{const q=s.get(keyFor(job.subject,job.id));q.onsuccess=()=>{const current=q.result;if(!current||current.state!=='conflict'||current.generation!==job.generation||current.hash!==job.hash||current.revision!==job.revision){done(false);return;}s.put({...current,state:'sent',document:null,newRevision:revision,incorporated:incorporated===true,finishedAt:new Date().toISOString(),lease:null,leaseUntil:0});done(true);};});
  }
  const same=(current,job)=>!!current&&current.state==='pending'&&current.key===keyFor(job.subject,job.id)
   &&current.subject===job.subject&&current.hash===job.hash&&current.revision===job.revision

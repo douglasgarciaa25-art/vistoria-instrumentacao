@@ -153,3 +153,15 @@ export function buildReportDelta(base,next){
   return canonicalReport(applyReportDelta(base,changes))===canonicalReport(next)?changes:null;
  }catch{return null;}
 }
+
+/* A fila só pode ser concluída quando a nuvem já contém todas as mudanças
+ * verificáveis do envio. Não usar a resolução automática de conflitos aqui. */
+export function queuedChangesAlreadyIncluded(base,queued,remote){
+ try{
+  if(!queued||!remote)return false;
+  if(canonicalReport(queued)===canonicalReport(remote))return true;
+  if(!base)return false;
+  const merged=mergeReport(base,queued,remote);
+  return merged.conflicts.length===0&&merged.document!==null&&canonicalReport(merged.document)===canonicalReport(remote);
+ }catch{return false;}
+}
