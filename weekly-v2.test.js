@@ -485,3 +485,18 @@ test('programação acima de 12 HH não bloqueia apontamento real após remaneja
 
 
 test('remanejamento exige motivo antes de adquirir trava ou acessar planilha',async()=>{const {moveWeeklyOrderDay}=await import('./weekly-fast-sync.mjs');for(const reason of [undefined,'   ','x'.repeat(1001)])await assert.rejects(moveWeeklyOrderDay({unit:'BV',planned:true,rowKey:'row',day:'SEXTA',week:w,signature:'sig',actor:'actor',reason},{db:async()=>assert.fail('Não deve acessar banco')}),/justificativa/);const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');assert.match(ui,/id="wdMoveReason"/);assert.match(ui,/wdMoveReason'\)\.value\.trim\(\)/);assert.match(server,/managerId,startRowIndex:28/);assert.match(server,/readJustification\(\)!==justification/);});
+
+test('seletor semanal ISO reinicia no ano correto e mantém data ISO da segunda-feira',()=>{
+ const ui=readFileSync('weekly-v2-ui.js','utf8');
+ const fn=ui.split('\n').find(x=>x.trim().startsWith('function weekLabel(d)'));
+ assert.ok(fn);
+ const label=vm.runInNewContext(fn+';weekLabel',{C,Date,Math,String});
+ for(const [day,expected] of [['2026-11-30','Semana 49/2026'],['2026-12-28','Semana 53/2026'],['2027-01-01','Semana 53/2026'],['2027-01-04','Semana 01/2027'],['2021-01-01','Semana 53/2020'],['2024-12-30','Semana 01/2025']])assert.equal(label(day),expected);
+ assert.match(ui,/<select id="wvWeek"/);
+ assert.match(ui,/o\.value=v;o\.textContent=weekLabel\(v\)/);
+ assert.match(ui,/followCurrentWeek&&week\(\)===observedWeek/);
+ assert.match(ui,/America\/Sao_Paulo/);
+ assert.match(ui,/manualRefreshBusy\|\|loadingWeek\|\|pollBusy/);
+ assert.match(ui,/Últimos dados mantidos/);
+ assert.match(ui,/wdForm'\)\.hidden/);
+});
