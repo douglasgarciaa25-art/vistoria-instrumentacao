@@ -823,3 +823,17 @@ test('limpeza após 24h atinge somente rascunho local abandonado e preserva regi
  assert.match(src,/window.VistoriaBackground.list\(\)/);
  assert.match(src,/await expireLocalDrafts\(\{startup:true\}\)/);
 });
+
+test('indicador distingue confirmação recente, conflito em outro aparelho e histórico antigo',async()=>{
+ const {summarizeSyncDevices}=await import('./api/team.mjs');
+ const now=Date.parse('2026-12-04T14:50:00Z');
+ const clean={checked_at:'2026-12-04T14:49:59Z',pending:0,failures:0,conflicts:0,missing:0};
+ const issue={...clean,checked_at:'2026-12-04T14:48:00Z',conflicts:2};
+ const mixed=summarizeSyncDevices([clean,issue],now);
+ assert.equal(mixed.state,'pending');assert.deepEqual(mixed.device_counts,{confirmed:1,pending:1,stale:0});
+ const after=summarizeSyncDevices([clean,issue],now+181000);
+ assert.equal(after.state,'confirmed');assert.equal(after.old_pending,true);assert.deepEqual(after.device_counts,{confirmed:1,pending:0,stale:1});
+ assert.equal(after.confirmed_at,clean.checked_at.replace('Z','.000Z'));
+ assert.equal(summarizeSyncDevices([issue],now).confirmed_at,null);
+ const ui=file('google-drive-sync.js');assert.match(ui,/Sincronização parcial — outro aparelho com pendências/);assert.match(ui,/última leitura com pendências/);
+});
