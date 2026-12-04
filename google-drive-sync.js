@@ -247,6 +247,8 @@
       display('PDF baixado e copiado para a pasta PDFs no Google Drive.');
     } catch(e) { logError(e); }
   }
+  // A new report without committed points remains a local draft. Never classify an existing shared report or deletion history as a draft.
+  function localOnlyDraft(row,previous){return !previous&&!isTeamReport(row?.id)&&Array.isArray(row?.document?.records)&&row.document.records.length===0&&!row.document.deletedPoints?.length;}
   function validate(row) { return typeof row?.id==='string' && !!row.document?.meta && Array.isArray(row.document.records) && (typeof valid!=='function'||valid(row.document)) && (typeof checkPending!=='function'||checkPending(row.document)); }
   // Atualização solicitada: não iniciar novos ciclos; concluir a unidade de trabalho atual.
   let appUpdatePriority=false;
@@ -292,7 +294,7 @@
       local=await reports();
       for (const row of local) {
         if(appUpdatePriority)return;
-        if (isTeamReport(row.id)) continue;
+        if (isTeamReport(row.id)||localOnlyDraft(row,null)) continue;
         if (!validate(row)){invalid++;continue;}
         const docHash=await digest(row.document);
         const remote=remotes.get(String(row.id));
@@ -642,6 +644,7 @@
       const local=await reports();const pending=[],states=new Map();
       for(const item of local){
         const prev=baseline[item.id];
+        if(localOnlyDraft(item,prev)){states.set(item.id,'Rascunho local · sem pontos salvos');continue;}
         if(prev){const changed=await digest(item.document)!==prev.hash;states.set(item.id,changed?(navigator.onLine?'Alteração pendente':'Salva offline'):'Revisão confirmada · '+prev.revision);if(changed)pending.push(item);}
         else if(isTeamReport(item.id))states.set(item.id,'Aguardando confirmação da revisão');
         else if(item.document?.records?.length||item.document?.deletedPoints?.length){states.set(item.id,validate(item)?'Salva no aparelho · aguardando envio':'Registro local precisa de revisão para sincronizar');pending.push(item);}
@@ -916,7 +919,7 @@
       if(queueMember?.google_subject!==account)return;
       const previous=base[row.id];
       if(!previous){
-       if(isTeamReport(row.id)||!validate(row)||!row.document.records?.length)continue;
+       if(isTeamReport(row.id)||localOnlyDraft(row,previous)||!validate(row)||!row.document.records?.length)continue;
        const marker=await idbReq(db.transaction('draft').objectStore('draft').get('deleted-report:'+row.id));if(marker)continue;
        const hash=await digest(row.document);if(queueMember?.google_subject!==account)return;
        await enqueueSharedSnapshot(account,row,{revision:0},hash);
@@ -1094,7 +1097,7 @@
           if(appUpdatePriority)return;
           if(queueMember?.google_subject!==member.google_subject||!validToken()||accessToken!==runToken)break;
           if(remoteIds.has(item.id)||held.has(item.id)||queued.has(item.id)||(typeof queuedConflicts!=='undefined'&&queuedConflicts.some(j=>j.id===item.id))||isTeamReport(item.id)||baseline[item.id])continue;
-          if(!item.document?.records?.length&&!item.document?.deletedPoints?.length)continue;
+          if(localOnlyDraft(item,baseline[item.id]))continue;
           if(!validate(item)){failed(item.id,Error('Vistoria local incompatível. Dados preservados para revisão.'));continue;}
           try{
             const hash=await digest(item.document);
