@@ -50,7 +50,8 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    if(req.method==='POST'&&req.body?.action==='direct-move-day'){
     const b=req.body;
     if(week!==currentProgrammingWeek()||!['BV','DW'].includes(b.unit)||typeof b.planned!=='boolean'||typeof b.signature!=='string'||typeof b.row_key!=='string'||!['SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO','DOMINGO'].includes(b.day))return reply(400,{error:'Selecione uma OS e um dia da semana atual.'});
-    try{return reply(200,{ok:true,...await dayMove({unit:b.unit,planned:b.planned,rowKey:b.row_key,day:b.day,week,signature:b.signature,actor:member.google_subject},{db})});}catch(e){return reply(409,{error:e.message});}
+    if(typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000)return reply(400,{error:'Informe a justificativa do remanejamento (até 1000 caracteres).'});
+    try{return reply(200,{ok:true,...await dayMove({unit:b.unit,planned:b.planned,rowKey:b.row_key,day:b.day,week,signature:b.signature,actor:member.google_subject,registeredBy:member.technician_name||member.email||member.google_subject,reason:b.reason.trim()},{db})});}catch(e){return reply(409,{error:e.message});}
    }
    if(req.method==='POST'&&req.body?.action==='direct-retry'){
     const id=String(req.body.id||'');if(!uuid(id))return reply(400,{error:'Envio inválido.'});
