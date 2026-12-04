@@ -4,27 +4,26 @@ import {readFileSync} from 'node:fs';
 
 const file=name=>readFileSync(name,'utf8');
 
-test('Mostrar finalizadas lembra opção escolhida após sair, recarregar e voltar para Nuvem',async()=>{
+test('Situação lembra opção escolhida após sair, recarregar e voltar para Nuvem',async()=>{
  const vm=await import('node:vm');
  const source=file('history.js'),cloud=file('google-drive-sync.js');
- const snippet=source.slice(source.indexOf("const VISTORIA_SHOW_FINALIZED_KEY="),source.indexOf('// Keep the user\'s disclosure state'));
+ const snippet=source.slice(source.indexOf("const VISTORIA_SITUATION_KEY="),source.indexOf('const vistoriaAreaOpen'));
  const state=new Map();
  const storage={getItem:key=>state.get(key)??null,setItem:(key,value)=>state.set(key,value)};
- const run=()=>vm.runInNewContext(snippet+';({read:vistoriaShowFinalizedPreference,save:vistoriaSaveFinalizedPreference})',{localStorage:storage});
- let a=run();
- assert.equal(a.read(),false,'Inicialmente desmarcado');
- assert.equal(a.save(true),true);
- assert.equal(a.read(),true);
- a=run();
- assert.equal(a.read(),true,'Marcado também após nova abertura');
- assert.equal(a.save(false),false);
- assert.equal(run().read(),false,'Desmarcação deve ser lembrada');
- assert.equal(vm.runInNewContext(snippet+';vistoriaShowFinalizedPreference()',{localStorage:{getItem(){throw Error('storage bloqueado')}}}),false,'Bloqueio de armazenamento não impede abrir');
- assert.match(source,/\$\('showFinalizedReports'\)\.checked=vistoriaShowFinalizedPreference\(\)/);
- assert.match(source,/vistoriaSaveFinalizedPreference\(\$\('showFinalizedReports'\)\.checked\)/);
- assert.match(cloud,/showFinalized:typeof vistoriaShowFinalizedPreference==='function'&&vistoriaShowFinalizedPreference\(\)/);
- assert.match(cloud,/disclosureState\.showFinalized=typeof vistoriaShowFinalizedPreference==='function'&&vistoriaShowFinalizedPreference\(\)/);
- assert.match(cloud,/disclosureState\.showFinalized=vistoriaSaveFinalizedPreference\(showFinalized\.checked\)/);
+ const run=()=>vm.runInNewContext(snippet+';({read:vistoriaSituationPreference,save:vistoriaSaveSituation})',{localStorage:storage});
+ assert.equal(run().read(),'');
+ state.set('vistoria-show-finalizadas-v1','1');
+ assert.equal(run().read(),'__all','Migra a preferência anterior');
+ for(const mode of ['__all','__finalized','Pendente','Em acompanhamento','Corrigido','Sem pendência','']){
+  assert.equal(run().save(mode),mode);
+  assert.equal(run().read(),mode);
+ }
+ assert.equal(vm.runInNewContext(snippet+';vistoriaSituationPreference()',{localStorage:{getItem(){throw Error('storage bloqueado')}}}),'');
+ assert.match(source,/\$\('filterStatus'\)\.value=vistoriaSituationPreference\(\)/);
+ assert.match(source,/vistoriaSaveSituation\(value\)/);
+ assert.match(cloud,/situation:vistoriaSituationPreference\(\)/);
+ assert.match(cloud,/disclosureState\.situation=vistoriaSituationPreference\(\)/);
+ assert.match(cloud,/vistoriaSetSituation\(showFinalized\.value,showFinalized\)/);
 });
 test('PWA guarda todos os scripts efetivamente usados no modo offline',()=>{
  const scripts=[...file('index.html').matchAll(/<script src="([^"]+)"/g)].map(match=>match[1]);
@@ -339,7 +338,7 @@ test('finalização persiste no mesmo relatório, atualiza o editor e sincroniza
  assert.match(src,/if\(activeReportId===id\)\{reset\(\);fill\(next\);\}/);
  assert.match(src,/store\.put\(\{\.\.\.latest,updated:new Date\(\)\.toISOString\(\),document:next\}\)/);
  assert.match(src,/await refreshHistory\(\);savedEvent\(\)/);
- assert.match(cloud,/vistoriaVisible\(current,showFinalized\.checked\)/);
+ assert.match(cloud,/vistoriaVisible\(current,showFinalized\.value\)/);
  assert.match(cloud,/finalize\.onclick=\(\)=>setVistoriaFinalized\(item\.report_id\)/);
  assert.match(html,/"finalizedAt"\]\.includes\(k\)/);
  assert.match(file('layout.css'),/\.vistoria-status-dot\{/);

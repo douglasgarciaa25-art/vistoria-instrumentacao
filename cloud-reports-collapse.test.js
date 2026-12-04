@@ -45,21 +45,22 @@ test('pastas e menus da nuvem iniciam fechados e preservam estado na atualizaç�
  assert.match(cloud,/listDisclosure\.open=disclosureState\.list/);
  assert.doesNotMatch(cloud,/oldGroups\.get\(key\)!==false/);
  const snippet=cloud.slice(cloud.indexOf('const cloudReportDisclosureStates=new Map();'),cloud.indexOf('async function showReports(member,box,status)'));
- const helpers=new Function(snippet+';return {cloudDisclosureState,captureCloudReportDisclosures};')();
+ const helpers=new Function('vistoriaSituationPreference',snippet+';return {cloudDisclosureState,captureCloudReportDisclosures};')(()=> '__all');
  const a=helpers.cloudDisclosureState('A');
- assert.equal(a.list,false);assert.equal(a.areas.get('britagem')===true,false);
+ assert.equal(a.list,false);assert.equal(a.situation,'__all');assert.equal(a.areas.get('britagem')===true,false);
  const section={dataset:{disclosureSubject:'A'},querySelector:()=>({open:true}),querySelectorAll:selector=>selector.includes('data-cloud-area')?[{dataset:{cloudArea:'britagem'},open:true},{dataset:{cloudArea:'moagem'},open:false}]:selector.includes('data-cloud-tag')?[{dataset:{cloudTag:'britagem/RET04'},open:true}]:[{dataset:{reportId:'r1'},querySelector:()=>({open:true})}]};
  helpers.captureCloudReportDisclosures({querySelector:()=>section});
  assert.equal(a.list,true);assert.equal(a.areas.get('britagem'),true);assert.equal(a.areas.get('moagem'),false);assert.equal(a.menus.get('r1'),true);assert.equal(a.tags.get('britagem/RET04'),true);
  assert.equal(helpers.cloudDisclosureState('B').areas.get('britagem')===true,false);
 });
 
-test('Mostrar finalizadas na nuvem conserva seleção e revela apenas resultados visíveis',()=>{
- assert.match(cloud,/showFinalized\.checked=disclosureState\.showFinalized/);
- assert.match(cloud,/disclosureState\.showFinalized=vistoriaSaveFinalizedPreference\(showFinalized\.checked\)/);
- assert.match(cloud,/if\(showFinalized\.checked\)vistoriaRevealFinalizedAreas/);
- assert.match(cloud,/finalizedLabel\.textContent=vistoriaFinalizedLabel\(finalizedCount,showFinalized\.checked\)/);
- assert.match(cloud,/const match=matchesFilters&&vistoriaVisible\(current,showFinalized\.checked\)/);
+test('Situação na nuvem conserva seleção sem abrir pastas automaticamente',()=>{
+ assert.match(cloud,/showFinalized\.value=disclosureState\.situation/);
+ assert.match(cloud,/vistoriaSetSituation\(showFinalized\.value,showFinalized\)/);
+ assert.doesNotMatch(cloud,/vistoriaRevealFinalizedAreas/);
+ assert.match(cloud,/vistoriaUpdateSituationCount\(showFinalized,finalizedCount\)/);
+ assert.match(cloud,/const match=matchesFilters&&vistoriaVisible\(current,showFinalized\.value\)/);
+ assert.match(cloud,/finalFilter\.append\(showFinalized\);controls\.append\(finalFilter\)/);
 });
 
 
