@@ -135,12 +135,12 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
      const submittedAt=new Date();target.work_schedule={recorded_at:submittedAt.toISOString(),activity_date:date,outside_recording_window:!admInHours(submittedAt),outside_activity_window:admActivityOutside(date,d.start_min,d.end_min),note:clean(b.work_schedule_note,1000)};
      // Check hours already recorded in this unit, including across midnight. BV/DW may be duplicate views.
      const base=Date.parse(date+'T00:00:00Z')/60000, a=base+d.start_min,z=base+d.end_min;
-     const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){if(editing&&group.planned===b.planned&&C.directRowKey(item)===C.directRowKey(target))continue;const t=item.technicians.find(v=>name===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(C.directTime(t.start),C.directTime(t.end),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes]);}catch{}}
+     const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){if(editing&&group.planned===b.planned&&C.directRowKey(item)===C.directRowKey(target))continue;const t=item.technicians.find(v=>name===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(C.directTime(t.start),C.directTime(t.end),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes,item.os]);}catch{}}
      const pending=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&week=eq.'+eq(week)+'&technician=eq.'+eq(name)+'&state=eq.pending&order=id.asc');
      if(pending.some(j=>j.id===b.id))return reply(200,{ok:true,state:'pending'});
      if(pending.some(j=>j.planned===b.planned&&C.directRowKey(j.target)===C.directRowKey(target)))return reply(409,{error:'Esta OS já possui um apontamento aguardando sincronização para você.'});
-     for(const j of pending){if(j.target.reset)continue;const day=C.directDay(week,j.target.day);if(day){const epoch=Date.parse(day+'T00:00:00Z')/60000;ranges.push([epoch+j.start_min,epoch+j.end_min,day,j.end_min-j.start_min]);}}
-     if(!resetting&&(ranges.some(x=>x[0]<z&&a<x[1])||ranges.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0)+d.minutes>720))return reply(409,{error:'Horário sobreposto ou limite de 12 HH ultrapassado.'});
+     for(const j of pending){if(j.target.reset)continue;const day=C.directDay(week,j.target.day);if(day){const epoch=Date.parse(day+'T00:00:00Z')/60000;ranges.push([epoch+j.start_min,epoch+j.end_min,day,j.end_min-j.start_min,j.target.os,true]);}}
+     const hoursConflict=!resetting&&C.directHoursConflict(ranges,date,a,z);if(hoursConflict)return reply(409,{error:hoursConflict});
      // Bind automatically only after identity, OS and hours have passed validation.
      // Do not change a binding while a different snapshot still has queued jobs.
      if(!binding||binding.week!==week||binding.signature!==signature){
