@@ -805,3 +805,21 @@ test('rascunho novo sem pontos não entra no Drive ou na fila, mas registros com
  assert.match(src,/if \(isTeamReport\(row.id\)\|\|localOnlyDraft\(row,null\)\) continue;/);
  assert.match(src,/if\(localOnlyDraft\(item,prev\)\)\{states.set\(item.id,'Rascunho local/);
 });
+
+test('limpeza após 24h atinge somente rascunho local abandonado e preserva registro recuperável',async()=>{
+ const vm=await import('node:vm'),src=file('history.js');
+ const snippet=src.slice(src.indexOf('function vistoriaLocalDraft('),src.indexOf('let draftCleanupRunning='));
+ const expired=vm.runInNewContext(snippet+';vistoriaDraftExpired',{window:{VistoriaTeamTrash:{known:id=>id==='shared'}}});
+ const now=Date.parse('2026-12-04T12:00:00Z'),row={id:'local',updated:'2026-12-03T12:00:00Z',document:{records:[],pending:{fields:{tag:'TAG'}}}},none=new Set();
+ assert.equal(expired(row,now,none,null),true);
+ assert.equal(expired(row,now-1,none,null),false);
+ assert.equal(expired(row,now,none,'local'),false);
+ assert.equal(expired(row,now,new Set(['local']),null),false);
+ assert.equal(expired({...row,id:'shared'},now,none,null),false);
+ assert.equal(expired({...row,updated:'invalid'},now,none,null),false);
+ assert.equal(expired({...row,document:{records:[{}]}},now,none,null),false);
+ assert.equal(expired({...row,document:{records:[],deletedPoints:[{}]}},now,none,null),false);
+ assert.match(src,/trash.put\(\{\.\.\.row,deletedAt:new Date\(now\).toISOString\(\),draftExpired:true\}\)/);
+ assert.match(src,/window.VistoriaBackground.list\(\)/);
+ assert.match(src,/await expireLocalDrafts\(\{startup:true\}\)/);
+});
