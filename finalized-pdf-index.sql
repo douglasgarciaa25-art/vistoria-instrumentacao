@@ -12,7 +12,7 @@ create table if not exists public.vistoria_final_pdf_resources (
 create table if not exists public.vistoria_final_pdf_links (
  report_id text primary key, revision bigint not null, shortcut_id text not null unique,
  parent_id text not null, target_id text not null, source_created_at timestamptz not null,
- snapshot_hash text not null, active boolean not null default true
+ snapshot_hash text not null, active boolean not null default true, ready boolean not null default false
 );
 alter table public.vistoria_final_pdf_control enable row level security;
 alter table public.vistoria_final_pdf_resources enable row level security;
