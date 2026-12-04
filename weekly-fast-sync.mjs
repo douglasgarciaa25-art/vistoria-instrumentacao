@@ -231,3 +231,80 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
  }catch(e){if(written)throw Error('A planilha recebeu a alteração. Recarregue e confira o dia antes de tentar novamente. '+e.message);throw e;}
  finally{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:success?'ok':'error',p_detail:success?'Dia da OS confirmado':'Alteração de dia não confirmada; conferir programação'})}).catch(()=>{});}
 }
+
+/** Preserve manually entered lines; identify app-owned lines by a stable weekly OS key. */
+export function mergeWeeklyJustification(existing,key,line){
+ const marker='[VT '+key+'] ';
+ const lines=String(existing??'').split('\n');
+ const previous=lines.filter(v=>v.startsWith(marker));
+ if(previous.length>1)throw Error('Justificativa duplicada na planilha. Revise antes de editar.');
+ if(previous.length===1&&previous[0]===marker+line)return String(existing);
+ const next=lines.filter(v=>!v.startsWith(marker));
+ if(next.length===1&&next[0]==='')next.pop();
+ next.push(marker+line);
+ const out=next.join('\n');
+ if(out.length>45000)throw Error('Quadro de justificativas cheio. Nenhuma alteração efetuada.');
+ return out;
+}
+export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,technician,registeredBy,reason},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
+ const clean=v=>String(v??'').trim().replace(/[\r\n\t]+/g,' ');
+ const why=clean(reason);
+ if(!why||why.length>1000||!actor||!['BV','DW'].includes(unit)||!rowKey||!signature)throw Error('Informe uma justificativa válida (até 1000 caracteres).');
+ if(week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now())))throw Error('Selecione a semana atual.');
+ const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();
+ const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
+ if(!lock?.length)throw Error('Sincronização em andamento. Tente novamente.');
+ let ok=false,written=false;
+ try{
+  if(!await canEdit())throw Error('Conta central sem permissão de edição.');
+  const pending=await db('vistoria_weekly_direct_jobs?unit=eq.'+unit+'&state=eq.pending&select=id&limit=1');
+  const roster=await db('vistoria_weekly_roster_jobs?unit=eq.'+unit+'&state=eq.pending&select=id&limit=1');
+  if(!Array.isArray(pending)||!Array.isArray(roster)||pending.length||roster.length)throw Error('Existem envios em andamento. Tente novamente.');
+  const original=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
+  if(original?.source_id!==SOURCE||C.directSignature(original.groups,unit)!==signature)throw Error('Programação atualizada. Recarregue a lista.');
+  const g=original.groups.find(x=>x.unit===unit&&x.planned&&!x.read_only);
+  if(!g?.techs.includes(technician)||technician.startsWith('[INATIVO] '))throw Error('Selecione um técnico ativo.');
+  const target=g.items.filter(x=>C.directRowKey(x)===rowKey);
+  if(target.length!==1)throw Error('OS não encontrada ou ambígua.');
+  const name='Programadas Instrumentação '+unit,id=unit==='BV'?0:1184093932,tools=googleAdapter(request),spreadsheet_id=SOURCE;
+  const meta=await request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),merges)'));
+  const sheet=meta.sheets?.find(x=>x.properties?.sheetId===id&&x.properties?.title===name);
+  if(!sheet)throw Error('Aba indisponível.');
+  const v=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A1:'+weeklyCol(sheet.properties.gridProperties.columnCount-1)+sheet.properties.gridProperties.rowCount})).result.values;
+  if(v?.[1]?.slice(0,6).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|HH Estimado|Executada')throw Error('Cabeçalho da planilha alterado.');
+  const layout=weeklyLayout(v[1],true),base=layout.total+1;
+  if(!layout.active.includes(technician)||clean(v[27]?.[base]).toLowerCase()!=='justificativas')throw Error('Quadro de justificativas não localizado.');
+  const merged=(sheet.merges||[]).filter(m=>m.startRowIndex===28&&m.startColumnIndex===base&&m.endRowIndex>28&&m.endColumnIndex>base);
+  if(merged.length!==1)throw Error('Mesclagem do quadro de justificativas não confirmada.');
+  const matches=v.slice(2).map((r,i)=>({r,row:i+3})).filter(x=>C.directRowKey({os:x.r[0],description:x.r[1],day:x.r[2],tag:x.r[3]})===rowKey);
+  if(matches.length!==1)throw Error('OS alterada na planilha.');
+  const row=matches[0].row,anchor=weeklyCol(base)+'29',ranges=["'"+name+"'!A"+row+":"+weeklyCol(layout.total)+row,"'"+name+"'!"+anchor+":"+anchor];
+  const read=async()=>{const result=(await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges})).result;
+   const data=result.sheets?.find(s=>s.properties.sheetId===id)?.data||[];
+   const entry=data.find(d=>d.startRow===row-1&&(d.startColumn||0)===0)?.rowData?.[0]?.values;
+   const cell=data.find(d=>d.startRow===28&&d.startColumn===base)?.rowData?.[0]?.values?.[0]||{};
+   if(!entry)throw Error('Não foi possível confirmar a OS.');
+   return {entry,cell};
+  };
+  const val=c=>clean(c?.formattedValue),raw=c=>c?.userEnteredValue||{};
+  const check=({entry,cell})=>{
+   if(C.directRowKey({os:val(entry[0]),description:val(entry[1]),day:val(entry[2]),tag:val(entry[3])})!==rowKey)throw Error('OS alterada durante a conferência.');
+   if(val(entry[5]).toUpperCase()==='SIM')throw Error('Esta OS já está concluída pela equipe.');
+   if(raw(entry[5]).formulaValue||raw(cell).formulaValue||Object.keys(raw(cell)).some(k=>k!=='stringValue'))throw Error('Não é seguro alterar o quadro ou status.');
+   const dv=entry[5]?.dataValidation?.condition;
+   if(dv&&(dv.type!=='ONE_OF_LIST'||!dv.values?.some(x=>clean(x.userEnteredValue)==='NÃO')))throw Error('Status NÃO não permitido na planilha.');
+  };
+  const first=await read();check(first);
+  const t=target[0],key=encodeURIComponent(JSON.stringify([week,t.os,t.tag,t.day,t.description]));
+  const line='Semana '+week+' | OS '+clean(t.os)+' | '+clean(t.tag)+' | '+clean(t.day)+' | Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why;
+  const next=mergeWeeklyJustification(raw(first.cell).stringValue||'',key,line);
+  const current=await read();check(current);
+  if(JSON.stringify(current.entry.map(raw))!==JSON.stringify(first.entry.map(raw))||JSON.stringify(raw(current.cell))!==JSON.stringify(raw(first.cell)))throw Error('Planilha modificada durante a conferência. Tente novamente.');
+  const write=(r,c,value)=>({updateCells:{range:{sheetId:id,startRowIndex:r,endRowIndex:r+1,startColumnIndex:c,endColumnIndex:c+1},rows:[{values:[{userEnteredValue:{stringValue:value}}]}],fields:'userEnteredValue'}});
+  const writes=[];if(val(current.entry[5])!=='NÃO')writes.push(write(row-1,5,'NÃO'));if(raw(current.cell).stringValue!==next)writes.push(write(28,base,next));
+  if(writes.length){await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests:writes});written=true;}
+  const verified=await read();if(val(verified.entry[5])!=='NÃO'||raw(verified.cell).stringValue!==next)throw Error('Não foi possível confirmar status e justificativa.');
+  await refresh(tools,db);ok=true;return {state:'synced'};
+ }catch(e){if(written)throw Error('Alteração enviada à planilha; recarregue e confira antes de tentar novamente. '+e.message);throw e;}
+ finally{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:ok?'ok':'error',p_detail:ok?'Justificativa de não execução confirmada':'Justificativa não confirmada'})}).catch(()=>{});}
+}
