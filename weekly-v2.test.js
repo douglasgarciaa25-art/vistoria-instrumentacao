@@ -354,8 +354,9 @@ test('alteração do dia da OS acessível a técnico aprovado sem exigir lançam
  const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
  const week=currentProgrammingWeek();let args;
  const handler=makeHandler({auth:async()=>tech,db:async()=>[],dayMove:async b=>{args=b;return {state:'synced',day:b.day};}});
- const result=await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig'});
- assert.equal(result.status,200);assert.equal(args.actor,tech.google_subject);assert.equal(args.day,'SEXTA');
+ const result=await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig',reason:'Equipamento indisponível',registeredBy:'forjado'});
+ assert.equal(result.status,200);assert.equal(args.actor,tech.google_subject);assert.equal(args.day,'SEXTA');assert.equal(args.reason,'Equipamento indisponível');assert.equal(args.registeredBy,tech.technician_name);
+ for(const reason of [undefined,'   ','x'.repeat(1001)])assert.equal((await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig',reason})).status,400);
  assert.equal((await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'INVALIDO',signature:'sig'})).status,400);
  const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');
  assert.match(ui,/id="wdMoveDaySave"/);assert.match(ui,/action:'direct-move-day'/);
@@ -447,3 +448,40 @@ test('reprogramação valida novo dia e informa OS e horário que causam conflit
  const limit=[base(day),base(day)+660,day,660,'789'];
  assert.match(C.directHoursConflict([limit],day,base(day)+720,base(day)+840),/Limite de 12 HH.*Já apontado: 11h 00min; saldo: 1h 00min/);
 });
+
+test('remanejamento conserva nota manual, semana e dia original mesmo após nova mudança',()=>{
+ const week='2026-11-30',item={os:'001',description:'Atividade',tag:'TAG',day:'TERÇA'};
+ const first=C.writeMoveNote('Nota manual',item,'QUINTA',week);
+ const moved={...item,day:'QUINTA'};
+ assert.equal(C.readMoveNote(first,moved,week).original,'TERÇA');
+ const again=C.writeMoveNote(first,moved,'SEXTA',week);
+ assert.ok(again.startsWith('Nota manual\n'));assert.equal(again.split('[VISTORIA REMANEJAMENTO]').length,2);
+ assert.equal(C.readMoveNote(again,{...item,day:'SEXTA'},week).original,'TERÇA');
+ assert.equal(C.readMoveNote(again,{...item,day:'SEXTA'},'2026-12-07'),null);
+ assert.equal(C.readMoveNote(again,{...item,os:'002',day:'SEXTA'},week),null);
+ const ui=readFileSync('weekly-v2-ui.js','utf8'),sync=readFileSync('weekly-fast-sync.mjs','utf8');
+ assert.match(ui,/data-remanejada="true"/);assert.match(ui,/Remanejada · Original:/);
+ assert.match(sync,/fields:'userEnteredValue,note'/);assert.match(sync,/verified\[2\]\?\.note!==moveNote/);
+});
+test('programação acima de 12 HH não bloqueia apontamento real após remanejamento',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
+ const week=currentProgrammingWeek(),slot=(start='',end='')=>({name:'Roger',start,end}),item=(os,day,planned_minutes,start,end)=>({os,description:'Atividade '+os,tag:'TAG',day,planned_minutes,technicians:[slot(start,end)]});
+ for(const unit of ['BV','DW']){
+ const group={unit,planned:true,techs:['Roger'],items:[item('1','QUINTA',360,'07:00','13:00'),item('2','QUINTA',360),{...item('3','QUINTA',180),remanejamento:{week,original:'TERÇA',day:'QUINTA'}},item('4','QUINTA',180),item('5','QUINTA',60)]};
+ const signature=C.directSignature([group],unit),jobs=[];
+ const db=async(p,o)=>{if(p.includes('select=original_payload'))return [{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:[group]}}];if(p.startsWith('vistoria_weekly_direct_binding?'))return [{unit,week,signature}];if(p==='vistoria_weekly_direct_jobs'&&o?.method==='POST'){jobs.push(JSON.parse(o.body));return [];}return [];};
+ const handler=makeHandler({auth:async()=>tech,db,hoursSync:async()=>({state:'synced'})});
+ const b={action:'direct-log',week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit,planned:true,signature,row_key:C.directRowKey(group.items[2]),start:'13:00',end:'16:00',technician:'Roger',executed:true};
+ assert.equal((await invoke(handler,'POST',b)).status,200);
+ assert.equal(jobs[0].target.day,'QUINTA');assert.equal(jobs[0].end_min-jobs[0].start_min,180);
+ group.items[2].technicians=[slot('13:00','16:00')];
+ assert.equal((await invoke(handler,'POST',{...b,id:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',row_key:C.directRowKey(group.items[3]),start:'16:00',end:'19:00'})).status,200);
+ group.items[3].technicians=[slot('16:00','19:00')];
+ assert.equal((await invoke(handler,'POST',{...b,id:'cccccccc-cccc-4ccc-cccc-cccccccccccc',row_key:C.directRowKey(group.items[4]),start:'19:00',end:'20:00'})).status,409);
+ assert.equal(group.items.reduce((n,x)=>n+x.planned_minutes,0),1140);
+ assert.equal(jobs.length,2);
+ }
+});
+
+
+test('remanejamento exige motivo antes de adquirir trava ou acessar planilha',async()=>{const {moveWeeklyOrderDay}=await import('./weekly-fast-sync.mjs');for(const reason of [undefined,'   ','x'.repeat(1001)])await assert.rejects(moveWeeklyOrderDay({unit:'BV',planned:true,rowKey:'row',day:'SEXTA',week:w,signature:'sig',actor:'actor',reason},{db:async()=>assert.fail('Não deve acessar banco')}),/justificativa/);const ui=readFileSync('weekly-v2-ui.js','utf8'),server=readFileSync('weekly-fast-sync.mjs','utf8');assert.match(ui,/id="wdMoveReason"/);assert.match(ui,/wdMoveReason'\)\.value\.trim\(\)/);assert.match(server,/managerId,startRowIndex:28/);assert.match(server,/readJustification\(\)!==justification/);});
