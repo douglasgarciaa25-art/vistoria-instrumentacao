@@ -225,3 +225,10 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .front-sync-alert>button{width:100%;min-height:46px;background:#a86b13;color:white}
 .app-nav button[data-view="cloud"]{position:relative}
 .app-nav #front-sync-mark{position:absolute;right:5px;top:4px;display:grid;place-items:center;min-width:17px;height:17px;border-radius:50%;background:#a86b13;color:white;font-size:12px;font-weight:800;line-height:1}
+
+/* Rascunhos locais: não sinalizam falha de sincronização nem permitem finalizar sem pontos. */
+#historyList .vistoria-drafts-group>summary{background:#f5f3f8;color:#51436a}
+#historyList .entry[data-local-draft="true"]{border-left-color:#9b8baa}
+#historyList .vistoria-local-draft-label{display:block;color:#675778;font-size:13px;font-weight:650;line-height:1.4;margin:5px 0}
+#historyList .entry[data-local-draft="true"] .area-drag-handle{display:none}
+#historyList .entry[data-local-draft="true"] [data-remove-report]{min-height:44px}

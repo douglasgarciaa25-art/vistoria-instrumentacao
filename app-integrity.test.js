@@ -688,3 +688,18 @@ test('rotina mantém layout original e reduz somente espaçamento dos textos',()
  assert.match(source,/Basta selecionar a TAG para iniciar a vistoria/);
  assert.doesNotMatch(source,/syncRoutinePhotoPosition/);
 });
+
+
+test('rascunhos sem pontos são separados sem retirar registros compartilhados ou histórico de exclusões',()=>{
+ const source=readFileSync('history.js','utf8');
+ const block=source.slice(source.indexOf('function vistoriaLocalDraft('),source.indexOf('function vistoriaReportStatus('));
+ const classify=new Function('window',block+';return vistoriaLocalDraft;')({VistoriaTeamTrash:{known:id=>id==='shared'}});
+ assert.equal(classify({id:'local',document:{records:[],pending:{photos:['foto']}}}),true);
+ assert.equal(classify({id:'shared',document:{records:[]}}),false);
+ assert.equal(classify({id:'local',document:{records:[],deletedPoints:[{id:'p'}]}}),false);
+ assert.equal(classify({id:'local',document:{records:[{}]}}),false);
+ assert.match(source,/rows\.filter\(vistoriaLocalDraft\)/);
+ assert.match(source,/data-local-drafts/);
+ assert.match(source,/Descartar rascunho/);
+ assert.match(readFileSync('google-drive-sync.js','utf8'),/card\.dataset\.localDraft==='true'/);
+});
