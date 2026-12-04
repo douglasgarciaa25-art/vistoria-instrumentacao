@@ -485,7 +485,7 @@ test('resumo da nuvem distingue confirmações, pendências e aparelhos sem diag
  assert.equal(summarizeSyncDevices([{...clean,pending:1}],now).state,'pending');
  assert.equal(summarizeSyncDevices([{...clean,checked_at:'2026-12-03T19:00:00Z'}],now).state,'stale');
  assert.equal(summarizeSyncDevices([clean,{...clean,missing:1}],now).state,'pending');
- assert.equal(summarizeSyncDevices([clean,{...clean,checked_at:'2026-12-03T19:00:00Z'}],now).state,'stale');
+ assert.equal(summarizeSyncDevices([clean,{...clean,checked_at:'2026-12-03T19:00:00Z'}],now).state,'confirmed');
  const api=file('api/team.mjs'),cloud=file('google-drive-sync.js');
  const route=api.slice(api.indexOf("req.query?.health==='summary'"),api.indexOf("req.query?.health==='1'"));
  assert.match(route,/member\?\.status!=='approved'/);assert.match(route,/member.role==='admin'/);
@@ -652,7 +652,8 @@ test('aparelhos sem comunicação recente preservam histórico de pendências se
  const current={checked_at:'2026-12-03T19:59:00Z',pending:0,failures:0,conflicts:0,missing:0};
  const old={...current,checked_at:'2026-12-03T19:00:00Z',conflicts:2};
  const result=summarizeSyncDevices([current,old],now);
- assert.equal(result.state,'stale');assert.equal(result.old_pending,true);
+ assert.equal(result.state,'confirmed');assert.equal(result.old_pending,true);
+ assert.equal(summarizeSyncDevices([old],now).state,'stale');
  assert.equal(result.devices[0].state,'confirmed');assert.equal(result.devices[1].state,'stale');assert.equal(result.devices[1].last_pending,true);
  assert.equal(summarizeSyncDevices([old,{...current,conflicts:1}],now).state,'pending');
  assert.doesNotMatch(JSON.stringify(result),/device_id|actor_subject/);
