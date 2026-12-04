@@ -111,3 +111,26 @@ export async function weeklyGoogleCanEdit(){
  const r=await drive(API+'/'+encodeURIComponent(id)+'?fields=id,mimeType,trashed,capabilities(canEdit)');
  const d=await r.json();return d.id===id&&!d.trashed&&d.mimeType==='application/vnd.google-apps.spreadsheet'&&d.capabilities?.canEdit===true;
 }
+
+/* Gerencial: arquivos privados, IDs reservados antes da criação e conferência do conteúdo. */
+export async function reserveManagerDriveId(){
+ const data=await (await drive(API+'/generateIds?count=1&space=drive&type=files')).json();
+ const id=data.ids?.[0];if(!/^[A-Za-z0-9_-]{8,200}$/.test(id||''))throw Error('ID de arquivo não reservado');return id;
+}
+export async function writeManagerDriveResource({id,parent,name,mimeType,bytes}){
+ if(!/^[A-Za-z0-9_-]{8,200}$/.test(id||'')||!/^[A-Za-z0-9_-]{8,200}$/.test(parent||'')||!['application/vnd.google-apps.folder','application/pdf','application/json'].includes(mimeType))throw Error('Recurso gerencial inválido');
+ const meta={id,name,mimeType,parents:[parent],appProperties:{vistoria:'weekly-manager-v1'}};
+ const fields='id,name,parents,mimeType,trashed,appProperties,md5Checksum';
+ let old;try{old=await (await drive(API+'/'+encodeURIComponent(id)+'?fields='+encodeURIComponent(fields))).json();}catch(e){if(e.message!=='Drive central: 404')throw e;}
+ if(old&&(old.trashed||old.id!==id||old.name!==name||old.mimeType!==mimeType||old.parents?.length!==1||old.parents[0]!==parent||old.appProperties?.vistoria!=='weekly-manager-v1'))throw Error('Recurso gerencial fora da pasta autorizada');
+ if(mimeType==='application/vnd.google-apps.folder'){
+  if(!old){const created=await (await drive(API+'?fields=id',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(meta)})).json();if(created.id!==id)throw Error('Pasta gerencial não confirmada');}return id;
+ }
+ const content=Buffer.from(bytes),hash=createHash('md5').update(content).digest('hex');
+ if(old?.md5Checksum===hash)return id;
+ const upload='https://www.googleapis.com/upload/drive/v3/files';
+ let receipt;
+ if(old){receipt=await (await drive(upload+'/'+encodeURIComponent(id)+'?uploadType=media&fields=id,md5Checksum',{method:'PATCH',headers:{'Content-Type':mimeType},body:content})).json();}
+ else{const boundary='gerencial_'+crypto.randomUUID();const body=Buffer.concat([Buffer.from('--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(meta)+'\r\n--'+boundary+'\r\nContent-Type: '+mimeType+'\r\n\r\n'),content,Buffer.from('\r\n--'+boundary+'--\r\n')]);receipt=await (await drive(upload+'?uploadType=multipart&fields=id,md5Checksum',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body})).json();}
+ if(receipt.id!==id||receipt.md5Checksum!==hash)throw Error('Integridade do arquivo gerencial não confirmada');return id;
+}
