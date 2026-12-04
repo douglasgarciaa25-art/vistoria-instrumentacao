@@ -10,10 +10,10 @@ export async function nativeManager(tools,spreadsheet_id,name,values,total){
  let styles=[];try{const r=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!"+weeklyCol(base)+"1:"+weeklyCol(end>day?end:day)+"7"],cell_fields:'effectiveFormat(backgroundColor,backgroundColorStyle)'});styles=r.result?.sheets?.find(s=>s.properties?.title===name)?.data?.[0]?.rowData||[]}catch{}
  const color=(r,c)=>{const f=styles[r]?.values?.[c]?.effectiveFormat,b=f?.backgroundColorStyle?.rgbColor||f?.backgroundColor;if(!b||!['red','green','blue'].some(k=>typeof b[k]==='number'))return '';return '#'+['red','green','blue'].map(k=>Math.max(0,Math.min(255,Math.round(Number(b[k]||0)*255))).toString(16).padStart(2,'0')).join('');};
  const matrix=(cols,dayCol)=>({names:cols.map(i=>str(values[1]?.[base+i])),rows:values.slice(2,7).map((v,i)=>({day:str(v[base+dayCol]),cells:cols.map(c=>({value:str(v[base+c]),color:color(i+2,c)}))})).filter(r=>r.day)});
- return {source_sheet:name,source_range:weeklyCol(base)+'1:'+weeklyCol(end>day?end:day)+'29',metrics:labels.map((label,i)=>({label,value:str(values[8+i*2]?.[base])})),daily:matrix(Array.from({length:day-base},(_,i)=>i),day-base),weekend:end>day?matrix(Array.from({length:end-day-1},(_,i)=>day-base+1+i),end-base):null,justifications:values.slice(28,35).flatMap(r=>r.slice(base)).map(str).filter(Boolean).slice(0,20),captured_at:new Date().toISOString()};
+ return {source_sheet:name,source_range:weeklyCol(base)+'1:'+weeklyCol(end>day?end:day)+'29',metrics:labels.map((label,i)=>({label,value:str(values[8+i*2]?.[base])})),daily:matrix(Array.from({length:day-base},(_,i)=>i),day-base),weekend:end>day?matrix(Array.from({length:end-day-1},(_,i)=>day-base+1+i),end-base):null,justifications:values.slice(28,35).flatMap(r=>r.slice(base)).flatMap(v=>String(v??'').split('\n')).map(v=>str(v).replace(/^\[VT [a-f0-9]{24}\] /,'')).filter(Boolean),captured_at:new Date().toISOString()};
 }
 import {weeklyGoogleRequest,weeklyGoogleCanEdit} from './team-drive.mjs';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
 import './weekly-v2-core.js';
 const C=globalThis.VistoriaWeeklyCore;
@@ -282,8 +282,9 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
   const read=async()=>{const result=(await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges})).result;
    const data=result.sheets?.find(s=>s.properties.sheetId===id)?.data||[];
    const entry=data.find(d=>d.startRow===row-1&&(d.startColumn||0)===0)?.rowData?.[0]?.values;
-   const cell=data.find(d=>d.startRow===28&&d.startColumn===base)?.rowData?.[0]?.values?.[0]||{};
-   if(!entry)throw Error('Não foi possível confirmar a OS.');
+   const anchorData=data.find(d=>d.startRow===28&&d.startColumn===base);
+   const cell=anchorData?.rowData?.[0]?.values?.[0]||{};
+   if(!entry||!anchorData)throw Error('Não foi possível confirmar a OS.');
    return {entry,cell};
   };
   const val=c=>clean(c?.formattedValue),raw=c=>c?.userEnteredValue||{};
@@ -295,7 +296,7 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
    if(dv&&(dv.type!=='ONE_OF_LIST'||!dv.values?.some(x=>clean(x.userEnteredValue)==='NÃO')))throw Error('Status NÃO não permitido na planilha.');
   };
   const first=await read();check(first);
-  const t=target[0],key=encodeURIComponent(JSON.stringify([week,t.os,t.tag,t.day,t.description]));
+  const t=target[0],key=createHash('sha256').update(JSON.stringify([week,t.os,t.tag,t.day,t.description])).digest('hex').slice(0,24);
   const line='Semana '+week+' | OS '+clean(t.os)+' | '+clean(t.tag)+' | '+clean(t.day)+' | Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why;
   const next=mergeWeeklyJustification(raw(first.cell).stringValue||'',key,line);
   const current=await read();check(current);
