@@ -95,7 +95,7 @@ test('sincronização da equipe recebe revisão da vistoria aberta sem perder o 
 });
 test('sincronização da equipe permite envio de alteração em vistoria aberta já salva',()=>{
  const src=file('google-drive-sync.js');
- assert.match(src,/if\(!await activeMatchesSaved\(item\.report_id,hash\)\)\{teamDeferred\+\+;continue;\}/);
+ assert.match(src,/if\(!await activeMatchesSaved\(item\.report_id,hash\)\)\{defer\(item\.report_id,[^;]+;\s*salve e feche a vistoria para sincronizar\.'\);continue;\}/);
  assert.match(src,/sendTeamRevision\(member\.google_subject,row,previous,hash\)/);
  assert.match(src,/receipt\.hash!==patch\.resultHash/);
  assert.match(src,/Sincronização parcial/);
@@ -522,7 +522,7 @@ test('alerta frontal sai após equipe confirmar sem ocultar conflitos ou pendên
  check("rememberFrontTeamOutcome({...ok,conflicts:1},'t')");assert.equal(check('fullSyncState'),'pending');
  check("frontOtherConfirmation.ok=false;rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
  check("invalidateFullSync();rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
- assert.match(src,/teamDeferred\+=\[\.\.\.queued\]\.filter\(id=>!held.has\(id\)\).length/);
+ assert.match(src,/for\(const id of queued\)if\(!held.has\(id\)\)defer\(id,/);
  assert.match(src,/frontTeamOutcome=null;team=await syncTeam\(\)/);
 });
 
@@ -779,4 +779,15 @@ test('fila em conflito só recebe confirmação por conteúdo exato na revisão 
  assert.equal((await ctx.verifiedQueuedReceipt(job,item,'a','t')).revision,5);
  assert.equal(await ctx.verifiedQueuedReceipt({...job,hash:'absent'},item,'a','t'),null);
  assert.equal(await ctx.verifiedQueuedReceipt({...job,subject:'b'},item,'a','t'),null);
+});
+
+test('adiamento identifica a vistoria, preserva edição e informa a causa no diagnóstico',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const code=src.slice(src.indexOf('const defer=(id,reason)=>'),src.indexOf('    const failed=(id,e)=>'));
+ const ctx={teamDeferred:0,deferredDetails:[],syncRecordFailures:new Map()};vm.createContext(ctx);vm.runInContext(code+"defer('vistoria-1','Editor ainda não salvo');",ctx);
+ assert.equal(ctx.teamDeferred,1);assert.equal(ctx.deferredDetails[0],'vistoria-1: Editor ainda não salvo');assert.equal(ctx.syncRecordFailures.get('vistoria-1'),'Editor ainda não salvo');
+ assert.match(src,/details:\[\.\.\.failures,\.\.\.deferredDetails,\.\.\.conflictFields\]/);
+ assert.match(src,/fullSyncState==='confirmed'&&frontStages.every\(x=>x.state==='ok'\)/);
+ assert.match(src,/Última confirmação anterior:/);
+ assert.match(src,/syncRecordFailures.get\(item.id\)\|\|states.get\(item.id\)/);
 });
