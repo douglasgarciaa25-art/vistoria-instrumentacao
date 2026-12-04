@@ -7,7 +7,7 @@ export function summarizeSyncDevices(devices,now=Date.now(),includeCounts=false)
  const entries=devices.map((d,index)=>({name:'Aparelho '+(index+1),checked_at:d.checked_at||null,state:!recent(d)?'stale':hasIssues(d)?'pending':'confirmed',last_pending:hasIssues(d),...(includeCounts?{counts:Object.fromEntries(['pending','failures','conflicts','missing'].map(k=>[k,Math.max(0,Number(d[k])||0)]))}:{})}));
  const current=devices.filter(recent);
  const oldIssues=devices.some(d=>!recent(d)&&hasIssues(d));
- return {state:!latest?'unconfirmed':current.some(hasIssues)?'pending':devices.some(d=>!recent(d))?'stale':'confirmed',checked_at:latest,devices:entries,old_pending:oldIssues};
+ return {state:!latest?'unconfirmed':current.some(hasIssues)?'pending':current.length?'confirmed':'stale',checked_at:latest,devices:entries,old_pending:oldIssues};
 }
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
