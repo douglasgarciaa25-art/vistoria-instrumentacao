@@ -451,7 +451,7 @@ test('nova vistoria salva é enviada antes dos downloads e não depende de sincr
  const doc={meta:{workOrder:'40512301'},records:[{tag:'FL05-MC5025'}]},row={id:'new',document:doc};
  const local=[row,{id:'bad',document:doc},{id:'empty',document:{records:[]}},{id:'trash',document:doc},{id:'already',document:doc}];
  const uploaded=[],errors=[],base={},notices=[],known=[],snapshots=[];
- const ctx={appUpdatePriority:false,receiveOnly:false,remote:[{report_id:'already'}],local,held:new Set(['trash']),queued:new Set(),isTeamReport:()=>false,baseline:base,member:{google_subject:'alex'},queueMember:{google_subject:'alex'},validToken:()=>true,accessToken:'t',runToken:'t',validate:r=>r.id!=='bad',digest:async d=>JSON.stringify(d),db:{transaction:store=>({objectStore:()=>({get:id=>store==='reports'?local.find(r=>r.id===id):null})})},idbReq:async v=>v,activeMatchesSaved:async()=>true,reportRequest:async(method,id,body)=>{uploaded.push({method,id,body});return {revision:1}},rememberTeamIds:v=>known.push(v),remoteIdsForTrash:new Set(),localStorage:{setItem(){}},key:'base',teamSent:0,teamDeferred:0,rememberTeamSnapshot:async(...a)=>snapshots.push(a),newReportNotice:(...a)=>notices.push(a),failed:(...a)=>errors.push(a)};
+ const ctx={appUpdatePriority:false,receiveOnly:false,remote:[{report_id:'already'}],local,held:new Set(['trash']),queued:new Set(),isTeamReport:()=>false,localOnlyDraft:(row,previous)=>!previous&&Array.isArray(row.document?.records)&&row.document.records.length===0&&!row.document.deletedPoints?.length,baseline:base,member:{google_subject:'alex'},queueMember:{google_subject:'alex'},validToken:()=>true,accessToken:'t',runToken:'t',validate:r=>r.id!=='bad',digest:async d=>JSON.stringify(d),db:{transaction:store=>({objectStore:()=>({get:id=>store==='reports'?local.find(r=>r.id===id):null})})},idbReq:async v=>v,activeMatchesSaved:async()=>true,reportRequest:async(method,id,body)=>{uploaded.push({method,id,body});return {revision:1}},rememberTeamIds:v=>known.push(v),remoteIdsForTrash:new Set(),localStorage:{setItem(){}},key:'base',teamSent:0,teamDeferred:0,rememberTeamSnapshot:async(...a)=>snapshots.push(a),newReportNotice:(...a)=>notices.push(a),failed:(...a)=>errors.push(a)};
  await vm.runInNewContext('(async()=>{'+fn+'})()',ctx);
  assert.equal(uploaded.length,1);assert.equal(uploaded[0].id,'new');assert.equal(uploaded[0].body.revision,0);assert.equal(base.new.revision,1);assert.equal(snapshots.length,1);assert.equal(notices.length,1);assert.equal(errors.length,1);assert.equal(errors[0][0],'bad');
  assert.match(src,/await syncTeam\(\);\s*await showTeam\(\);\s*void sync\(\)/);
@@ -790,4 +790,18 @@ test('adiamento identifica a vistoria, preserva edição e informa a causa no di
  assert.match(src,/fullSyncState==='confirmed'&&frontStages.every\(x=>x.state==='ok'\)/);
  assert.match(src,/Última confirmação anterior:/);
  assert.match(src,/syncRecordFailures.get\(item.id\)\|\|states.get\(item.id\)/);
+});
+
+test('rascunho novo sem pontos não entra no Drive ou na fila, mas registros compartilhados e exclusões são preservados',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const snippet=src.slice(src.indexOf('  function localOnlyDraft('),src.indexOf('  function validate(row)'));
+ const isDraft=vm.runInNewContext(snippet+';localOnlyDraft',{isTeamReport:id=>id==='shared'});
+ const row={id:'new',document:{records:[],pending:{fields:{tag:'TAG'}}}};
+ assert.equal(isDraft(row,null),true);
+ assert.equal(isDraft({...row,id:'shared'},null),false);
+ assert.equal(isDraft(row,{revision:1}),false);
+ assert.equal(isDraft({...row,document:{records:[],deletedPoints:[{}]}},null),false);
+ assert.equal(isDraft({...row,document:{records:[{}]}},null),false);
+ assert.match(src,/if \(isTeamReport\(row.id\)\|\|localOnlyDraft\(row,null\)\) continue;/);
+ assert.match(src,/if\(localOnlyDraft\(item,prev\)\)\{states.set\(item.id,'Rascunho local/);
 });
