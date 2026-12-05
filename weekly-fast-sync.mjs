@@ -337,7 +337,7 @@ export function mergeWeeklyJustification(existing,key,line){
  if(out.length>45000)throw Error('Quadro de justificativas cheio. Nenhuma alteração efetuada.');
  return out;
 }
-export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,technician,registeredBy,reason,varianceOnly=false,expectedPlanned,expectedActual,offlinePreviousLine},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
+export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,technician,registeredBy,reason,varianceOnly=false,expectedPlanned,expectedActual,offlinePreviousLine,offlineExpectedHours},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
  const clean=v=>String(v??'').trim().replace(/[\r\n\t]+/g,' ');
  const why=clean(reason);
  if(!why||why.length>1000||!actor||!['BV','DW'].includes(unit)||!rowKey||!signature)throw Error('Informe uma justificativa válida (até 1000 caracteres).');
@@ -388,6 +388,7 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
   };
   const liveVariance=entry=>{const p=val(entry[4]).replace(',','.'),m=val(entry[layout.total]).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return C.plannedVariance(p&&Number.isFinite(Number(p))?Number(p)*60:null,m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:null);};
   const first=await read();check(first);
+  if(offlineExpectedHours!==undefined){const rawHH=val(first.entry[layout.total]),m=rawHH.match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/),actual=m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:rawHH===''?0:NaN;if(!Number.isFinite(actual)||Math.abs(actual-offlineExpectedHours)>0.02)throw Error('Horas da OS alteradas desde o registro offline. Confira antes de justificar.');}
   const variance=varianceOnly?liveVariance(first.entry):null;
   if(varianceOnly&&(!variance||variance.state==='match'||variance.planned!==expectedPlanned||variance.actual!==expectedActual))throw Error('Horas alteradas ou sem diferença. Atualize a lista antes de justificar.');
   const t=target[0],key=createHash('sha256').update(JSON.stringify([week,t.os,t.tag,t.day,t.description,...(varianceOnly?['difference-hh']:[])])).digest('hex').slice(0,24);
