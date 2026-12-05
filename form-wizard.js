@@ -731,7 +731,7 @@
   reportToggle.addEventListener('click',()=>setReportExpanded(!reportExpanded));
   const oldSteps=document.querySelector('#view-editor .editor-steps');
   if(oldSteps)oldSteps.hidden=true;
-  ['title','date','number','workOrder'].forEach(id=>document.getElementById(id)?.addEventListener('input',refreshReportSummary));
+  ['title','date','number','workOrder','reportArea','author'].forEach(id=>document.getElementById(id)?.addEventListener('input',refreshReportSummary));
   setReportExpanded(false);
  }
  function refreshReportSummary(){
@@ -740,7 +740,9 @@
   const title=document.getElementById('title')?.value.trim()||'Vistoria sem título';
   const os=document.getElementById('workOrder')?.value.trim();
   const label=(number||title)+(os?' · OS '+os:'');
-  reportToggle.textContent=(reportExpanded?'− Ocultar':'＋ Dados do relatório')+(reportExpanded?' dados do relatório':'')+' · '+label.slice(0,65);
+  const area=document.getElementById('reportArea')?.value.trim(),date=document.getElementById('date')?.value;
+  const detail=[area,label,date?date.split('-').reverse().join('/'):''].filter(Boolean).join(' · ');
+  reportToggle.textContent=(reportExpanded?'− Ocultar':'＋ Dados do relatório')+(reportExpanded?' dados do relatório':'')+' · '+detail.slice(0,120);
  }
  function setReportExpanded(open){
   if(!reportToggle)return;
