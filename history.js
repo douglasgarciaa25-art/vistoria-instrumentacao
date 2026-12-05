@@ -689,11 +689,8 @@ document.querySelector('main').inert=true;
 try{const req=indexedDB.open('vistoria-douglas-v1',3);req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains('trash'))d.createObjectStore('trash',{keyPath:'id'});if(!d.objectStoreNames.contains('draft'))d.createObjectStore('draft');if(!d.objectStoreNames.contains('reports'))d.createObjectStore('reports',{keyPath:'id'})};req.onsuccess=async()=>{db=req.result;db.onversionchange=()=>{db.close();historyReady=false;notify('Atualização detectada. Recarregue a página.')};try{await expireLocalDrafts({startup:true});const old=await requestResult(db.transaction('draft').objectStore('draft').get('current'));activeReportId=old?.reportId||newId();if(old){reset();fill(old)}historyReady=true;await persistCurrent()}catch(e){notify('Não foi possível carregar os formulários: '+e.message)}finally{document.querySelector('main').inert=false}};req.onerror=()=>{document.querySelector('main').inert=false;$('saveState').textContent='Armazenamento indisponível. Use Baixar cópia.';notify('Não foi possível abrir o histórico. Use Baixar cópia para preservar seu trabalho.')};req.onblocked=()=>{document.querySelector('main').inert=false;notify('Feche outras abas deste aplicativo e recarregue para liberar o histórico.')};}catch(e){document.querySelector('main').inert=false;notify('Armazenamento indisponível. Use Baixar cópia.')}
 
 // Load the chosen document before navigating, preserving the previous draft.
-$('historyList').addEventListener('click',e=>{
- const button=e.target.closest('[data-review-report]');
- if(!button)return;
- guarded(async()=>{
-  const id=button.dataset.reviewReport;
+function openSavedReportReview(id){
+ return guarded(async()=>{
   await persistCurrent();
   const row=await requestResult(db.transaction('reports').objectStore('reports').get(id));
   if(!row)throw Error('Vistoria não encontrada. Atualize a lista.');
@@ -704,4 +701,8 @@ $('historyList').addEventListener('click',e=>{
   if(tab)tab.click();
   notify(records.length?'Relatório da vistoria selecionada aberto.':'Esta vistoria ainda não possui pontos adicionados ao relatório.');
  });
+}
+$('historyList').addEventListener('click',e=>{
+ const button=e.target.closest('[data-review-report]');
+ if(button)void openSavedReportReview(button.dataset.reviewReport);
 });
