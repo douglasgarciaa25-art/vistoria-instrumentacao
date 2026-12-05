@@ -55,7 +55,18 @@
  const settings=document.createElement('details');settings.className='advanced';settings.innerHTML='<summary>Revisão, aprovações e marca d’água <span>Opcional</span></summary><div class="fields"></div>';
  for(const id of ['revision','watermark','approver','approvalDate','homologator','homologDate','revisionNote'])settings.lastElementChild.append($(id).closest('label'));meta.append(settings);
  const filterGroup=$('filterArea').closest('.fields'),filters=document.createElement('details');filters.className='advanced filters';filters.innerHTML='<summary>Filtrar por área, prioridade e situação</summary>';filterGroup.before(filters);filters.append(filterGroup);filters.open=false;filters.id='historyFilters';
- history.querySelector('.step').textContent='HISTÓRICO';history.querySelector('h2').textContent='Suas vistorias';history.querySelector('p.muted').textContent='Toque em Ver relatório na vistoria desejada para revisar seus pontos e baixar o PDF.';
+ history.querySelector('.step').textContent='HISTÓRICO';history.querySelector('h2').textContent='Áreas de manutenção';history.querySelector('p.muted').textContent='Abra uma área para consultar ou editar suas vistorias.';
+ const searchLabel=$('historySearch').closest('label');searchLabel.firstChild.textContent='Buscar área, TAG, OS ou descrição';$('historySearch').placeholder='Buscar vistorias…';
+ const quickFilters=document.createElement('div');quickFilters.className='home-quick-filters';quickFilters.setAttribute('role','group');quickFilters.setAttribute('aria-label','Filtrar situação das vistorias');
+ for(const [label,value] of [['Todas','__all'],['Pendentes','Pendente'],['Em acompanhamento','Em acompanhamento'],['Finalizadas','__finalized'],['Não finalizadas','']]){
+  const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.dataset.homeSituation=value;button.onclick=()=>{vistoriaSetSituation(value,$('filterStatus'));paintHomeFilters();};quickFilters.append(button);
+ }
+ const areaControls=document.createElement('div');areaControls.className='home-area-controls';
+ const modeControl=document.createElement('button');modeControl.type='button';modeControl.className='secondary';modeControl.textContent='Modo detalhado';modeControl.setAttribute('aria-pressed','false');history.classList.add('home-compact-mode');modeControl.onclick=()=>{const compact=history.classList.toggle('home-compact-mode');modeControl.textContent=compact?'Modo detalhado':'Modo compacto';modeControl.setAttribute('aria-pressed',String(!compact));};
+ const collapse=document.createElement('button');collapse.type='button';collapse.className='secondary';collapse.textContent='Recolher áreas';collapse.onclick=()=>{for(const group of $('historyList').querySelectorAll('details[data-area-group],details[data-tag-group]'))group.open=false;for(const key of vistoriaAreaOpen.keys())vistoriaAreaOpen.set(key,false);for(const key of vistoriaTagOpen.keys())vistoriaTagOpen.set(key,false);};
+ areaControls.append(modeControl,collapse);searchLabel.after(quickFilters,areaControls);
+ function paintHomeFilters(){const current=$('filterStatus').value;for(const b of quickFilters.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.homeSituation===current));}
+ $('filterStatus').addEventListener('input',paintHomeFilters);document.addEventListener('vistoria-history-refreshed',paintHomeFilters);new MutationObserver(paintHomeFilters).observe($('historyList'),{childList:true});paintHomeFilters();
  $('pdfAll').classList.add('secondary');$('saveReport').textContent='Salvar vistoria aberta';$('pdf').innerHTML=icon('report')+'Baixar relatório em PDF';
  // Keep the primary PDF action visible; secondary formats stay available on demand.
  const formats=document.createElement('details');formats.className='report-formats advanced';
