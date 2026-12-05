@@ -1556,11 +1556,11 @@
     }
     filter();void showPendingQueue(member);
     if(member.status==='approved'){
-      const trash=document.createElement('details');trash.className='cloud-disclosure';const heading=document.createElement('summary');heading.textContent='Lixeira da equipe';trash.append(heading);section.append(trash);
+      const trash=document.createElement('details');trash.className='cloud-disclosure cloud-team-trash';const heading=document.createElement('summary');heading.textContent='Lixeira da equipe';trash.append(heading);section.append(trash);
       const content=document.createElement('div');trash.append(content);
       trash.addEventListener('toggle',async()=>{if(!trash.open)return;content.textContent='Carregando…';try{const d=await reportRequest('GET','',null,false,true);content.replaceChildren();if(!d.reports.length)content.textContent='Nenhuma vistoria excluída.';for(const item of [...d.reports].sort((a,b)=>Date.parse(b.deleted_at)-Date.parse(a.deleted_at))){const row=document.createElement('div');const label=document.createElement('p');const remaining=Math.max(0,Math.ceil((Date.parse(item.deleted_at)+30*86400000-Date.now())/86400000));label.textContent='Identificação a consultar · Excluída em '+new Date(item.deleted_at).toLocaleString('pt-BR')+' · '+remaining+' dia(s) restantes';row.append(label);content.append(row);void trashSummaryFor(item,member).then(summary=>{if(!summary||!row.isConnected)return;label.textContent=[summary.tags?.join(' · '),summary.title,summary.number].filter(Boolean).join(' — ')||'Vistoria sem identificação';label.textContent+=' · Excluída por '+(summary.deleted_by||'Não registrado')+' em '+new Date(item.deleted_at).toLocaleString('pt-BR')+' · '+remaining+' dia(s) restantes';}).catch(()=>{});button(row,'Consultar auditoria',async()=>{const d=await reportRequest('GET',item.report_id,null,true);const previous=row.querySelector('[data-trash-audit]');if(previous){previous.remove();return;}const details=document.createElement('div');details.dataset.trashAudit='1';for(const event of d.history||[]){const p=document.createElement('p');p.textContent=({create:'Criação',update:'Atualização',delete:'Exclusão',restore:'Restauração'}[event.action]||event.action)+' — '+new Date(event.occurred_at).toLocaleString('pt-BR')+' — Técnico: '+(event.actor_name||'Não registrado')+' — '+(event.actor_email||'Conta não registrada');details.append(p);}if(!details.childElementCount)details.textContent='Sem histórico registrado.';row.append(details);});if(remaining>0)button(row,'Restaurar vistoria',async()=>{if(!confirm('Restaurar esta vistoria para a equipe?'))return;await reportRequest('POST',item.report_id,{action:'restore',revision:item.revision});await syncTeam();await showTeam();});}}catch(e){content.textContent=e.message;}});
     }
-    const sharePanel=document.createElement('details');sharePanel.className='cloud-disclosure';const shareTitle=document.createElement('summary');shareTitle.textContent='Compartilhar vistoria deste aparelho';sharePanel.append(shareTitle);section.append(sharePanel);const select=document.createElement('select');select.setAttribute('aria-label','Vistoria local para compartilhar');sharePanel.append(select);
+    const sharePanel=document.createElement('details');sharePanel.className='cloud-disclosure cloud-share-local';const shareTitle=document.createElement('summary');shareTitle.textContent='Compartilhar vistoria deste aparelho';sharePanel.append(shareTitle);section.append(sharePanel);const select=document.createElement('select');select.setAttribute('aria-label','Vistoria local para compartilhar');sharePanel.append(select);
     for(const item of local){const option=document.createElement('option');option.value=item.id;const meta=item.document?.meta||{};const tags=[...new Set((item.document?.records||[]).map(p=>p.tag).filter(Boolean))];const date=new Date(item.updated);option.textContent=[meta.title||'Vistoria',tags.slice(0,3).join(', '),Number.isNaN(date.getTime())?'':date.toLocaleString('pt-BR'),String(item.id).slice(0,8)].filter(Boolean).join(' — ');select.append(option)}
     button(sharePanel,'Compartilhar vistoria local selecionada',async()=>{
       const item=(await reports()).find(x=>x.id===select.value);if(!item)throw Error('Selecione uma vistoria');
@@ -1625,6 +1625,19 @@
    const details=host.closest('.cloud-local-queue');
    if(details){details.hidden=count===0;const title=details.querySelector('summary');if(title)title.textContent=count===null?'Alterações locais pendentes':'Alterações locais pendentes ('+count+')';}
   }
+  function cloudTeamPresentation(members){
+   const counts={confirmed:0,pending:0,stale:0,unconfirmed:0,invited:0};
+   for(const member of members)counts[Object.hasOwn(counts,member.state)?member.state:'unconfirmed']++;
+   const rank={pending:0,unconfirmed:1,stale:2,invited:3,confirmed:4};
+   return {counts,ordered:[...members].sort((a,b)=>(rank[a.state]??1)-(rank[b.state]??1)||String(a.name||'').localeCompare(String(b.name||''),'pt-BR'))};
+  }
+  function paintCloudActivity(){
+   const host=$('cloud-recent-activity');if(!host)return;
+   host.replaceChildren();
+   const rows=validToken()?readSyncJournal().slice(0,3):[];
+   for(const row of rows){const p=document.createElement('p');p.className='cloud-activity-row';p.dataset.state=row.kind;const label=document.createElement('span');label.textContent=({attempt:'Verificação iniciada',failed:'Falha registrada',confirmed:'Sincronização confirmada',recovered:'Sincronização recuperada'}[row.kind]||'Verificação')+(row.stage?' · '+row.stage:'');const time=document.createElement('small');time.textContent=new Date(row.at).toLocaleString('pt-BR');p.append(label,time);host.append(p);}
+   if(!rows.length){const p=document.createElement('p');p.className='muted';p.textContent='Sem atividade recente confirmada nesta conta e aparelho.';host.append(p);}
+  }
   function paintCloudOverview(confirmed,alert){
    if(!$('cloud-connection-state'))return;
    const online=navigator.onLine!==false,connected=validToken(),working=fullSyncRunning||frontPermissionBusy;
@@ -1638,7 +1651,10 @@
    const bar=$('cloud-overview-progress');if(bar){bar.value=connected&&online?result.percent:0;}
    const label=$('cloud-overview-stage');if(label){label.dataset.state=result.sync;label.textContent=!online?'Aguardando internet':!connected?'Aguardando conexão':working?(result.current||'Verificando serviços')+' · '+result.percent+'% verificado':confirmed?'Todos os serviços confirmados':alert?'Sincronização com pendências':result.count+' de '+result.total+' serviços confirmados';}
    if(!connected){const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}}
-   paintCloudPending();
+   const device=$('cloud-device-state');if(device){device.dataset.state=result.sync;device.textContent=({confirmed:'Confirmado',pending:'Com pendências',running:'Verificando',waiting:'A confirmar',offline:'Sem internet'}[result.sync]||'A confirmar');}
+   const attention=$('cloud-attention');if(attention){attention.hidden=!alert||!online||!connected;const reason=$('cloud-attention-reason');if(reason)reason.textContent='Pendência confirmada. Consulte os detalhes da sincronização.';}
+   const conflict=$('cloud-conflict-count');if(conflict){const outcome=frontTeamOutcome?.team;const known=connected&&online&&!working&&outcome&&Number.isFinite(outcome.conflicts);conflict.textContent=known?String(outcome.conflicts):'—';conflict.dataset.state=known?(outcome.conflicts?'pending':'clear'):'unknown';}
+   paintCloudPending();paintCloudActivity();
   }
   function paintFrontDiagnostics(){
    for(const id of ['front-sync-diagnostics','gdrive-sync-diagnostics']){const el=$(id);if(!el)continue;const last=lastFrontConfirmation();el.querySelector('[data-sync-last]').textContent=last?(fullSyncState==='confirmed'&&frontStages.every(x=>x.state==='ok')?'Última sincronização completa: ':'Última confirmação anterior: ')+new Date(last).toLocaleString('pt-BR'):'Sem confirmação completa neste aparelho.';
@@ -1880,7 +1896,8 @@
     await synchronizeEverything(false);
    }finally{frontCheckRunning=false;paintFrontSyncAlert();if(frontFailureGate.status().notice)void notifyOwnSyncPending();}
   }
-  function createTeamSyncSummary(host){
+  const cloudTeamUi=new Map();
+  function createTeamSyncSummary(host,subject){
    const panel=document.createElement('section');panel.className='cloud-sync-summary';panel.id='gdrive-team-health';
    const heading=document.createElement('h4');heading.textContent='Sincronização da equipe';
    const total=document.createElement('p');total.className='cloud-sync-total';total.setAttribute('role','status');total.textContent='Consultando confirmação dos técnicos…';
@@ -1890,7 +1907,14 @@
    const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='Atualizar situação';
    const membersDetails=document.createElement('details');membersDetails.className='cloud-disclosure cloud-members-details';
    const membersTitle=document.createElement('summary');membersTitle.textContent='Ver situação dos técnicos';membersDetails.append(membersTitle,list,note,button);
-   panel.append(heading,total,progress,membersDetails);host.append(panel);
+   const metrics=document.createElement('div');metrics.className='cloud-member-metrics';
+   const filters=document.createElement('div');filters.className='cloud-member-filters';filters.setAttribute('role','group');filters.setAttribute('aria-label','Filtrar técnicos');
+   const ui=cloudTeamUi.get(subject)||{open:false,filter:'all'};cloudTeamUi.set(subject,ui);
+   membersDetails.open=ui.open;membersDetails.addEventListener('toggle',()=>{if(panel.isConnected)ui.open=membersDetails.open;});
+   const filterRows=()=>{for(const row of list.children)row.hidden=ui.filter!=='all'&&row.dataset.state!==ui.filter;for(const b of filters.children)b.setAttribute('aria-pressed',String(b.dataset.filter===ui.filter));};
+   for(const [key,title] of [['all','Todos'],['pending','Pendências'],['confirmed','Confirmados'],['stale','Sem confirmação recente'],['unconfirmed','Sem diagnóstico'],['invited','Primeiro acesso']]){const b=document.createElement('button');b.type='button';b.className='secondary';b.dataset.filter=key;b.textContent=title;b.onclick=()=>{ui.filter=key;filterRows();};filters.append(b);}
+   membersDetails.insertBefore(filters,list);
+   panel.append(heading,total,progress,metrics,membersDetails);host.append(panel);
    let running=false;
    const labels={confirmed:'Sincronizado',pending:'Com pendências',stale:'Sem confirmação recente',unconfirmed:'Sem diagnóstico recebido',invited:'Aguardando primeiro acesso'};
    async function refresh(){
@@ -1901,13 +1925,15 @@
      const result=await response.json();if(!response.ok||!Array.isArray(result.members))throw Error('Consulta indisponível');
      if(!panel.isConnected||token!==accessToken)return;
      const members=result.members;
-     const count=members.filter(m=>m.state==='confirmed').length;
+     const {counts,ordered}=cloudTeamPresentation(members);
+     const count=counts.confirmed;
+     metrics.replaceChildren();for(const [state,label] of [['confirmed','Confirmados'],['pending','Pendências'],['stale','Sem confirmação recente'],['unconfirmed','Sem diagnóstico'],['invited','Primeiro acesso']]){const cell=document.createElement('div');cell.dataset.state=state;const n=document.createElement('strong');n.textContent=counts[state];const small=document.createElement('small');small.textContent=label;cell.append(n,small);metrics.append(cell);}
      progress.max=Math.max(1,members.length);progress.value=count;
      const metric=$('cloud-team-count');if(metric){metric.textContent=count+'/'+members.length;metric.dataset.state=members.length&&count===members.length?'clear':'unknown';}
      total.dataset.state=members.length&&count===members.length?'confirmed':'pending';
      total.textContent=count+' de '+members.length+' técnicos sincronizados'+(members.length&&count===members.length?' — todos confirmados':'');
      list.replaceChildren();
-     for(const m of members){
+     for(const m of ordered){
       const row=document.createElement('div');row.className='cloud-sync-person';row.dataset.state=Object.hasOwn(labels,m.state)?m.state:'unconfirmed';
       const dot=document.createElement('span');dot.className='cloud-sync-dot';dot.setAttribute('aria-hidden','true');
       const detail=document.createElement('div');const name=document.createElement('strong');name.textContent=m.name;
@@ -1922,7 +1948,8 @@
       }
       row.append(dot,detail);list.append(row);
      }
-    }catch(e){if(panel.isConnected&&token===accessToken){total.dataset.state='unconfirmed';total.textContent='Não foi possível verificar a equipe';progress.value=0;list.replaceChildren();const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}}}
+     filterRows();
+    }catch(e){if(panel.isConnected&&token===accessToken){metrics.replaceChildren();total.dataset.state='unconfirmed';total.textContent='Não foi possível verificar a equipe';progress.value=0;list.replaceChildren();const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}}}
     finally{running=false;button.disabled=false;}
    }
    panel.refreshSyncSummary=refresh;button.onclick=refresh;void refresh();
@@ -1939,7 +1966,7 @@
       if(generation!==teamViewGeneration)return;
       status.textContent=member?.status==='approved'?'Equipe conectada · '+(member.technician_name||member.email||'Conta Google aprovada'):member?.status==='blocked'?'Acesso à equipe bloqueado.':'Solicitação enviada. Aguarde aprovação.';
       if(member?.status!=='approved'){setTeamSyncStatus('');return;}
-      createTeamSyncSummary(box);
+      createTeamSyncSummary(box,member.google_subject);
       try{await showReports(member,box,status)}catch(e){status.textContent=e.message;}
       if(member.role!=='admin')return;
       const adminPanel=document.createElement('details');adminPanel.className='cloud-disclosure cloud-admin-panel';const adminTitle=document.createElement('summary');adminTitle.textContent='Administração de usuários';adminPanel.append(adminTitle);adminPanel.open=adminPanelOpen;adminPanel.addEventListener('toggle',()=>{if(adminPanel.isConnected)adminPanelOpen=adminPanel.open});box.append(adminPanel);const authorize=document.createElement('button');authorize.type='button';authorize.textContent='Autorizar Google Drive da equipe';
@@ -2026,6 +2053,19 @@
     const advancedTitle=document.createElement('summary');advancedTitle.textContent='Conexão e diagnóstico';advanced.append(advancedTitle);
     for(const node of [panel.querySelector('.cloud-account-settings'),$('gdrive-sync-diagnostics'),$('gdrive-background-permissions'),$('gdrive-sync-journal')])if(node)advanced.append(node);
     panel.append(team,advanced);
+    const tabs=document.createElement('nav');tabs.className='cloud-workspace-tabs';tabs.setAttribute('aria-label','Central da nuvem');
+    const root=panel.closest('#view-cloud')||panel;
+    const buttons=new Map();
+    function setCloudTab(tab){root.dataset.cloudTab=tab;for(const [key,b] of buttons)b.setAttribute('aria-pressed',String(key===tab));}
+    for(const [key,label] of [['sync','Sincronização'],['reports','Vistorias'],['tools','Ferramentas']]){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=()=>setCloudTab(key);tabs.append(b);buttons.set(key,b);}
+    team.before(tabs);
+    const diagnostic=$('gdrive-sync-diagnostics');if(diagnostic){diagnostic.classList.add('cloud-workspace-diagnostics');team.before(diagnostic);}
+    const activity=document.createElement('details');activity.className='cloud-disclosure cloud-recent-activity';activity.innerHTML='<summary>Atividade recente neste aparelho</summary><div id="cloud-recent-activity"></div>';team.after(activity);
+    const attention=document.createElement('section');attention.id='cloud-attention';attention.className='cloud-attention';attention.hidden=true;attention.innerHTML='<strong>Precisa de atenção</strong><p id="cloud-attention-reason"></p><button type="button" class="secondary">Revisar pendência</button>';tabs.after(attention);attention.querySelector('button').onclick=()=>{setCloudTab('sync');if(diagnostic){diagnostic.open=true;diagnostic.scrollIntoView({block:'start'});}};
+    setCloudTab('sync');
+    const hero=panel.querySelector('.cloud-intro');if(hero){const heading=hero.querySelector('h3');if(heading)heading.textContent='Central da nuvem';}
+    const overview=panel.querySelector('.cloud-overview-metrics');if(overview){const addMetric=(label,id)=>{const cell=document.createElement('div'),title=document.createElement('small'),value=document.createElement('strong');title.textContent=label;value.id=id;value.textContent='—';cell.append(title,value);overview.append(cell);};addMetric('Meu aparelho','cloud-device-state');addMetric('Conflitos de vistorias','cloud-conflict-count');}
+
     const version=document.createElement('footer');version.className='cloud-app-version';version.innerHTML='<strong>Versão do aplicativo</strong><p id="cloud-version-number">Verificando versão…</p><p id="cloud-version-status" role="status"></p>';panel.append(version);
     document.dispatchEvent(new Event('vistoria-cloud-version-ready'));
     const noticeFeed=document.createElement('div');noticeFeed.id='gdrive-new-notice-feed';noticeFeed.setAttribute('role','log');noticeFeed.setAttribute('aria-live','polite');noticeFeed.style.cssText='position:fixed;top:12px;right:12px;left:auto;width:min(390px,calc(100vw - 24px));max-height:75vh;overflow:auto;z-index:1000;pointer-events:none;';document.body.append(noticeFeed);
