@@ -454,7 +454,10 @@ body>.app-nav button.active{color:#fff;background:#ffffff25;border-color:#b582ef
 #view-home .indicator-trend p,#view-home .indicator-recent p{color:#655e71;font-size:12px;margin:6px 0 0;line-height:1.4}
 #view-home .indicator-recent-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #view-home .indicator-recent-heading button{min-height:40px;padding:6px 9px;font-size:12px}
-#view-home .indicator-recent-row{display:flex;align-items:center;gap:8px;border-top:1px solid #eee9f3;padding:10px 0}
+#view-home .indicator-recent-row{display:flex;align-items:center;gap:8px;width:100%;min-height:58px;border:0;border-top:1px solid #eee9f3;border-radius:0;padding:10px 0;background:transparent;color:#282333;text-align:left;font:inherit;cursor:pointer}
+#view-home .indicator-recent-row:hover,#view-home .indicator-recent-row:active{background:#f7f3fc}
+#view-home .indicator-recent-row:focus-visible{outline:2px solid #7144a5;outline-offset:2px;border-radius:8px}
+#view-home .indicator-recent-arrow{color:#5c3b83;font-size:22px;line-height:1;flex:none}
 #view-home .indicator-recent-row>.indicator-icon{color:#65517c}
 #view-home .indicator-recent-meta{min-width:0;flex:1;display:grid;gap:3px}
 #view-home .indicator-recent-meta strong{font-size:13px;overflow-wrap:anywhere}
