@@ -42,12 +42,68 @@ export async function adminPurgeSelection(member,body,db=teamDb){
   return {status:200,body:{ok:true,count,cleanup:'pending'}};
  }catch{return {status:409,body:{error:'Lixeira alterada ou exclusão não confirmada. Sincronize e confira a seleção.'}};}
 }
+// Historical rates come from actual immutable report revisions, not audit-event counts.
+const trendAreaName=v=>String(v||'').normalize('NFC').trim().replace(/\s+/g,' ').slice(0,80);
+const trendAreaKey=v=>trendAreaName(v).toLocaleLowerCase('pt-BR');
+export function trendReportCounts(doc){
+ if(!doc||!Array.isArray(doc.records))throw Error('Revisão sem pontos');
+ const names=[...new Set(doc.records.map(p=>trendAreaKey(p?.area)).filter(Boolean))];
+ const area=trendAreaKey(doc.meta?.reportArea)||(names.length===1?names[0]:'');
+ return {area,total:doc.records.length,done:doc.records.filter(p=>['Corrigido','Sem pendência'].includes(p?.status)).length};
+}
+export function trendDayPlans(index,audit,days){
+ const byId=new Map();for(const e of audit){if(!byId.has(e.report_id))byId.set(e.report_id,[]);byId.get(e.report_id).push(e);}
+ for(const list of byId.values())list.sort((a,b)=>Number(b.revision)-Number(a.revision)||Number(b.id)-Number(a.id));
+ return days.map((day,i)=>{
+  const current=i===days.length-1,cutoff=Date.parse(day+'T00:00:00-03:00')+86400000;
+  const entries=[];
+  for(const row of index){
+   if(row.deleted_at||row.purged_at)continue;
+   if(current){entries.push(row.drive_file_id||null);continue;}
+   const e=(byId.get(row.report_id)||[]).find(x=>Date.parse(x.occurred_at)<cutoff);
+   if(e&&e.action!=='delete')entries.push(e.drive_file_id||null);
+   else if(!e&&Date.parse(row.updated_at)<cutoff)entries.push(null);
+  }
+  return {day,entries};
+ });
+}
+export function trendAggregate(plan,counts){
+ const scopes=new Map([['all',{scope:'all',total:0,done:0}]]);let missing=0;
+ for(const id of plan.entries){
+  const c=id&&counts.get(id);if(!c){missing++;continue;}
+  const key='area:'+c.area;
+  if(!scopes.has(key))scopes.set(key,{scope:key,total:0,done:0});
+  for(const k of ['all',key]){const s=scopes.get(k);s.total+=c.total;s.done+=c.done;}
+ }
+ return {day:plan.day,missing,reports:plan.entries.length,scopes:[...scopes.values()].map(s=>({...s,rate:!missing&&s.total?Math.round(100*s.done/s.total):null}))};
+}
+const trendRevisionCache=new Map();let trendCache=null,trendPending=null;
+async function readTrendPages(path,limit){
+ const rows=[];for(let offset=0;offset<limit;offset+=500){const page=await teamDb(path+'&limit=500&offset='+offset);if(!Array.isArray(page))throw Error('Histórico inválido');rows.push(...page);if(page.length<500)return rows;}throw Error('Histórico excede limite de consulta');
+}
+async function buildTeamTrend(){
+ const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const days=Array.from({length:7},(_,i)=>new Date(Date.parse(day+'T12:00:00Z')-(6-i)*86400000).toISOString().slice(0,10));
+ const index=await readTrendPages('vistoria_report_index?deleted_at=is.null&purged_at=is.null&select=report_id,drive_file_id,updated_at&order=report_id.asc',2000);
+ const audit=await readTrendPages('vistoria_audit?select=id,report_id,action,revision,occurred_at,drive_file_id&order=id.asc',10000);
+ const plans=trendDayPlans(index,audit,days),ids=[...new Set(plans.flatMap(p=>p.entries).filter(Boolean))];
+ if(ids.length>200)throw Error('Histórico excede limite de versões');
+ const counts=new Map();let cursor=0;
+ await Promise.all(Array.from({length:Math.min(10,ids.length)},async()=>{while(cursor<ids.length){const id=ids[cursor++];try{let c=trendRevisionCache.get(id);if(!c){c=trendReportCounts(await readPrivateReport(id,{withPhotos:false}));trendRevisionCache.set(id,c);if(trendRevisionCache.size>1000)trendRevisionCache.delete(trendRevisionCache.keys().next().value);}counts.set(id,c);}catch{}}}));
+ return {days:plans.map(p=>trendAggregate(p,counts)),scope:'active-team-reports',generated_at:new Date().toISOString()};
+}
+async function teamTrend(){
+ if(trendCache&&Date.now()-trendCache.at<60000)return trendCache.data;
+ if(!trendPending)trendPending=buildTeamTrend().then(data=>{trendCache={at:Date.now(),data};return data;}).finally(()=>{trendPending=null;});
+ return trendPending;
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  const reply=(s,b)=>res.status(s).json(b);
  try{
  const m=await approvedMember(req);
  if(!m)return reply(403,{error:'Acesso não aprovado'});
+ if(req.method==='GET'&&req.query?.trend==='1')return reply(200,await teamTrend());
  if(req.method==='POST'&&req.body?.action==='admin-purge-trash'){const result=await adminPurgeSelection(m,req.body);return reply(result.status,result.body);}
  const id=String(req.query?.id||req.body?.id||'');
  const valid=/^[a-zA-Z0-9_-]{1,100}$/.test(id);
