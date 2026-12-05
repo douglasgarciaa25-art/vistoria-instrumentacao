@@ -22,6 +22,9 @@
   let enabled = false, lastStatus = '', hadErrors = false;
   let sessionCheck = null, sessionRetryAt=0, sessionGeneration=0, sessionNeedsConsent=false;
   const sessionWanted=()=>localStorage.getItem(CONNECTED_KEY)==='1';
+  const WEEKLY_SUBJECT=STORE+':weekly-subject';
+  const weeklyOfflineSubject=()=>{try{return sessionWanted()?localStorage.getItem(WEEKLY_SUBJECT)||'':'';}catch{return '';}};
+  function rememberWeeklySubject(subject){try{if(typeof subject==='string'&&subject)localStorage.setItem(WEEKLY_SUBJECT,subject);else localStorage.removeItem(WEEKLY_SUBJECT);}catch{}window.dispatchEvent(new Event('vistoria-weekly-account'));}
   let persistentSessionConfirmed=false;
   function sessionIndicator(active){persistentSessionConfirmed=Boolean(active);const b=$('gdrive-persistent');if(b){b.disabled=active;b.textContent=active?'Conexão automática ativa':'Manter conectado';}}
   const PHOTOS_KEY=STORE+':photoSynced';
@@ -397,7 +400,7 @@
         connecting=false;
         if (!token?.access_token) { display('Autorização não concedida.',true); return; }
         sessionGeneration++;sessionNeedsConsent=false;sessionRetryAt=0;sessionIndicator(false);
-        accessToken=token.access_token;
+        rememberWeeklySubject('');accessToken=token.access_token;
         expiresAt=Date.now()+(Number(token.expires_in||3600)*1000);
         localStorage.setItem(CONNECTED_KEY,'1');
         enabled=true;folderId='';photosId='';pdfsId='';
@@ -430,7 +433,7 @@
         const result=await response.json().catch(()=>({}));
         if(generation!==sessionGeneration||!sessionWanted())return false;
         if(!response.ok||!result.access_token){
-          enabled=false;sessionNeedsConsent=response.status===401||response.status===403;sessionRetryAt=Date.now()+(sessionNeedsConsent?300000:30000);sessionIndicator(false);
+          enabled=false;sessionNeedsConsent=response.status===401||response.status===403;if(sessionNeedsConsent)rememberWeeklySubject('');sessionRetryAt=Date.now()+(sessionNeedsConsent?300000:30000);sessionIndicator(false);
           if(sessionNeedsConsent){
             $('gdrive-connect').textContent='Reconectar Google';
             sessionMessage(response.status===403?'Conta não aprovada. Confira o acesso com o administrador.':'Autorize “Manter conectado” uma vez para renovar a sessão.');
@@ -442,7 +445,7 @@
           }
           return false;
         }
-        accessToken=result.access_token;
+        accessToken=result.access_token;rememberWeeklySubject(result.subject||'');
         expiresAt=Date.now()+Number(result.expires_in||3600)*1000;
         enabled=true;sessionNeedsConsent=false;sessionRetryAt=0;sessionIndicator(true);
         try{sessionStorage.removeItem(PERSISTENCE_ATTEMPT_KEY);}catch{}
@@ -502,7 +505,7 @@
     if('serviceWorker' in navigator)void navigator.serviceWorker.getRegistration().then(async reg=>{const sub=await reg?.pushManager?.getSubscription();if(!sub)return;const subscription=sub.toJSON();await sub.unsubscribe();if(token)await fetch('/api/team-push',{method:'DELETE',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({subscription}),cache:'no-store'});}).catch(()=>{});
     queueMember=null;++queueGeneration;$('gdrive-queue')?.replaceChildren();clearSharedTrashIndex();
     sessionGeneration++;sessionNeedsConsent=false;sessionRetryAt=0;sessionIndicator(false);
-    localStorage.removeItem(CONNECTED_KEY);
+    localStorage.removeItem(CONNECTED_KEY);rememberWeeklySubject('');
     try{sessionStorage.removeItem(PERSISTENCE_ATTEMPT_KEY);}catch{}
     if(disconnectingSubject)void window.VistoriaBackground?.clearFor(disconnectingSubject).catch(()=>{});
     void fetch('/api/personal-session',{method:'DELETE',cache:'no-store',credentials:'same-origin'}).catch(()=>{});
@@ -1038,9 +1041,9 @@
     try{
       const {member}=await teamRequest();
       if(accessToken!==runToken)return;
-      if(member?.status!=='approved'){queueMember=null;++queueGeneration;$('gdrive-queue')?.replaceChildren();if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();setResult('Sincronização indisponível: conta não aprovada.');return;}
+      if(member?.status!=='approved'){rememberWeeklySubject('');queueMember=null;++queueGeneration;$('gdrive-queue')?.replaceChildren();if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();setResult('Sincronização indisponível: conta não aprovada.');return;}
       if(queueMember?.google_subject!==member.google_subject){++queueGeneration;if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();}
-      queueMember=member;
+      queueMember=member;rememberWeeklySubject(member.google_subject);
       if(typeof syncSharedAreas==='function')void syncSharedAreas();
       if(typeof syncSharedEquipment==='function')void syncSharedEquipment();
       let {reports:remote}=await reportRequest();
@@ -2256,7 +2259,15 @@
     if(!response.ok)throw Error(payload.error||'Revisão técnica indisponível no momento.');
     return payload;
   }
-  async function weeklyRequest(method,week,body){await ensureGoogleSession();const token=accessToken;const r=await fetch('/api/weekly-v2?week='+encodeURIComponent(week),{method,cache:'no-store',signal:AbortSignal.timeout(120000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,week})}:{})});const d=await r.json().catch(()=>({error:'Serviço de apontamento indisponível.'}));if(token!==accessToken)throw Error('Conta alterada. Atualize a semana.');if(!r.ok||d.error)throw Error(d.error||'Falha no apontamento.');return d;}
+  async function weeklyRequest(method,week,body){
+    await ensureGoogleSession();const token=accessToken,generation=sessionGeneration;
+    const r=await fetch('/api/weekly-v2?week='+encodeURIComponent(week),{method,cache:'no-store',signal:AbortSignal.timeout(120000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,week})}:{})});
+    const d=await r.json().catch(()=>({error:'Serviço de apontamento indisponível.'}));
+    if(token!==accessToken||generation!==sessionGeneration)throw Object.assign(Error('Conta alterada. Atualize a semana.'),{status:403});
+    if(!r.ok||d.error){if(r.status===401||r.status===403)rememberWeeklySubject('');throw Object.assign(Error(d.error||'Falha no apontamento.'),{status:r.status});}
+    if(method==='GET'&&d.member?.subject){rememberWeeklySubject(d.member.subject);try{await window.VistoriaWeeklyOffline?.saveSnapshot(d.member.subject,week,d);}catch{/* A falha do cache nunca impede o fluxo online. */}}
+    return d;
+  }
   // Busca de OS exata na equipe, sem carregar fotos nem criar cópias.
   async function weeklyFindInspection(os){
     await ensureGoogleSession();const token=accessToken;const {member}=await teamRequest();
@@ -2314,5 +2325,5 @@
     if(!response.ok)throw Error(response.status===403?'Conta sem acesso aprovado.':'Consulta histórica indisponível (HTTP '+response.status+').');
     return response.json();
   }
-  window.VistoriaGoogleDrive={teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
+  window.VistoriaGoogleDrive={teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();
