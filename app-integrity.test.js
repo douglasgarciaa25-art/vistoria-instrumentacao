@@ -816,3 +816,17 @@ test('abas da nuvem mantêm controles originais e atividade deriva do histórico
  assert.match(css,/data-cloud-tab="tools"/);
  assert.match(css,/data-cloud-tab="reports"/);
 });
+
+test('cabeçalho de apontamento usa HH da planilha sem inventar valores individuais',()=>{
+ const source=readFileSync('weekly-v2-ui.js','utf8');
+ assert.doesNotThrow(()=>new vm.Script(source));
+ const parse=new Function(source.slice(source.indexOf(' function wdHeaderParseHH('),source.indexOf(' function wdHeaderScope('))+';return wdHeaderParseHH;')();
+ assert.equal(parse('168:00'),10080);assert.equal(parse('2:30:00'),150);assert.equal(parse('1,5'),90);assert.equal(parse('0:00'),0);assert.equal(parse(''),null);assert.equal(parse('—'),null);assert.equal(parse('1:99'),null);
+ assert.match(source,/loadedWeek===w&&direct.current_week===w/);
+ assert.match(source,/metrics\[0\]\?\.value/);assert.match(source,/metrics\[3\]\?\.value/);
+ assert.match(source,/Planejado individual<\/small><strong>—/);
+ assert.match(source,/Saldo individual<\/small><strong>—/);
+ assert.match(source,/activePanel==='direct'&&wdTab==='activities'/);
+ assert.match(source,/\$\('wdDay'\)\.value=b\.dataset\.wdHeaderDay;renderDirectRows\(\)/);
+ assert.match(source,/directForm\(x,false\)/);
+});
