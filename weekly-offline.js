@@ -37,7 +37,7 @@ function accepted(result){return ['synced','pending','conflict'].includes(result
 function reportPending(j){return {id:j.id,unit:j.body.unit,week:j.week,planned:j.planned,technician:j.body.technician||'',target:j.target,state:j.state,detail:j.detail||'',action:j.body.action,reason:j.body.reason,day:j.body.day,start:j.body.start,end:j.body.end,reset:j.body.reset};}
 let running=false;
 async function run(subject,request){
- if(running||!validSubject(subject)||!root.navigator?.onLine)return {pending:0};
+ if(running||!validSubject(subject)||root.navigator?.onLine===false)return {pending:0};
  running=true;let count=0,announced=false;
  try{const rows=await list(subject);if(!rows.some(j=>j.state==='pending'&&!(j.leaseUntil>Date.now())))return {pending:rows.filter(j=>j.state==='pending').length,processed:0};announced=true;notify();for(const row of rows){
   if(row.state!=='pending')continue;const job=await claim(row);if(!job)continue;
@@ -52,7 +52,7 @@ async function run(subject,request){
     let retry;try{retry=C().rebaseDirectSubmission(b,fresh.direct,job.week,b.technician);}catch(err){throw errorFor(409,err.message);}
     result=await request('POST',job.week,retry);
    }
-   if(!accepted(result))throw errorFor(503,'Envio ainda não confirmado.');
+   if(!accepted(result)||b.action!=='direct-log'&&result.state==='pending')throw errorFor(503,'Envio ainda não confirmado.');
    // O servidor possui seu próprio recibo durável (inclusive pendente/conflito de horas).
    if(result.state==='conflict'&&b.action!=='direct-log')await change(job,job.lease,{state:'conflict',lease:null,leaseUntil:0,detail:result.detail||'Revise a alteração.'});
    else await change(job,job.lease,null);
