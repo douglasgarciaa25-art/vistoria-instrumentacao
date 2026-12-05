@@ -157,7 +157,7 @@
  }
  function reportAreaGroups(rows){
   const grouped=new Map();
-  for(const row of rows){const area=String(row.r.area||row.doc.meta?.reportArea||'').trim()||'Sem área';if(!grouped.has(area))grouped.set(area,[]);grouped.get(area).push(row);}
+  for(const row of rows){const area=String(row.doc.meta?.reportArea||row.r.area||'').trim()||'Sem área';if(!grouped.has(area))grouped.set(area,[]);grouped.get(area).push(row);}
   return [...grouped].sort(([a],[b])=>a.localeCompare(b,'pt-BR',{numeric:true}));
  }
  function setReportTab(tab){
@@ -257,7 +257,7 @@
   const button=$('pdfSelectedPoints');button.disabled=true;
   try{if(preview)await exportReportDocuments(snapshots,[],{preview:true});else await exportReportDocuments(snapshots)}finally{filterReport()}
  });}
- $('pdfSelectedPoints').onclick=()=>generateSelectedPdf();previewButton.onclick=()=>generateSelectedPdf(true);
+ $('pdfSelectedPoints').onclick=()=>generateSelectedPdf();previewButton.onclick=()=>{if(reportInlineReady)setReportTab('preview');return generateSelectedPdf(true);};
  document.addEventListener('vistoria-saved',filterReport);document.addEventListener('vistoria-history-refreshed',filterReport);
  document.addEventListener('DOMContentLoaded',()=>{
   const report=$('view-review'),review=$('entries').closest('.card'),formats=report.querySelector('.report-formats'),actions=formats?.querySelector('.actions');
