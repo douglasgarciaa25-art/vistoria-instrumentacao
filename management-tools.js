@@ -3,10 +3,10 @@ const el=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=
 const home=document.getElementById('view-home');if(!home)return;
 const panel=el('section');panel.className='card';panel.append(el('h2','Indicadores de manutenção'));
 panel.classList.add('maintenance-indicators');
-panel.append(el('p','Todos os pontos registrados nas vistorias salvas, sincronizadas e em edição neste aparelho.'));
+panel.append(el('p','Pontos registrados neste aparelho, incluindo vistorias recebidas pela sincronização.'));
 const holder=el('label','Área da vistoria');holder.className='indicator-area';
 const filter=el('select');filter.setAttribute('aria-label','Área dos indicadores');holder.append(filter);panel.append(holder);
-const summary=el('div');summary.className='indicator-grid';summary.setAttribute('aria-live','polite');panel.append(summary);
+const summary=el('div');summary.className='indicator-grid home-indicator-summary';summary.setAttribute('aria-live','polite');panel.append(summary);
 const csv=el('button','Exportar indicadores para Excel (CSV)');csv.type='button';panel.append(csv);
 const anchor=home.querySelector('.home-metrics-disclosure')||home.querySelector('.metrics');anchor.after(panel);
 function indicatorRows(){return window.VistoriaAllReportRows().map(({r:p,doc})=>({p,m:doc.meta,area:vistoriaReportArea(doc)}))}
@@ -15,6 +15,7 @@ function indicatorFilter(data,area){
  return data.filter(row=>!area||key(row.area)===area);
 }
 function rows(){return indicatorFilter(indicatorRows(),filter.value)}
+function homeIndicatorStats(data){const total=data.length,done=data.filter(x=>['Corrigido','Sem pendência'].includes(x.p.status)).length;return {total,done,rate:total?Math.round(100*done/total):null};}
 function update(){
  const old=filter.value;
  const catalog=[...vistoriaAreaCatalog(),...indicatorRows().map(row=>row.area)];
@@ -25,12 +26,13 @@ function update(){
   filter.value=unique.has(old)?old:'';
  }
  const data=rows();summary.replaceChildren();csv.disabled=!data.length;
- const done=data.filter(x=>['Corrigido','Sem pendência'].includes(x.p.status)).length;
+ const {total,done,rate}=homeIndicatorStats(data);
+ const ring=el('div');ring.className='home-conclusion-ring';ring.style.setProperty('--completion',(rate??0)+'%');ring.setAttribute('role','img');ring.setAttribute('aria-label',rate===null?'Sem pontos registrados':'Conclusão: '+rate+'%');const inner=el('div');inner.append(el('strong',rate===null?'—':rate+'%'),el('small','Conclusão'));ring.append(inner);summary.append(ring);
  for(const [label,count,tone] of [['Total de pontos',data.length,'total'],['Pendentes',data.filter(x=>x.p.status==='Pendente').length,'pending'],['Em acompanhamento',data.filter(x=>x.p.status==='Em acompanhamento').length,'progress'],['Finalizados',done,'done'],['Alta ou crítica em aberto',data.filter(x=>!['Corrigido','Sem pendência'].includes(x.p.status)&&/alta|crítica/i.test(x.p.priority)).length,'critical']]){
   const card=el('div');card.className='indicator-stat';card.dataset.tone=tone;card.append(el('span',label),el('strong',String(count)));summary.append(card);
  }
  const completion=el('div');completion.className='indicator-completion';completion.append(el('span','Índice de conclusão'),el('strong',data.length?(100*done/data.length).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':'—'));
- const meter=el('progress');meter.max=Math.max(1,data.length);meter.value=done;meter.setAttribute('aria-label','Índice de conclusão');completion.append(meter);summary.append(completion);
+ const meter=el('progress');meter.max=Math.max(1,data.length);meter.value=done;meter.setAttribute('aria-label','Índice de conclusão');completion.append(meter);completion.classList.add('home-sr-only');summary.append(completion);
 }
 filter.onchange=update;for(const event of ['vistoria-saved','vistoria-history-refreshed','vistoria-dirty'])document.addEventListener(event,update);new MutationObserver(update).observe(document.getElementById('historyList'),{childList:true});new MutationObserver(update).observe(document.getElementById('entries'),{childList:true});update();
 const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
