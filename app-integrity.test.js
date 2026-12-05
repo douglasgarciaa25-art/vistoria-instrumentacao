@@ -893,3 +893,14 @@ test('cabeçalho e navegação mantêm o tema roxo em todas as abas',()=>{
  assert.match(css,/body>\.app-nav button\.active\{color:#fff/);
  assert.doesNotMatch(css,/body:has\(#view-home:not\(\[hidden\]\)\)\s+(?:header|\.app-nav)/);
 });
+
+test('histórico da equipe é consultado após conexão sem depender de syncTeam e informa falhas',()=>{
+ const ui=readFileSync('management-tools.js','utf8'),cloud=readFileSync('google-drive-sync.js','utf8'),api=readFileSync('api/team-reports.mjs','utf8');
+ assert.match(cloud,/canReadIndicatorTrend:\(\)=>validToken\(\)/);
+ assert.match(cloud,/async function teamIndicatorTrend\(\)\{[\s\S]*?await ensureGoogleSession\(\)/);
+ assert.match(ui,/document\.addEventListener\('vistoria-google-status'/);
+ assert.match(ui,/Atualizar histórico da equipe/);
+ assert.match(ui,/trendFailure=e\?\.message/);
+ assert.match(api,/if\(!m\)return reply\(403/);
+ assert.match(api,/await load\(ids\[0\]\)/);
+});

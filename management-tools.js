@@ -33,11 +33,14 @@ function indicatorTrendSeries(saved,day,rate){
 function indicatorRecentRows(saved,area){
  return (saved||[]).filter(row=>row?.document?.records?.length&&(!area||vistoriaAreaKey(vistoriaReportArea(row.document))===area)).slice().sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||''))).slice(0,3);
 }
-let sharedTrend=null,trendRequested=0,trendLoading=false;
+let sharedTrend=null,trendRequested=0,trendLoading=false,trendFailure='',trendSession=null;
 function refreshSharedTrend(){
- const client=window.VistoriaGoogleDrive;if(!client?.canReadIndicatorTrend?.()){sharedTrend=null;trendRequested=0;return;}
+ const client=window.VistoriaGoogleDrive,session=client?.indicatorSession?.();
+ if(trendSession!==session){sharedTrend=null;trendRequested=0;trendFailure='';trendSession=session;}
+ if(!client?.canReadIndicatorTrend?.()){sharedTrend=null;trendRequested=0;return;}
  if(trendLoading||!navigator.onLine||document.visibilityState==='hidden'||Date.now()-trendRequested<60000)return;
- trendLoading=true;trendRequested=Date.now();client.teamIndicatorTrend().then(result=>{if(result?.scope==='active-team-reports'&&Array.isArray(result.days))sharedTrend=result;}).catch(()=>{}).finally(()=>{trendLoading=false;updateTrend(rows());});
+ trendLoading=true;trendFailure='';trendRequested=Date.now();
+ client.teamIndicatorTrend().then(result=>{if(session!==client.indicatorSession())return;if(result?.scope==='active-team-reports'&&Array.isArray(result.days))sharedTrend=result;else trendFailure='Histórico ainda não confirmado.';}).catch(e=>{if(session===client.indicatorSession())trendFailure=e?.message||'Falha na consulta histórica.';}).finally(()=>{trendLoading=false;updateTrend(rows());});
 }
 function updateTrend(data){
  const rate=homeIndicatorStats(data).rate;let saved={};const key='vistoria-indicator-trend-v1';
@@ -58,7 +61,11 @@ function updateTrend(data){
  for(const value of [0,50,100]){add('line',{x1:30,x2:312,y1:y(value),y2:y(value),stroke:'#e3e1e9'});add('text',{x:0,y:y(value)+3,fill:'#746c80','font-size':9},value+'%');}
  const pts=series.map((v,i)=>x(i)+','+y(v.rate));if(series.length>1&&!source.some(v=>v.rate===null)){add('polygon',{points:x(0)+',94 '+pts.join(' ')+' '+x(series.length-1)+',94',fill:'#dff2e5'});add('polyline',{points:pts.join(' '),fill:'none',stroke:'#168548','stroke-width':2.5,'stroke-linejoin':'round'});}
  series.forEach((v,i)=>{add('circle',{cx:x(i),cy:y(v.rate),r:3,fill:'#fff',stroke:'#168548','stroke-width':2});add('text',{x:x(i),y:109,'text-anchor':i===0?'start':i===series.length-1?'end':'middle',fill:'#62596e','font-size':9},v.day.slice(8,10)+'/'+v.day.slice(5,7));});
- trendBody.append(svg,el('p',shared?'Histórico das vistorias atualmente ativas da equipe · revisões reais.':'Medições deste aparelho · histórico da equipe ainda não confirmado.'));if(shared&&source.some(v=>v.missing))trendBody.append(el('p','Dias com revisões indisponíveis não têm percentual calculado.'));
+ trendBody.append(svg,el('p',shared?'Histórico das vistorias atualmente ativas da equipe · revisões reais.':'Medições deste aparelho · histórico da equipe ainda não confirmado.'));
+ if(shared&&source.some(v=>v.missing))trendBody.append(el('p','Dias com revisões indisponíveis não têm percentual calculado.'));
+ if(trendLoading)trendBody.append(el('p','Consultando revisões da equipe…'));
+ if(trendFailure)trendBody.append(el('p',trendFailure));
+ if(!shared||trendFailure){const retry=el('button',trendLoading?'Consultando histórico…':'Atualizar histórico da equipe');retry.type='button';retry.className='secondary';retry.disabled=trendLoading;retry.onclick=()=>{trendRequested=0;updateTrend(rows());};trendBody.append(retry);}
 }
 function updateRecent(){
  recentBody.replaceChildren();
@@ -88,7 +95,8 @@ function update(){
  const meter=el('progress');meter.max=Math.max(1,data.length);meter.value=done;meter.setAttribute('aria-label','Índice de conclusão');completion.append(meter);completion.classList.add('home-sr-only');summary.append(completion);
  updateTrend(data);updateRecent();
 }
-setInterval(()=>{if(document.visibilityState==='visible'&&!home.hidden)updateTrend(rows());},60000);window.addEventListener('online',()=>{trendRequested=0;updateTrend(rows());});
+document.addEventListener('vistoria-google-status',()=>{if(!home.hidden)updateTrend(rows());});
+setInterval(()=>{if(document.visibilityState==='visible'&&!home.hidden)updateTrend(rows());},15000);window.addEventListener('online',()=>{trendRequested=0;updateTrend(rows());});
 filter.onchange=update;for(const event of ['vistoria-saved','vistoria-history-refreshed','vistoria-dirty'])document.addEventListener(event,update);new MutationObserver(update).observe(document.getElementById('historyList'),{childList:true});new MutationObserver(update).observe(document.getElementById('entries'),{childList:true});update();
 const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 csv.onclick=()=>{const table=[['OS / referência','Data','TAG','Área da vistoria','Localização do ponto','Equipamento','Prioridade','Situação','Responsável','Prazo','Condição','Ação'],...rows().map(({p,m,area})=>[p.pointWorkOrder||m.workOrder||m.number,m.date,p.tag,area,p.area,p.equipment,p.priority,p.status,p.owner,p.deadline,p.problem,p.action])];download(new Blob(['\ufeff'+table.map(row=>row.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'Indicadores-vistoria-'+today()+'.csv')};

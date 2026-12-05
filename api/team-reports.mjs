@@ -89,7 +89,10 @@ async function buildTeamTrend(){
  const plans=trendDayPlans(index,audit,days),ids=[...new Set(plans.flatMap(p=>p.entries).filter(Boolean))];
  if(ids.length>200)throw Error('Histórico excede limite de versões');
  const counts=new Map();let cursor=0;
- await Promise.all(Array.from({length:Math.min(10,ids.length)},async()=>{while(cursor<ids.length){const id=ids[cursor++];try{let c=trendRevisionCache.get(id);if(!c){c=trendReportCounts(await readPrivateReport(id,{withPhotos:false}));trendRevisionCache.set(id,c);if(trendRevisionCache.size>1000)trendRevisionCache.delete(trendRevisionCache.keys().next().value);}counts.set(id,c);}catch{}}}));
+ const load=async id=>{try{let c=trendRevisionCache.get(id);if(!c){c=trendReportCounts(await readPrivateReport(id,{withPhotos:false}));trendRevisionCache.set(id,c);if(trendRevisionCache.size>1000)trendRevisionCache.delete(trendRevisionCache.keys().next().value);}counts.set(id,c);}catch(e){console.warn('[trend] revisão indisponível',String(e?.message||'Falha de leitura').slice(0,100));}};
+ // Establish the central Drive token before concurrent downloads to avoid parallel refreshes.
+ if(ids.length){await load(ids[0]);cursor=1;}
+ await Promise.all(Array.from({length:Math.min(8,ids.length)},async()=>{while(cursor<ids.length)await load(ids[cursor++]);}));
  return {days:plans.map(p=>trendAggregate(p,counts)),scope:'active-team-reports',generated_at:new Date().toISOString()};
 }
 async function teamTrend(){
@@ -103,7 +106,7 @@ export default async function handler(req,res){
  try{
  const m=await approvedMember(req);
  if(!m)return reply(403,{error:'Acesso não aprovado'});
- if(req.method==='GET'&&req.query?.trend==='1')return reply(200,await teamTrend());
+ if(req.method==='GET'&&req.query?.trend==='1'){try{const data=await teamTrend();console.info('[trend] consulta concluída',data.days.map(d=>({day:d.day,reports:d.reports,missing:d.missing})));return reply(200,data);}catch(e){console.warn('[trend] consulta falhou',String(e?.message||'Falha histórica').slice(0,160));return reply(503,{error:'Histórico temporariamente indisponível'});}}
  if(req.method==='POST'&&req.body?.action==='admin-purge-trash'){const result=await adminPurgeSelection(m,req.body);return reply(result.status,result.body);}
  const id=String(req.query?.id||req.body?.id||'');
  const valid=/^[a-zA-Z0-9_-]{1,100}$/.test(id);
