@@ -886,7 +886,9 @@ test('cabeçalho e navegação mantêm o tema roxo em todas as abas',()=>{
  assert.match(html,/<body><header>/);
  assert.match(src,/header\.after\(nav\)/);
  assert.match(css,/body>header\{background:linear-gradient\(115deg,#251043/);
- assert.match(css,/body>header h1,body>header \.brand small\{color:#fff\}/);
+ assert.match(css,/body>header \.brand h1,body>header \.brand small\{color:#fff\}/);
+ assert.match(html,/header \.brand h1\{color:#fff\}/);
+ assert.doesNotMatch(html,/header \.brand h1\{color:#073955\}/);
  assert.match(css,/body>\.app-nav\{background:linear-gradient\(120deg,#251043/);
  assert.match(css,/body>\.app-nav button\.active\{color:#fff/);
  assert.doesNotMatch(css,/body:has\(#view-home:not\(\[hidden\]\)\)\s+(?:header|\.app-nav)/);
