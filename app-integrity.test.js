@@ -880,3 +880,14 @@ test('evolução usa revisões reais, área histórica e não calcula dias incom
  assert.doesNotMatch(ui,/series\.length<2/);
  assert.match(src,/if\(!m\)return reply\(403/);
 });
+
+test('cabeçalho e navegação mantêm o tema roxo em todas as abas',()=>{
+ const css=readFileSync('layout.css','utf8'),html=readFileSync('index.html','utf8'),src=readFileSync('layout.js','utf8');
+ assert.match(html,/<body><header>/);
+ assert.match(src,/header\.after\(nav\)/);
+ assert.match(css,/body>header\{background:linear-gradient\(115deg,#251043/);
+ assert.match(css,/body>header h1,body>header \.brand small\{color:#fff\}/);
+ assert.match(css,/body>\.app-nav\{background:linear-gradient\(120deg,#251043/);
+ assert.match(css,/body>\.app-nav button\.active\{color:#fff/);
+ assert.doesNotMatch(css,/body:has\(#view-home:not\(\[hidden\]\)\)\s+(?:header|\.app-nav)/);
+});
