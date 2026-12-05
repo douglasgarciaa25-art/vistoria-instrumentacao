@@ -830,3 +830,13 @@ test('cabeçalho de apontamento usa HH da planilha sem inventar valores individu
  assert.match(source,/\$\('wdDay'\)\.value=b\.dataset\.wdHeaderDay;renderDirectRows\(\)/);
  assert.match(source,/directForm\(x,false\)/);
 });
+
+test('visual dos indicadores mantém controles e cálculo reais',()=>{
+ const src=readFileSync('management-tools.js','utf8'),css=readFileSync('layout.css','utf8');
+ assert.match(src,/indicatorIcon\(tone\)/);
+ assert.match(src,/csv\.onclick=/);
+ assert.match(src,/filter\.onchange=update/);
+ assert.match(src,/const data=rows\(\)/);
+ assert.match(css,/#view-home \.maintenance-indicators \.indicator-export/);
+ assert.match(css,/@media\(max-width:370px\)/);
+});
