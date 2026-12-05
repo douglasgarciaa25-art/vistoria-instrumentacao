@@ -842,3 +842,12 @@ test('visual dos indicadores mantém controles e cálculo reais',()=>{
  assert.match(css,/#view-home \.maintenance-indicators \.indicator-export/);
  assert.match(css,/@media\(max-width:370px\)/);
 });
+
+test('evolução mostra somente medições válidas registradas, sem inventar histórico',()=>{
+ const src=readFileSync('management-tools.js','utf8');
+ const series=new Function(src.slice(src.indexOf('function indicatorTrendSeries('),src.indexOf('function indicatorRecentRows('))+';return indicatorTrendSeries;')();
+ assert.deepEqual(series([], '2026-12-05',81),[{day:'2026-12-05',rate:81}]);
+ assert.deepEqual(series([{day:'2026-12-04',rate:70},{day:'2026-12-05',rate:80},{day:'2026-12-06',rate:90},{day:'bad',rate:0}], '2026-12-05',81),[{day:'2026-12-04',rate:70},{day:'2026-12-05',rate:81}]);
+ assert.deepEqual(series([], '2026-12-05',null),[]);
+ assert.match(src,/indicatorRecentRows\(historyItems,filter\.value\)/);
+});

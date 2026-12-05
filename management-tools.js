@@ -11,10 +11,12 @@ const panel=el('section');panel.className='card';const heading=el('h2');heading.
 panel.classList.add('maintenance-indicators');
 panel.append(el('p','Pontos registrados neste aparelho, incluindo vistorias recebidas pela sincronização.'));
 const holder=el('label');holder.className='indicator-area';const areaLabel=el('span');areaLabel.className='indicator-area-label';areaLabel.append(indicatorIcon('area'),el('span','Área da vistoria'));holder.append(areaLabel);
-const filter=el('select');filter.setAttribute('aria-label','Área dos indicadores');holder.append(filter);panel.append(holder);
+const filter=el('select');filter.setAttribute('aria-label','Área dos indicadores');holder.append(filter);
 const summary=el('div');summary.className='indicator-grid home-indicator-summary';summary.setAttribute('aria-live','polite');panel.append(summary);
-const csv=el('button');csv.type='button';csv.className='indicator-export';csv.append(indicatorIcon('download'),el('span','Exportar indicadores para Excel (CSV)'));panel.append(csv);
-const anchor=home.querySelector('.home-metrics-disclosure')||home.querySelector('.metrics');anchor.after(panel);
+const csv=el('button');csv.type='button';csv.className='indicator-export';csv.append(indicatorIcon('download'),el('span','Exportar indicadores para Excel (CSV)'));const controls=el('div');controls.className='indicator-controls';controls.append(holder,csv);panel.append(controls);
+const trend=el('section');trend.className='card indicator-trend';const trendHeading=el('h2');trendHeading.append(indicatorIcon('chart'),el('span','Evolução da conclusão'));trend.append(trendHeading);const trendBody=el('div');trend.append(trendBody);
+const recent=el('section');recent.className='card indicator-recent';const recentHeading=el('div');recentHeading.className='indicator-recent-heading';const recentTitle=el('h2','Últimas vistorias');const all=el('button','Ver todas →');all.type='button';all.className='secondary';all.onclick=()=>{document.getElementById('historyPanel')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});};recentHeading.append(recentTitle,all);recent.append(recentHeading);const recentBody=el('div');recent.append(recentBody);
+const anchor=home.querySelector('.home-metrics-disclosure')||home.querySelector('.metrics');anchor.after(panel,trend);document.getElementById('historyPanel').before(recent);
 function indicatorRows(){return window.VistoriaAllReportRows().map(({r:p,doc})=>({p,m:doc.meta,area:vistoriaReportArea(doc)}))}
 function indicatorFilter(data,area){
  const key=v=>String(v||'').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR');
@@ -22,6 +24,40 @@ function indicatorFilter(data,area){
 }
 function rows(){return indicatorFilter(indicatorRows(),filter.value)}
 function homeIndicatorStats(data){const total=data.length,done=data.filter(x=>['Corrigido','Sem pendência'].includes(x.p.status)).length;return {total,done,rate:total?Math.round(100*done/total):null};}
+// A evolução usa somente medições efetivamente registradas neste aparelho; não reconstrói o passado.
+function indicatorTrendSeries(saved,day,rate){
+ const valid=Array.isArray(saved)?saved.filter(v=>v&&typeof v.day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v.day)&&v.day<=day&&Number.isInteger(v.rate)&&v.rate>=0&&v.rate<=100):[];
+ const byDay=new Map(valid.map(v=>[v.day,v.rate]));if(Number.isInteger(rate)&&rate>=0&&rate<=100)byDay.set(day,rate);
+ return [...byDay].sort(([a],[b])=>a.localeCompare(b)).slice(-7).map(([day,rate])=>({day,rate}));
+}
+function indicatorRecentRows(saved,area){
+ return (saved||[]).filter(row=>row?.document?.records?.length&&(!area||vistoriaAreaKey(vistoriaReportArea(row.document))===area)).slice().sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||''))).slice(0,3);
+}
+function updateTrend(data){
+ const rate=homeIndicatorStats(data).rate;let saved={};const key='vistoria-indicator-trend-v1';
+ try{const raw=JSON.parse(localStorage.getItem(key)||'{}');if(raw&&typeof raw==='object'&&!Array.isArray(raw))saved=raw;}catch{}
+ const scope='area:'+filter.value,series=indicatorTrendSeries(saved[scope],today(),rate);
+ try{saved[scope]=series;const keys=Object.keys(saved);for(const k of keys.slice(0,Math.max(0,keys.length-80)))delete saved[k];localStorage.setItem(key,JSON.stringify(saved));}catch{}
+ trendBody.replaceChildren();
+ if(rate===null){trendBody.append(el('p','Sem pontos registrados nesta área.'));return;}
+ if(series.length<2){const label=el('strong',rate+'%');label.className='indicator-trend-current';trendBody.append(label,el('p','Primeira medição registrada. A evolução será exibida conforme houver novos dias de acompanhamento.'));return;}
+ const ns='http://www.w3.org/2000/svg';const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 320 115');svg.setAttribute('role','img');svg.setAttribute('aria-label','Evolução da conclusão: '+series.map(v=>v.day+' '+v.rate+'%').join(', '));
+ const add=(tag,attrs,label)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(label)n.textContent=label;svg.append(n);return n;};
+ const x=i=>30+282*i/(series.length-1),y=v=>94-v*.8;
+ for(const value of [0,50,100]){add('line',{x1:30,x2:312,y1:y(value),y2:y(value),stroke:'#e3e1e9'});add('text',{x:0,y:y(value)+3,fill:'#746c80','font-size':9},value+'%');}
+ const pts=series.map((v,i)=>x(i)+','+y(v.rate));add('polygon',{points:'30,94 '+pts.join(' ')+' 312,94',fill:'#dff2e5'});add('polyline',{points:pts.join(' '),fill:'none',stroke:'#168548','stroke-width':2.5,'stroke-linejoin':'round'});
+ series.forEach((v,i)=>{add('circle',{cx:x(i),cy:y(v.rate),r:3,fill:'#fff',stroke:'#168548','stroke-width':2});add('text',{x:x(i),y:109,'text-anchor':i===0?'start':i===series.length-1?'end':'middle',fill:'#62596e','font-size':9},v.day.slice(8,10)+'/'+v.day.slice(5,7));});
+ trendBody.append(svg,el('p','Últimas medições diárias disponíveis neste aparelho.'));
+}
+function updateRecent(){
+ recentBody.replaceChildren();
+ for(const row of indicatorRecentRows(historyItems,filter.value)){
+  const doc=row.document,points=doc.records,stat=vistoriaReportStatus(doc);const item=el('div');item.className='indicator-recent-row';
+  const main=el('div');main.className='indicator-recent-meta';main.append(el('strong',points[0]?.tag||doc.meta?.number||doc.meta?.title||'Vistoria'),el('small',[vistoriaReportArea(doc)||'Área não informada',doc.meta?.date||''].filter(Boolean).join(' · ')));
+  const badge=el('span',stat.label);badge.className='indicator-recent-status';badge.dataset.kind=stat.kind;item.append(indicatorIcon('total'),main,badge);recentBody.append(item);
+ }
+ if(!recentBody.childElementCount)recentBody.append(el('p','Nenhuma vistoria registrada nesta área.'));
+}
 function update(){
  const old=filter.value;
  const catalog=[...vistoriaAreaCatalog(),...indicatorRows().map(row=>row.area)];
@@ -33,12 +69,13 @@ function update(){
  }
  const data=rows();summary.replaceChildren();csv.disabled=!data.length;
  const {total,done,rate}=homeIndicatorStats(data);
- const ring=el('div');ring.className='home-conclusion-ring';ring.style.setProperty('--completion',(rate??0)+'%');ring.setAttribute('role','img');ring.setAttribute('aria-label',rate===null?'Sem pontos registrados':'Conclusão: '+rate+'%');const inner=el('div');inner.append(el('strong',rate===null?'—':rate+'%'),el('small','Conclusão'));ring.append(inner);summary.append(ring);
+ const ring=el('div');ring.className='home-conclusion-ring';ring.style.setProperty('--completion',(rate??0)+'%');ring.setAttribute('role','img');ring.setAttribute('aria-label',rate===null?'Sem pontos registrados':'Conclusão: '+rate+'%');const inner=el('div');inner.append(indicatorIcon('done'),el('strong',rate===null?'—':rate+'%'),el('small','Conclusão'));ring.append(inner);summary.append(ring);
  for(const [label,count,tone] of [['Total de pontos',data.length,'total'],['Pendentes',data.filter(x=>x.p.status==='Pendente').length,'pending'],['Em acompanhamento',data.filter(x=>x.p.status==='Em acompanhamento').length,'progress'],['Finalizados',done,'done'],['Alta ou crítica em aberto',data.filter(x=>!['Corrigido','Sem pendência'].includes(x.p.status)&&/alta|crítica/i.test(x.p.priority)).length,'critical']]){
   const card=el('div');card.className='indicator-stat';card.dataset.tone=tone;const caption=el('span',label);caption.className='indicator-caption';card.append(indicatorIcon(tone),caption,el('strong',String(count)));summary.append(card);
  }
  const completion=el('div');completion.className='indicator-completion';completion.append(el('span','Índice de conclusão'),el('strong',data.length?(100*done/data.length).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':'—'));
  const meter=el('progress');meter.max=Math.max(1,data.length);meter.value=done;meter.setAttribute('aria-label','Índice de conclusão');completion.append(meter);completion.classList.add('home-sr-only');summary.append(completion);
+ updateTrend(data);updateRecent();
 }
 filter.onchange=update;for(const event of ['vistoria-saved','vistoria-history-refreshed','vistoria-dirty'])document.addEventListener(event,update);new MutationObserver(update).observe(document.getElementById('historyList'),{childList:true});new MutationObserver(update).observe(document.getElementById('entries'),{childList:true});update();
 const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
