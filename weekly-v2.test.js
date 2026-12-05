@@ -650,3 +650,48 @@ test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confi
  }
  const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/action:'direct-manager-pdf'/);assert.match(ui,/downloadManagerPdf\(unit,fresh.manager/);
 });
+
+test('fila offline mantém lançamentos isolados por conta e por semana e os reenvia com o mesmo identificador',async()=>{
+ const store=new Map(),cl=x=>x===undefined?undefined:structuredClone(x);
+ let version=0;
+ function transaction(){
+  let pending=0,aborted=false,closed=false;
+  const t={error:null,oncomplete:null,onerror:null,onabort:null,abort(){aborted=true;queueMicrotask(()=>t.onabort?.());}};
+  const finish=()=>{if(!pending&&!closed&&!aborted){closed=true;queueMicrotask(()=>t.oncomplete?.());}};
+  const request=operation=>{const q={result:null,onsuccess:null};pending++;queueMicrotask(()=>{if(!aborted){try{q.result=cl(operation());q.onsuccess?.();}catch(e){t.error=e;t.onerror?.();}}pending--;finish();});return q;};
+  t.objectStore=name=>{const m=store.get(name);return {get:k=>request(()=>m.get(k)),getAll:()=>request(()=>[...m.values()]),put:v=>request(()=>m.set(v.key,cl(v))&&v.key),delete:k=>request(()=>m.delete(k))};};
+  t.finish=finish;return t;
+ }
+ const db={objectStoreNames:{contains:name=>store.has(name)},createObjectStore:name=>store.set(name,new Map()),transaction,close(){}};
+ const indexedDB={open(name,v){assert.equal(name,'vistoria-weekly-offline-v1');const q={result:db,onsuccess:null,onupgradeneeded:null};queueMicrotask(()=>{if(v>version){version=v;q.onupgradeneeded?.();}q.onsuccess?.();});return q;}};
+ const crypto={randomUUID:()=>globalThis.crypto.randomUUID()};
+ function boot(online){const navigator={onLine:online};const ctx={indexedDB,structuredClone,crypto,navigator,VistoriaWeeklyCore:C};vm.runInNewContext(readFileSync('weekly-offline.js','utf8'),ctx);return {O:ctx.VistoriaWeeklyOffline,navigator};}
+ let {O,navigator}=boot(false);
+ const subject='conta-1',another='conta-2',row={os:'101',tag:'TAG',description:'Teste',day:'SEGUNDA'},id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',body={id,action:'direct-log',unit:'BV',planned:true,row_key:C.directRowKey(row),technician:'Teste',signature:'sig',start:'07:00',end:'08:00'};
+ const data={member:{subject},direct:{current_week:w,groups:[]}};
+ await O.saveSnapshot(subject,w,data);assert.equal((await O.snapshot(subject,w)).data.member.subject,subject);assert.equal(await O.snapshot(another,w),null);assert.equal(await O.snapshot(subject,'2026-12-07'),null);
+ await O.enqueue(subject,w,body,row);
+ await assert.rejects(O.enqueue(subject,w,{...body,id:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb'},row),/alteração local pendente/);
+ await O.enqueue(another,w,body,row);
+ assert.equal((await O.list(subject)).length,1);assert.equal((await O.list(another)).length,1);
+ ({O,navigator}=boot(false)); // Fecha e reabre o aplicativo com o mesmo IndexedDB.
+ assert.equal((await O.list(subject))[0].id,id);assert.equal((await O.run(subject,()=>assert.fail('sem rede'))).pending,0);
+ navigator.onLine=true;let calls=0;
+ const request=async(method,week,b)=>{assert.equal(method,'POST');assert.equal(week,w);assert.equal(b.id,id);assert.equal(b.offline_subject,subject);assert.ok(b.offline_recorded_at);calls++;if(calls===1)throw TypeError('rede interrompida');return {state:'pending'};};
+ await O.run(subject,request);assert.equal((await O.list(subject))[0].state,'pending');
+ await O.run(subject,request);assert.equal(calls,2);assert.equal((await O.list(subject)).length,0);assert.equal((await O.list(another)).length,1);
+ await O.enqueue(subject,w,{...body,id:'cccccccc-cccc-4ccc-cccc-cccccccccccc'},row);
+ await O.run(subject,async()=>{throw Object.assign(Error('Os horários anteriores mudaram.'),{status:409});});assert.equal((await O.list(subject))[0].state,'conflict');
+ await O.run(subject,()=>assert.fail('conflito não pode ser reenviado sozinho'));
+});
+test('servidor recusa replay de apontamento pertencente a outra conta antes de acessar a planilha',async()=>{
+ const handler=makeHandler({auth:async()=>tech,db:async()=>assert.fail('não pode acessar banco ou planilha')});
+ const r=await invoke(handler,'POST',{week:w,action:'direct-log',offline_subject:'outra-conta'});
+ assert.equal(r.status,403);
+});
+test('offline preserva fluxo de horas, não execução e remanejamento com confirmação da planilha',()=>{
+ const ui=readFileSync('weekly-v2-ui.js','utf8'),off=readFileSync('weekly-offline.js','utf8'),sw=readFileSync('sw.js','utf8'),api=readFileSync('api/weekly-v2.mjs','utf8');
+ for(const src of [ui,off,sw])assert.doesNotThrow(()=>new vm.Script(src));
+ assert.match(ui,/await O\.enqueue\(subject,w,b,row/);assert.match(ui,/sendOrQueue\(\{action:'direct-not-executed'/);assert.match(ui,/sendOrQueue\(\{action:'direct-move-day'/);assert.match(ui,/sendOrQueue\(b,target\)/);assert.match(ui,/loadWeeklySnapshot\(current\)/);
+ assert.match(off,/rebaseDirectSubmission/);assert.match(off,/offline_subject:subject/);assert.match(sw,/vistoria-weekly-offline/);assert.match(api,/offline_subject!==member\.google_subject/);
+});
