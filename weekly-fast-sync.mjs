@@ -337,7 +337,7 @@ export function mergeWeeklyJustification(existing,key,line){
  if(out.length>45000)throw Error('Quadro de justificativas cheio. Nenhuma alteração efetuada.');
  return out;
 }
-export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,technician,registeredBy,reason,varianceOnly=false,expectedPlanned,expectedActual},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
+export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,technician,registeredBy,reason,varianceOnly=false,expectedPlanned,expectedActual,offlinePreviousLine},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
  const clean=v=>String(v??'').trim().replace(/[\r\n\t]+/g,' ');
  const why=clean(reason);
  if(!why||why.length>1000||!actor||!['BV','DW'].includes(unit)||!rowKey||!signature)throw Error('Informe uma justificativa válida (até 1000 caracteres).');
@@ -392,7 +392,12 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
   if(varianceOnly&&(!variance||variance.state==='match'||variance.planned!==expectedPlanned||variance.actual!==expectedActual))throw Error('Horas alteradas ou sem diferença. Atualize a lista antes de justificar.');
   const t=target[0],key=createHash('sha256').update(JSON.stringify([week,t.os,t.tag,t.day,t.description,...(varianceOnly?['difference-hh']:[])])).digest('hex').slice(0,24);
   const line=varianceOnly?C.differenceJustificationPrefix(week,t,variance)+'Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why:'Semana '+week+' | OS '+clean(t.os)+' | '+clean(t.tag)+' | '+clean(t.day)+' | Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why;
-  const next=mergeWeeklyJustification(raw(first.cell).stringValue||'',key,line);
+  const existingText=raw(first.cell).stringValue||'';
+  if(offlinePreviousLine!==undefined){
+   const marker='[VT '+key+'] ',previous=String(existingText).split('\n').filter(v=>v.startsWith(marker)).map(v=>v.slice(marker.length));
+   if(previous.length>1||((previous[0]||'')!==offlinePreviousLine&&(previous[0]||'')!==line))throw Error('Justificativa alterada por outro técnico. Confira antes de reenviar.');
+  }
+  const next=mergeWeeklyJustification(existingText,key,line);
   const current=await read();check(current);
   if(JSON.stringify(current.entry.map(raw))!==JSON.stringify(first.entry.map(raw))||JSON.stringify(raw(current.cell))!==JSON.stringify(raw(first.cell)))throw Error('Planilha modificada durante a conferência. Tente novamente.');
   const write=(r,c,value)=>({updateCells:{range:{sheetId:id,startRowIndex:r,endRowIndex:r+1,startColumnIndex:c,endColumnIndex:c+1},rows:[{values:[{userEnteredValue:{stringValue:value}}]}],fields:'userEnteredValue'}});
