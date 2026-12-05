@@ -910,3 +910,21 @@ test('histórico da equipe é consultado após conexão sem depender de syncTeam
  assert.match(api,/if\(!m\)return reply\(403/);
  assert.match(api,/await load\(ids\[0\]\)/);
 });
+
+test('últimas vistorias abre a revisão salva pelo identificador, independente dos filtros',async()=>{
+ const ui=readFileSync('management-tools.js','utf8'),history=readFileSync('history.js','utf8'),css=readFileSync('layout.css','utf8');
+ assert.match(ui,/const item=el\('button'\);item\.type='button';item\.className='indicator-recent-row'/);
+ assert.match(ui,/item\.onclick=\(\)=>void openSavedReportReview\(row\.id\)/);
+ assert.match(ui,/item\.dataset\.reportId=row\.id/);
+ assert.match(history,/if\(button\)void openSavedReportReview\(button\.dataset\.reviewReport\)/);
+ assert.match(css,/\.indicator-recent-row:focus-visible/);
+ const events=[],row={id:'saved-1',document:{records:[{}]}};
+ const getOpen=new Function('guarded','persistCurrent','requestResult','db','reset','fill','document','CustomEvent','notify','events','row', 'let activeReportId=null;let records=[];'+history.slice(history.indexOf('function openSavedReportReview('),history.indexOf("$('historyList').addEventListener('click',e=>{",history.indexOf('function openSavedReportReview(')))+';return {openSavedReportReview,getActive:()=>activeReportId};');
+ const dbMock={transaction:()=>({objectStore:()=>({get:id=>{events.push('get:'+id);return id===row.id?row:null;}})})};
+ const opener=getOpen(async f=>f(),async()=>events.push('persist'),async v=>v,dbMock,()=>events.push('reset'),()=>events.push('fill'),{dispatchEvent:()=>events.push('event'),querySelector:()=>({click:()=>events.push('navigate')})},class {},()=>{},events,row);
+ await opener.openSavedReportReview(row.id);
+ assert.equal(opener.getActive(),row.id);
+ assert.deepEqual(events,['persist','get:saved-1','reset','fill','persist','event','navigate']);
+ await assert.rejects(()=>opener.openSavedReportReview('missing'),/não encontrada/);
+ assert.equal(opener.getActive(),row.id);
+});
