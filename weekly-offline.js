@@ -38,11 +38,11 @@ function reportPending(j){return {id:j.id,unit:j.body.unit,week:j.week,planned:j
 let running=false;
 async function run(subject,request){
  if(running||!validSubject(subject)||!root.navigator?.onLine)return {pending:0};
- running=true;notify();let count=0;
- try{for(const row of await list(subject)){
+ running=true;let count=0,announced=false;
+ try{const rows=await list(subject);if(!rows.some(j=>j.state==='pending'&&!(j.leaseUntil>Date.now())))return {pending:rows.filter(j=>j.state==='pending').length,processed:0};announced=true;notify();for(const row of rows){
   if(row.state!=='pending')continue;const job=await claim(row);if(!job)continue;
   try{
-   const b={...job.body,offline_subject:subject};
+   const b={...job.body,offline_subject:subject,offline_recorded_at:job.createdAt};
    let result;
    try{result=await request('POST',job.week,b);}
    catch(e){
@@ -58,13 +58,13 @@ async function run(subject,request){
    else await change(job,job.lease,null);
    count++;
   }catch(e){
-   const retry=temporary(e)||[401,403].includes(e.status);
+   const retry=temporary(e)||e.status===401||e.status===403&&/conta alterada|conta do apontamento|conta Google aprovada|sessão indisponível/i.test(e.message);
    await change(job,job.lease,{state:retry?'pending':'conflict',lease:null,leaseUntil:0,detail:String(e.message||'Não confirmado').slice(0,500)});
    if(retry)break;
   }
  }
  const pending=(await list(subject)).filter(j=>j.state==='pending').length;return {pending,processed:count};
- }finally{running=false;notify();}
+ }finally{running=false;if(announced)notify();}
 }
 async function background(){
  const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(20000)});
