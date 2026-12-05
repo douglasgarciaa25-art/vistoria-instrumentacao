@@ -422,20 +422,6 @@
   const request=++catalogRequest;catalogState='loading';refreshEquipmentChoice();
   try{const result=await window.exportEquipmentCatalog();if(request!==catalogRequest)return;routineCatalog=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));catalogState='ready';applyWeeklyRegisteredTag();refreshEquipmentChoice();}catch{if(request!==catalogRequest)return;catalogState='error';refreshEquipmentChoice();}
  }
- function applyWeeklyRegisteredTag(){
-  if(!routine||!weeklyCatalogTag||normalizeTag($('tag').value)!==weeklyCatalogTag)return;
-  const row=routineCatalog.find(r=>normalizeTag(r.tag)===weeklyCatalogTag);
-  if(!row){if(catalogState!=='ready')return;routineManual=true;showRoutineUI();return;}
-  weeklyCatalogTag='';
-  if(!$('area').value.trim())$('area').value=row.area||$('reportArea').value.trim();
-  if(!$('equipment').value.trim()&&row.equipment){
-   $('equipment').value=row.equipment;
-   if(!checklistValues().some(x=>x.value!=='Não verificado')&&profileSelect.value==='Geral'){
-    setRoutineProfile(inferRoutineProfile(row.equipment));drawRoutine();
-   }
-  }
-  routineManual=!$('area').value.trim();fillScaleFromTag();updateRoutineFields();showRoutineUI();save();
- }
  // Presentation only: the four original values, profile labels and persisted checklist remain unchanged.
  function routineVisualStats(values){
   const counts={'Conforme':0,'Não conforme':0,'Não se aplica':0,'Não verificado':0};
@@ -467,6 +453,20 @@
  }
  routineProgress.querySelector('[data-routine-all]').onclick=()=>{routineViewFilter='all';paintRoutineProgress();};
  routineProgress.querySelector('[data-routine-next]').onclick=()=>{const stats=routineVisualStats(routineValues());if(stats.next<0)return;routineViewFilter='all';paintRoutineProgress();const row=$('routineChecklist').querySelectorAll('.routine-check')[stats.next];row?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});row?.querySelector('input')?.focus({preventScroll:true});};
+ function applyWeeklyRegisteredTag(){
+  if(!routine||!weeklyCatalogTag||normalizeTag($('tag').value)!==weeklyCatalogTag)return;
+  const row=routineCatalog.find(r=>normalizeTag(r.tag)===weeklyCatalogTag);
+  if(!row){if(catalogState!=='ready')return;routineManual=true;showRoutineUI();return;}
+  weeklyCatalogTag='';
+  if(!$('area').value.trim())$('area').value=row.area||$('reportArea').value.trim();
+  if(!$('equipment').value.trim()&&row.equipment){
+   $('equipment').value=row.equipment;
+   if(!checklistValues().some(x=>x.value!=='Não verificado')&&profileSelect.value==='Geral'){
+    setRoutineProfile(inferRoutineProfile(row.equipment));drawRoutine();
+   }
+  }
+  routineManual=!$('area').value.trim();fillScaleFromTag();updateRoutineFields();showRoutineUI();save();
+ }
  function drawRoutine(){
   const values=routineValues();$('routineScaleFields').hidden=!profileSelect.value.startsWith('Balança')||access.value==='blocked';$('routineChecklist').hidden=access.value==='blocked';$('scaleConstants').hidden=profileSelect.value==='Balança estática';$('scaleStaticZero').hidden=profileSelect.value!=='Balança estática';
   const compact=!profileSelect.value.startsWith('Balança');
