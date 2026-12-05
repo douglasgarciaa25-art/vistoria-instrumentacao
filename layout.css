@@ -423,7 +423,7 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 
 /* Identidade visual global: cabeçalho e navegação em todas as abas; dashboard restrito ao Início. */
 body>header{background:linear-gradient(115deg,#251043,#54218a 72%,#321358);color:#fff}
-body>header h1,body>header .brand small{color:#fff}
+body>header .brand h1,body>header .brand small{color:#fff}
 body>header .brand>div{border-color:#ffffff45}
 body>header .brand>img{background:#fff;border-radius:8px;padding:4px}
 body>.app-nav{background:linear-gradient(120deg,#251043,#3b1467);border-color:#ffffff22}
