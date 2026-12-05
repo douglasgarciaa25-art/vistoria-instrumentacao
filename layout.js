@@ -54,8 +54,8 @@
  // Secondary report settings are kept accessible without crowding the first step.
  const settings=document.createElement('details');settings.className='advanced';settings.innerHTML='<summary>Revisão, aprovações e marca d’água <span>Opcional</span></summary><div class="fields"></div>';
  for(const id of ['revision','watermark','approver','approvalDate','homologator','homologDate','revisionNote'])settings.lastElementChild.append($(id).closest('label'));meta.append(settings);
- const filterGroup=$('filterArea').closest('.fields'),filters=document.createElement('details');filters.className='advanced filters';filters.innerHTML='<summary>Filtrar por área, prioridade e situação</summary>';filterGroup.before(filters);filters.append(filterGroup);filters.open=false;filters.id='historyFilters';
- history.querySelector('.step').textContent='HISTÓRICO';history.querySelector('h2').textContent='Áreas de manutenção';history.querySelector('p.muted').textContent='Abra uma área para consultar ou editar suas vistorias.';
+ const filterGroup=$('filterArea').closest('.fields'),filters=document.createElement('details');filters.className='advanced filters';filters.innerHTML='<summary>Filtros avançados · área e prioridade</summary>';filterGroup.before(filters);filters.append(filterGroup);filters.open=false;filters.id='historyFilters';$('filterStatus').closest('label').hidden=true;
+ history.querySelector('.step').textContent='HISTÓRICO';history.querySelector('h2').textContent='Áreas de manutenção';history.querySelector('p.muted').textContent='Abra uma área para consultar suas vistorias.';history.classList.add('history-field-compact');
  const searchLabel=$('historySearch').closest('label');searchLabel.firstChild.textContent='Buscar área, TAG, OS ou descrição';$('historySearch').placeholder='Buscar vistorias…';
  const quickFilters=document.createElement('div');quickFilters.className='home-situation-picker';
  const situationLabel=document.createElement('label');situationLabel.htmlFor='homeSituation';situationLabel.textContent='Situação';
@@ -64,7 +64,7 @@
   const option=document.createElement('option');option.value=value;option.textContent=label;situation.append(option);
  }
  // Keep any legacy advanced-only status representable without silently changing the filter.
- for(const value of ['Corrigido','Sem pendência']){const option=document.createElement('option');option.value=value;option.textContent=value;option.hidden=true;situation.append(option);}
+ for(const value of ['Corrigido','Sem pendência']){const option=document.createElement('option');option.value=value;option.textContent=value;situation.append(option);}
  quickFilters.append(situationLabel,situation);
  situation.addEventListener('change',()=>{vistoriaSetSituation(situation.value,situation);paintHomeFilters();});
  situation.addEventListener('vistoria-situation-refresh',paintHomeFilters);
@@ -74,9 +74,19 @@
  const homeAreaGroups=()=>Array.from($('historyList').querySelectorAll('details[data-area-group]'));
  function paintHomeAreas(){const groups=homeAreaGroups(),opened=groups.some(group=>group.open);collapse.querySelector('span').textContent=opened?'Recolher áreas':'Expandir áreas';collapse.disabled=groups.length===0;collapse.setAttribute('aria-expanded',String(opened));}
  collapse.onclick=()=>{const groups=homeAreaGroups(),close=groups.some(group=>group.open);for(const group of groups){group.open=!close;vistoriaAreaOpen.set(group.dataset.areaGroup,!close);}if(close){for(const group of $('historyList').querySelectorAll('details[data-tag-group]'))group.open=false;for(const key of vistoriaAreaOpen.keys())vistoriaAreaOpen.set(key,false);for(const key of vistoriaTagOpen.keys())vistoriaTagOpen.set(key,false);}paintHomeAreas();};
- areaControls.append(modeControl,collapse);searchLabel.after(quickFilters,areaControls);
+ areaControls.append(modeControl,collapse);searchLabel.after(quickFilters,areaControls,filters);
+ // Move the original action nodes, retaining IDs and existing handlers.
+ const originalActions=$('newReport').parentElement;
+ const documents=document.createElement('details');documents.className='history-documents';documents.id='historyDocuments';
+ const documentsTitle=document.createElement('summary');documentsTitle.textContent='Documentos e exportação';
+ const documentsActions=document.createElement('div');documentsActions.className='history-document-actions';documentsActions.id='historyDocumentActions';
+ documents.append(documentsTitle,documentsActions);filters.after(documents);
+ documentsActions.append($('pdfAll'),$('backupAll'));
+ $('newReport').hidden=true; // Quick action at the top continues to invoke this original control.
+ $('saveReport').hidden=true;originalActions.classList.add('history-save-actions');
+ documents.after(originalActions);
  const homeFilterStyle=document.createElement('style');homeFilterStyle.textContent='#view-home .home-situation-picker{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;margin:10px 0 6px}#view-home .home-situation-picker label{margin:0;font-size:13px;font-weight:600}#view-home .home-situation-picker select{width:100%;min-width:0;margin:0;min-height:44px;border-radius:10px;font-size:14px}#view-home .home-area-controls-compact{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 12px}#view-home .home-area-controls-compact button{display:flex;justify-content:center;align-items:center;gap:6px;border-radius:10px;min-height:44px;white-space:normal;line-height:1.2;padding:8px 4px}#view-home .home-area-controls-compact svg{width:17px;height:17px;flex:none}';document.head.append(homeFilterStyle);
- function paintHomeFilters(){const current=$('filterStatus').value;situation.value=current;for(const option of situation.options){if(['Corrigido','Sem pendência'].includes(option.value))option.hidden=option.value!==current;}const finalized=Array.from($('filterStatus').options).find(o=>o.value==='__finalized');if(finalized)situation.querySelector('option[value="__finalized"]').textContent=finalized.textContent;paintHomeAreas();}
+ function paintHomeFilters(){const current=$('filterStatus').value;situation.value=current;const finalized=Array.from($('filterStatus').options).find(o=>o.value==='__finalized');if(finalized)situation.querySelector('option[value="__finalized"]').textContent=finalized.textContent;paintHomeAreas();}
  $('filterStatus').addEventListener('input',paintHomeFilters);$('filterStatus').addEventListener('change',paintHomeFilters);$('historyList').addEventListener('toggle',paintHomeAreas,true);document.addEventListener('vistoria-history-refreshed',paintHomeFilters);new MutationObserver(paintHomeFilters).observe($('historyList'),{childList:true});
  // Default to Todas for first-time use only; preserve the technician's saved preference.
  try{if(localStorage.getItem(VISTORIA_SITUATION_KEY)===null&&localStorage.getItem('vistoria-show-finalizadas-v1')===null){vistoriaSaveSituation('__all');$('filterStatus').value='__all';}}catch{}
@@ -102,11 +112,12 @@
   return p?.editing!=null||meaningful||(!doc.records?.length&&!!(doc.meta?.workOrder||doc.meta?.objective||doc.meta?.conclusion||doc.meta?.number&&!/^RV-\d{4}-[A-F0-9]+$/i.test(doc.meta.number)));
  }
  function updateHomeDraft(){
-  const button=$('continueReport');if(!historyReady||!activeReportId){button.hidden=true;return;}
+  const button=$('continueReport'),saveButton=$('saveReport');if(!historyReady||!activeReportId){button.hidden=true;saveButton.hidden=true;return;}
   const doc=data(),row=historyItems.find(r=>r.id===activeReportId);
   const stamp=Date.parse(row?.updated||'');
   const expired=row&&vistoriaLocalDraft(row)&&!saveTimer&&Number.isFinite(stamp)&&Date.now()-stamp>=24*60*60*1000;
   button.hidden=!!expired||!homeDraftEligible(doc);
+  saveButton.hidden=!!expired||!!doc.meta?.finalizedAt||!(homeDraftEligible(doc)||doc.records?.length);
   if(!button.hidden)$('homeDraftLabel').textContent='Rascunho disponível · '+(vistoriaReportArea(doc)||doc.pending?.fields?.area||'Sem área definida');
  }
  $('quickNew').onclick=()=>{if(!historyReady||busy||historyBusy)return notify('Aguarde o carregamento dos formulários.');show('editor',true);$('newReport').click()};

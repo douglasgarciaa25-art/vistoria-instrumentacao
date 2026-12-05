@@ -465,3 +465,31 @@ body:has(#view-home:not([hidden])) .app-nav button.active{color:#fff;background:
 #view-home .action-plan>summary{color:#351463}
 @media(max-width:370px){#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:minmax(0,.86fr) repeat(2,minmax(0,1fr));gap:5px}#view-home .maintenance-indicators .indicator-stat:not([data-tone="critical"]){padding:6px;min-height:70px}#view-home .maintenance-indicators .indicator-stat .indicator-caption{font-size:10px;overflow-wrap:normal}#view-home .maintenance-indicators .home-conclusion-ring small{font-size:9px}#view-home .maintenance-indicators .indicator-controls{grid-template-columns:1fr}#view-home .maintenance-indicators .indicator-export{font-size:12px}}
 @media(min-width:760px){#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:minmax(145px,1.2fr) repeat(4,minmax(0,1fr));gap:12px}#view-home .maintenance-indicators .home-conclusion-ring{grid-row:1/span 2;max-width:160px}#view-home .maintenance-indicators .indicator-stat[data-tone="critical"]{grid-column:2/-1}#view-home .maintenance-indicators .indicator-stat:not([data-tone="critical"]){min-height:96px;padding:12px}#view-home .maintenance-indicators .indicator-stat .indicator-caption{font-size:13px}}
+
+/* Histórico de campo: somente a seção Áreas de manutenção. */
+#view-home #historyPanel.history-field-compact{padding:14px;border-radius:16px;border-color:#e3dced;box-shadow:0 4px 14px #3514630c}
+#historyPanel.history-field-compact>.step{font-size:10px;margin-bottom:4px;letter-spacing:1.5px}
+#historyPanel.history-field-compact>h2{font-size:clamp(20px,5.4vw,25px);color:#351463;margin:0 0 4px;line-height:1.25}
+#historyPanel.history-field-compact>p.muted{font-size:12px;line-height:1.4;margin:0 0 12px}
+#historyPanel.history-field-compact>label:has(#historySearch){display:block;margin:0 0 8px!important;font-size:12px;color:#514461}
+#historyPanel.history-field-compact #historySearch{width:100%;min-height:44px;border:1px solid #dcd2e9;border-radius:11px;background:#fcfaff;padding:9px 12px;font-size:15px;margin-top:5px}
+#historyPanel.history-field-compact .home-situation-picker{margin:8px 0}
+#historyPanel.history-field-compact .home-area-controls-compact{margin:8px 0 10px;gap:8px}
+#historyPanel.history-field-compact .home-area-controls-compact button{min-height:44px;background:#f2edf8;color:#49306a;font-size:12px}
+#historyPanel.history-field-compact #historyFilters,#historyPanel.history-field-compact .history-documents{margin:8px 0;padding:0;background:#faf8fd;border:1px solid #e5dced;border-radius:11px}
+#historyPanel.history-field-compact #historyFilters>summary,#historyPanel.history-field-compact .history-documents>summary{cursor:pointer;min-height:44px;padding:12px;line-height:1.35;color:#432765;font-size:13px;font-weight:700;margin:0}
+#historyPanel.history-field-compact #historyFilters>.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0!important;padding:0 12px 12px}
+#historyPanel.history-field-compact .history-document-actions{display:grid;grid-template-columns:1fr;gap:7px;padding:0 10px 10px}
+#historyPanel.history-field-compact .history-document-actions button,#historyPanel.history-field-compact .history-document-actions .filebtn{width:100%;min-height:44px;border-radius:9px;padding:9px;font-size:12px;text-align:center;background:#eee8f6;color:#432765;margin:0}
+#historyPanel.history-field-compact .history-import-help{font-size:12px;color:#6b5c7d}
+#historyPanel.history-field-compact .history-import-help summary{cursor:pointer;padding:8px 4px;min-height:36px}
+#historyPanel.history-field-compact .history-import-help p{margin:4px 0;line-height:1.45}
+#historyPanel.history-field-compact>.history-save-actions{padding:0;border:0;margin:8px 0;display:grid;grid-template-columns:1fr}
+#historyPanel.history-field-compact>.history-save-actions:has(#saveReport[hidden]){display:none}
+#historyPanel.history-field-compact .vistoria-area-tools{margin:10px 0;gap:5px}
+#historyPanel.history-field-compact .vistoria-area-tools button{width:100%;min-height:44px;border-radius:10px;background:#351463;color:#fff;font-weight:700}
+#historyPanel.history-field-compact .vistoria-area-tools small{font-size:11px;line-height:1.4}
+#historyPanel.history-field-compact .selection-bar{padding:9px 0 4px;gap:6px}
+#historyPanel.history-field-compact .selection-bar .actions{gap:6px}
+#historyPanel.history-field-compact .selection-bar button{min-height:44px;padding:8px;font-size:11px}
+#historyPanel.history-field-compact #historyList{margin-top:10px}

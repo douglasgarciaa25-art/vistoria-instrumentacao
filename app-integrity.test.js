@@ -851,3 +851,18 @@ test('evolução mostra somente medições válidas registradas, sem inventar hi
  assert.deepEqual(series([], '2026-12-05',null),[]);
  assert.match(src,/indicatorRecentRows\(historyItems,filter\.value\)/);
 });
+
+test('histórico compacto mantém os comandos originais e unifica situação',()=>{
+ const src=readFileSync('layout.js','utf8'),pdf=readFileSync('pdf-import.js','utf8'),html=readFileSync('index.html','utf8');
+ assert.doesNotThrow(()=>new vm.Script(src));
+ assert.doesNotThrow(()=>new vm.Script(pdf));
+ assert.match(src,/documentsActions\.append\(\$\('pdfAll'\),\$\('backupAll'\)\)/);
+ assert.match(src,/\$\('newReport'\)\.hidden=true/);
+ assert.match(src,/\$\('newReport'\)\.click\(\)/);
+ assert.match(src,/\$\('filterStatus'\)\.closest\('label'\)\.hidden=true/);
+ assert.match(src,/vistoriaSetSituation\(situation\.value,situation\)/);
+ assert.match(src,/\$\('quickSave'\)\.onclick=\(\)=>\$\('saveReport'\)\.click\(\)/);
+ assert.match(pdf,/if\(documentHost\)documentHost\.append\(label\)/);
+ assert.match(pdf,/Como funciona a importação/);
+ assert.equal((html.match(/id="newReport"/g)||[]).length,1);
+});
