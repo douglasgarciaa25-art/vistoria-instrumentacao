@@ -11,6 +11,25 @@ export default async function handler(req,res){
    return reply(200,{...(reports.status==='fulfilled'?reports.value:{}),hours:hours.status==='fulfilled'?hours.value:{error:'Fila HH indisponível'}});
   }
   const m=await approvedMember(req);if(!m)return reply(403,{error:'Acesso não aprovado'});
+  // Authenticated notification history, independent of push permission.
+  if(req.query?.history==='1'){
+   const p_subject=m.google_subject;
+   if(req.method==='GET'){
+    const rows=[];for(let offset=0;;offset+=500){
+     const page=await teamDb('rpc/vistoria_notification_history?order=event_at.desc,event_id.asc&limit=500&offset='+offset,{method:'POST',body:JSON.stringify({p_subject})});
+     if(!Array.isArray(page))throw Error('Histórico inválido');
+     rows.push(...page);if(page.length<500)break;
+    }
+    return reply(200,{subject:p_subject,events:rows});
+   }
+   if(req.method==='POST'){
+    const ids=req.body?.ids;
+    if(!Array.isArray(ids)||ids.length<1||ids.length>500||ids.some(id=>typeof id!=='string'||!/^(report|hours):[A-Za-z0-9_-]{1,100}$/.test(id)))return reply(400,{error:'Notificações inválidas'});
+    await teamDb('rpc/vistoria_mark_notifications_read',{method:'POST',body:JSON.stringify({p_subject,p_ids:[...new Set(ids)]})});
+    return reply(200,{ok:true,subject:p_subject});
+   }
+   return reply(405,{error:'Método inválido'});
+  }
   const vapid=config();
   if(!vapid)return reply(503,{error:'Notificações em segundo plano ainda indisponíveis'});
   if(req.method==='GET')return reply(200,{publicKey:vapid.publicKey});
