@@ -89,9 +89,9 @@ function updateTrend(data){
 function updateRecent(){
  recentBody.replaceChildren();
  for(const row of indicatorRecentRows(historyItems,filter.value)){
-  const doc=row.document,points=doc.records,stat=vistoriaReportStatus(doc);const item=el('div');item.className='indicator-recent-row';
+  const doc=row.document,points=doc.records,stat=vistoriaReportStatus(doc);const item=el('button');item.type='button';item.className='indicator-recent-row';item.dataset.reportId=row.id;item.setAttribute('aria-label','Abrir vistoria '+(points[0]?.tag||doc.meta?.number||doc.meta?.title||row.id));item.onclick=()=>void openSavedReportReview(row.id);
   const main=el('div');main.className='indicator-recent-meta';main.append(el('strong',points[0]?.tag||doc.meta?.number||doc.meta?.title||'Vistoria'),el('small',[vistoriaReportArea(doc)||'Área não informada',doc.meta?.date||''].filter(Boolean).join(' · ')));
-  const badge=el('span',stat.label);badge.className='indicator-recent-status';badge.dataset.kind=stat.kind;item.append(indicatorIcon('total'),main,badge);recentBody.append(item);
+  const badge=el('span',stat.label);badge.className='indicator-recent-status';badge.dataset.kind=stat.kind;const arrow=el('span','›');arrow.className='indicator-recent-arrow';arrow.setAttribute('aria-hidden','true');item.append(indicatorIcon('total'),main,badge,arrow);recentBody.append(item);
  }
  if(!recentBody.childElementCount)recentBody.append(el('p','Nenhuma vistoria registrada nesta área.'));
 }
