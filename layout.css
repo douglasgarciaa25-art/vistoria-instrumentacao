@@ -344,3 +344,47 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #view-review .report-export-dock button:disabled{opacity:.5;cursor:not-allowed}
 @media(max-width:750px){#view-review .report-export-dock{top:auto;bottom:var(--report-nav-height,65px)}}
 @media print{#view-review .report-workspace-tabs,#view-review .report-inline-selection,#view-review .report-export-dock{display:none!important}}
+
+
+/* Central da nuvem: abas apenas de apresentação; controles e estados reais continuam ativos. */
+#view-cloud .cloud-workspace-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:12px 0;padding:5px;border:1px solid var(--line);border-radius:12px;background:#fff}
+#view-cloud .cloud-workspace-tabs button{min-height:46px;padding:7px 3px;font-size:12px;white-space:normal;background:#f5f1f8;color:#513b6a;border:0;box-shadow:none}
+#view-cloud .cloud-workspace-tabs button[aria-pressed="true"]{background:#351463;color:white}
+#view-cloud .cloud-dashboard [hidden]{display:none!important}
+#view-cloud[data-cloud-tab="sync"] .cloud-advanced-group,#view-cloud[data-cloud-tab="sync"] .cloud-admin-panel,#view-cloud[data-cloud-tab="sync"] .cloud-notice-details,#view-cloud[data-cloud-tab="sync"] .cloud-extras,#view-cloud[data-cloud-tab="sync"] #installPanel{display:none!important}
+#view-cloud[data-cloud-tab="sync"] .cloud-team-reports>:not(.cloud-queue-details){display:none!important}
+#view-cloud[data-cloud-tab="reports"] .cloud-workspace-diagnostics,#view-cloud[data-cloud-tab="reports"] .cloud-sync-summary,#view-cloud[data-cloud-tab="reports"] .cloud-local-queue,#view-cloud[data-cloud-tab="reports"] .cloud-advanced-group,#view-cloud[data-cloud-tab="reports"] .cloud-admin-panel,#view-cloud[data-cloud-tab="reports"] .cloud-notice-details,#view-cloud[data-cloud-tab="reports"] .cloud-recent-activity,#view-cloud[data-cloud-tab="reports"] .cloud-extras,#view-cloud[data-cloud-tab="reports"] #installPanel{display:none!important}
+#view-cloud[data-cloud-tab="reports"] .cloud-team-reports>.cloud-queue-details,#view-cloud[data-cloud-tab="reports"] .cloud-team-reports>.cloud-team-trash,#view-cloud[data-cloud-tab="reports"] .cloud-team-reports>.cloud-share-local{display:none!important}
+#view-cloud[data-cloud-tab="tools"] .cloud-workspace-diagnostics,#view-cloud[data-cloud-tab="tools"] .cloud-sync-summary,#view-cloud[data-cloud-tab="tools"] .cloud-local-queue,#view-cloud[data-cloud-tab="tools"] .cloud-recent-activity{display:none!important}
+#view-cloud[data-cloud-tab="tools"] .cloud-team-reports>:not(.cloud-team-trash):not(.cloud-share-local){display:none!important}
+#view-cloud[data-cloud-tab="sync"] .cloud-section-head #gdrive-team-local-sync,#view-cloud[data-cloud-tab="reports"] .cloud-section-head #gdrive-team-local-sync{display:none!important}
+#view-cloud .cloud-intro{background:#351463;color:#fff;border-radius:12px 12px 0 0;padding:14px;margin:0}
+#view-cloud .cloud-intro h3{color:#fff;margin:0;font-size:20px}
+#view-cloud .cloud-intro #cloud-connection-state{color:#ded2ed;font-size:12px}
+#view-cloud .cloud-intro #cloud-connection-state[data-state="connected"]{color:#c1dd99}
+#view-cloud .cloud-primary-actions{margin:0;padding:10px 12px;background:#351463;border-radius:0 0 12px 12px}
+#view-cloud #gdrive-now{width:100%;min-height:46px;background:#fff;color:#351463;border-color:#fff;font-weight:700}
+#view-cloud .cloud-overview-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#view-cloud .cloud-overview-metrics>div{min-width:0;border:1px solid #e4deeb;border-radius:9px;padding:10px;background:#faf8fc}
+#view-cloud .cloud-overview-metrics strong{display:block;font-size:15px;overflow-wrap:anywhere}
+#view-cloud #cloud-device-state[data-state="confirmed"],#view-cloud #cloud-conflict-count[data-state="clear"]{color:#216739}
+#view-cloud #cloud-device-state[data-state="pending"],#view-cloud #cloud-conflict-count[data-state="pending"]{color:#986118}
+#view-cloud #cloud-device-state[data-state="offline"],#view-cloud #cloud-conflict-count[data-state="unknown"]{color:#766d80}
+#view-cloud .cloud-member-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:5px;margin:8px 0}
+#view-cloud .cloud-member-metrics>div{display:grid;gap:3px;text-align:center;padding:8px 4px;background:#f2eff5;border:1px solid #e5dfec;border-radius:8px;color:#62576d}
+#view-cloud .cloud-member-metrics strong{font-size:19px}
+#view-cloud .cloud-member-metrics small{font-size:10px;line-height:1.2;overflow-wrap:anywhere}
+#view-cloud .cloud-member-metrics [data-state="confirmed"]{color:#216739;background:#edf6ef}
+#view-cloud .cloud-member-metrics [data-state="pending"]{color:#8c5717;background:#fff5e3}
+#view-cloud .cloud-member-filters{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+#view-cloud .cloud-member-filters button{min-height:40px;font-size:11px;padding:6px 8px}
+#view-cloud .cloud-member-filters button[aria-pressed="true"]{background:#351463;color:white;border-color:#351463}
+#view-cloud .cloud-attention{padding:12px;border:1px solid #ddbd7c;border-radius:10px;background:#fff8e7;margin:8px 0;color:#76501b}
+#view-cloud .cloud-attention p{font-size:12px;margin:5px 0}
+#view-cloud .cloud-attention button{min-height:44px;width:100%}
+#view-cloud .cloud-activity-row{display:grid;gap:4px;padding:7px 0;margin:0;border-bottom:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
+#view-cloud .cloud-activity-row small{color:#746b7d;font-size:11px}
+#view-cloud .cloud-activity-row[data-state="failed"]{color:#a32f36}
+#view-cloud .cloud-activity-row[data-state="confirmed"],#view-cloud .cloud-activity-row[data-state="recovered"]{color:#216739}
+#view-cloud .cloud-app-version{font-size:11px;color:#70667d;text-align:center;padding:10px 0}
+#view-cloud .cloud-app-version p{margin:4px 0}
