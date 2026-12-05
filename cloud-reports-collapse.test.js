@@ -74,7 +74,9 @@ test('pastas mostram criticidade por TAG, sem duplicar registros ou sinalizar po
 
 
 test('nuvem compacta preserva ações, status e controles nos grupos recolhidos',()=>{
- assert.match(cloud,/panel\.append\(heading,total,progress,membersDetails\)/);
+ assert.match(cloud,/panel\.append\(heading,total,progress,metrics,membersDetails\)/);
+ assert.match(cloud,/membersDetails\.insertBefore\(filters,list\)/);
+ assert.match(cloud,/team\.before\(diagnostic\)/);
  assert.match(cloud,/membersDetails\.append\(membersTitle,list,note,button\)/);
  assert.match(cloud,/noticeDetails\.append\(noticeTitle,noticeActions,noticeState\)/);
  assert.match(cloud,/panel\.append\(team,advanced\)/);

@@ -703,3 +703,130 @@ test('rascunhos sem pontos são separados sem retirar registros compartilhados o
  assert.match(source,/Descartar rascunho/);
  assert.match(readFileSync('google-drive-sync.js','utf8'),/card\.dataset\.localDraft==='true'/);
 });
+
+
+test('início retoma somente uma vistoria com rascunho real, inclusive fotos ou ponto em edição',()=>{
+ const src=readFileSync('layout.js','utf8');
+ const eligible=new Function(src.slice(src.indexOf(' function homeDraftEligible('),src.indexOf(' function updateHomeDraft('))+';return homeDraftEligible;')();
+ assert.equal(eligible(null),false);
+ assert.equal(eligible({meta:{number:'RV-2026-ABC'},records:[],pending:{fields:{}}}),false);
+ assert.equal(eligible({meta:{finalizedAt:'2026-12-04'},records:[],pending:{fields:{tag:'A'}}}),false);
+ assert.equal(eligible({meta:{workOrder:'000123'},records:[],pending:{fields:{}}}),true);
+ assert.equal(eligible({meta:{},records:[{}],pending:{editing:0,fields:{}}}),true);
+ assert.equal(eligible({meta:{},records:[{}],pending:{editing:null,fields:{},photos:[{}]}}),true);
+ assert.equal(eligible({meta:{},records:[{}],pending:{editing:null,fields:{},photos:[]}}),false);
+ assert.match(src,/id="continueReport" class="home-continue" hidden/);
+ assert.match(src,/24\*60\*60\*1000/);
+ assert.match(src,/quickHours'\)\.onclick=\(\)=>show\('weekly',true\)/);
+});
+test('conclusão por área usa pontos e mantém áreas novas sem percentual inventado',()=>{
+ const src=readFileSync('history.js','utf8');
+ const calc=new Function('vistoriaAreaKey','vistoriaReportArea','vistoriaLocalDraft','vistoriaPointClosed',src.slice(src.indexOf('function vistoriaAreaCompletion('),src.indexOf('function vistoriaGroupRows('))+';return {stats:vistoriaAreaCompletion,html:vistoriaAreaCompletionHtml};')(x=>String(x||'').toLowerCase(),d=>d.meta.reportArea,r=>!r.document.records.length,p=>['Corrigido','Sem pendência'].includes(p.status));
+ const row=(a,...states)=>({document:{meta:{reportArea:a},records:states.map(status=>({status}))}});
+ const data=[row('BV','Corrigido','Pendente'),row('BV','Sem pendência'),row('DW','Em acompanhamento'),row('NOVA')];
+ const before=JSON.stringify(data);
+ assert.deepEqual(calc.stats(data,'bv'),{total:3,done:2,rate:67});
+ assert.deepEqual(calc.stats(data,'dw'),{total:1,done:0,rate:0});
+ assert.deepEqual(calc.stats(data,'nova'),{total:0,done:0,rate:null});
+ assert.match(calc.html(data,'bv'),/max="3" value="2"/);
+ assert.doesNotMatch(calc.html(data,'nova'),/<progress/);
+ assert.equal(JSON.stringify(data),before);
+});
+test('gráfico geral pondera todos os pontos e não médias de áreas',()=>{
+ const src=readFileSync('management-tools.js','utf8');
+ const stats=new Function(src.slice(src.indexOf('function homeIndicatorStats('),src.indexOf('function update()'))+';return homeIndicatorStats;')();
+ assert.deepEqual(stats([]),{total:0,done:0,rate:null});
+ assert.deepEqual(stats(['Corrigido','Sem pendência','Pendente','Em acompanhamento','Outro'].map(status=>({p:{status}}))),{total:5,done:2,rate:40});
+ assert.match(src,/ring\.setAttribute\('aria-label'/);
+});
+test('filtros rápidos usam situação existente sem modificar registros',()=>{
+ const src=readFileSync('layout.js','utf8'),css=readFileSync('layout.css','utf8');
+ assert.match(src,/vistoriaSetSituation\(value,\$\('filterStatus'\)\)/);
+ assert.match(src,/modeControl\.onclick=.*home-compact-mode/);
+ assert.match(src,/vistoriaAreaOpen\.set\(key,false\)/);
+ assert.match(css,/\.home-quick-filters button\[aria-pressed="true"\]/);
+});
+
+
+test('checklist compacto conta os quatro estados sem modificar respostas, inclusive N/A',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ const stats=new Function(source.slice(source.indexOf(' function routineVisualStats('),source.indexOf(' let routineViewFilter='))+';return routineVisualStats;')();
+ const rows=['Conforme','Não conforme','Não se aplica','Não verificado'].map(value=>({value}));
+ const original=JSON.stringify(rows);
+ const result=stats(rows);
+ assert.equal(result.total,4);assert.equal(result.answered,3);assert.equal(result.percent,75);assert.equal(result.next,3);
+ assert.equal(result.counts['Não conforme'],1);
+ assert.equal(stats([{value:'Não se aplica'}]).percent,100);
+ assert.equal(stats([{value:'Não se aplica'}]).next,-1);
+ assert.equal(stats([]).answered,0);
+ assert.equal(JSON.stringify(rows),original);
+});
+test('checklist compacto é exclusivo de instrumentos não relacionados a balanças e mantém quatro respostas',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ assert.doesNotThrow(()=>new vm.Script(source));
+ assert.match(source,/const compact=!profileSelect\.value\.startsWith\('Balança'\)/);
+ assert.match(source,/routineProgress\.hidden=!compact/);
+ assert.match(source,/for\(const v of \['Conforme','Não conforme','Não se aplica','Não verificado'\]\)/);
+ assert.match(source,/else label\.append\(input,document\.createTextNode\(v\)\)/);
+ assert.match(source,/updateRoutineFields\(\);save\(\);if\(compact\)paintRoutineProgress\(\)/);
+ assert.match(source,/row\?\.scrollIntoView/);
+ assert.match(source,/data-routine-compact="true"\]>\.quick-save-row\{position:sticky/);
+});
+
+
+test('central de relatório agrupa pela área geral e preserva pontos de áreas novas ou sem cadastro',()=>{
+ const source=readFileSync('workflow.js','utf8');
+ const group=new Function(source.slice(source.indexOf(' function reportAreaGroups('),source.indexOf(' function setReportTab('))+';return reportAreaGroups;')();
+ const rows=[{key:'a',r:{area:'Flotação'},doc:{meta:{reportArea:'BV'}}},{key:'b',r:{area:'DW'},doc:{meta:{}}},{key:'c',r:{},doc:{meta:{}}},{key:'d',r:{area:'Nova área'},doc:{meta:{}}}];
+ const original=JSON.stringify(rows);
+ const groups=new Map(group(rows));
+ assert.equal(groups.get('BV')[0].key,'a');assert.equal(groups.get('DW')[0].key,'b');assert.equal(groups.get('Sem área')[0].key,'c');assert.equal(groups.get('Nova área')[0].key,'d');assert.equal(JSON.stringify(rows),original);
+});
+test('filtrar situação mantém seleção e exportador original da central de relatórios',()=>{
+ const source=readFileSync('workflow.js','utf8');
+ const selectedPoints=new Set(['a','b']);
+ let filtered=0;
+ const ctx={initialSelectionPending:true,selectedPoints,filterReport:()=>filtered++};
+ vm.runInNewContext(source.slice(source.indexOf(' function applyScopeOrStatus('),source.indexOf(" $('reportStatusFilter').onchange=applyScopeOrStatus"))+';applyScopeOrStatus();',ctx);
+ assert.equal(filtered,1);assert.equal(selectedPoints.size,2);assert.equal(ctx.initialSelectionPending,false);
+ assert.match(source,/const available=new Set\(rows\.map\(row=>row\.key\)\)/);
+ assert.match(source,/exportReportDocuments\(snapshots,\[\],\{preview:true\}\)/);
+ assert.match(source,/toolsPanel\.append\(exec,extras\)/);
+ assert.match(source,/reportInlineReady=true;setReportTab\('points'\)/);
+ assert.doesNotThrow(()=>new vm.Script(source));
+});
+
+
+test('nuvem distingue confirmação recente, pendências e ausência de diagnóstico sem alterar membros',()=>{
+ const source=readFileSync('google-drive-sync.js','utf8');
+ const present=new Function(source.slice(source.indexOf('  function cloudTeamPresentation('),source.indexOf('  function paintCloudActivity('))+';return cloudTeamPresentation;')();
+ const members=[{name:'A',state:'confirmed'},{name:'B',state:'stale'},{name:'C',state:'pending'},{name:'D',state:'invited'},{name:'E',state:'unconfirmed'},{name:'F',state:'unknown'}];
+ const original=JSON.stringify(members),result=present(members);
+ assert.equal(result.counts.confirmed,1);assert.equal(result.counts.pending,1);assert.equal(result.counts.stale,1);assert.equal(result.counts.invited,1);assert.equal(result.counts.unconfirmed,2);assert.equal(result.ordered[0].state,'pending');assert.equal(JSON.stringify(members),original);
+ assert.equal(present([]).counts.confirmed,0);
+});
+test('abas da nuvem mantêm controles originais e atividade deriva do histórico real',()=>{
+ const source=readFileSync('google-drive-sync.js','utf8'),css=readFileSync('layout.css','utf8');
+ assert.doesNotThrow(()=>new vm.Script(source));
+ assert.match(source,/validToken\(\)\?readSyncJournal\(\)\.slice\(0,3\):\[\]/);
+ assert.match(source,/attention\.hidden=!alert\|\|!online\|\|!connected/);
+ assert.match(source,/root\.dataset\.cloudTab=tab/);
+ assert.match(source,/captureCloudReportDisclosures\(target\)/);
+ assert.match(source,/frontTeamOutcome\?\.team/);
+ assert.match(css,/data-cloud-tab="tools"/);
+ assert.match(css,/data-cloud-tab="reports"/);
+});
+
+test('cabeçalho de apontamento usa HH da planilha sem inventar valores individuais',()=>{
+ const source=readFileSync('weekly-v2-ui.js','utf8');
+ assert.doesNotThrow(()=>new vm.Script(source));
+ const parse=new Function(source.slice(source.indexOf(' function wdHeaderParseHH('),source.indexOf(' function wdHeaderScope('))+';return wdHeaderParseHH;')();
+ assert.equal(parse('168:00'),10080);assert.equal(parse('2:30:00'),150);assert.equal(parse('1,5'),90);assert.equal(parse('0:00'),0);assert.equal(parse(''),null);assert.equal(parse('—'),null);assert.equal(parse('1:99'),null);
+ assert.match(source,/loadedWeek===w&&direct.current_week===w/);
+ assert.match(source,/metrics\[0\]\?\.value/);assert.match(source,/metrics\[3\]\?\.value/);
+ assert.match(source,/Planejado individual<\/small><strong>—/);
+ assert.match(source,/Saldo individual<\/small><strong>—/);
+ assert.match(source,/activePanel==='direct'&&wdTab==='activities'/);
+ assert.match(source,/\$\('wdDay'\)\.value=b\.dataset\.wdHeaderDay;renderDirectRows\(\)/);
+ assert.match(source,/directForm\(x,false\)/);
+});

@@ -422,6 +422,37 @@
   const request=++catalogRequest;catalogState='loading';refreshEquipmentChoice();
   try{const result=await window.exportEquipmentCatalog();if(request!==catalogRequest)return;routineCatalog=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));catalogState='ready';applyWeeklyRegisteredTag();refreshEquipmentChoice();}catch{if(request!==catalogRequest)return;catalogState='error';refreshEquipmentChoice();}
  }
+ // Presentation only: the four original values, profile labels and persisted checklist remain unchanged.
+ function routineVisualStats(values){
+  const counts={'Conforme':0,'Não conforme':0,'Não se aplica':0,'Não verificado':0};
+  for(const item of values){const value=Object.hasOwn(counts,item.value)?item.value:'Não verificado';counts[value]++;}
+  const total=values.length,answered=total-counts['Não verificado'];
+  return {counts,total,answered,percent:total?Math.round(100*answered/total):0,next:values.findIndex(item=>!['Conforme','Não conforme','Não se aplica'].includes(item.value))};
+ }
+ let routineViewFilter='all';
+ const routineValueOptions=[['Conforme','✓'],['Não conforme','✕'],['Não se aplica','N/A'],['Não verificado','—']];
+ const routineProgress=document.createElement('section');routineProgress.className='routine-visual-summary';routineProgress.hidden=true;
+ routineProgress.innerHTML='<div class="routine-visual-heading"><strong>Checklist de rotina</strong><b data-routine-percent></b></div><p data-routine-count role="status" aria-live="polite"></p><progress max="100" value="0" aria-label="Itens avaliados"></progress><div class="routine-visual-filters" role="group" aria-label="Filtrar itens"></div><div class="routine-visual-next"><button type="button" class="secondary" data-routine-next>Próximo item a avaliar</button><button type="button" class="secondary" data-routine-all>Todos os itens</button></div>';
+ $('routineChecklist').before(routineProgress);
+ const routineFilterButtons=new Map();
+ for(const [value,label] of [['Conforme','Conforme'],['Não conforme','Não conforme'],['Não se aplica','N/A'],['Não verificado','A avaliar']]){
+  const button=document.createElement('button');button.type='button';button.className='secondary';button.dataset.routineFilter=value;button.append(document.createElement('strong'),document.createTextNode(label));button.onclick=()=>{routineViewFilter=routineViewFilter===value?'all':value;paintRoutineProgress();};routineProgress.querySelector('.routine-visual-filters').append(button);routineFilterButtons.set(value,button);
+ }
+ function paintRoutineProgress(){
+  const compact=!profileSelect.value.startsWith('Balança')&&access.value!=='blocked';
+  routineProgress.hidden=!compact;if(!compact)return;
+  const stats=routineVisualStats(routineValues());
+  routineProgress.querySelector('[data-routine-percent]').textContent=stats.percent+'%';
+  routineProgress.querySelector('[data-routine-count]').textContent=stats.answered+' de '+stats.total+' itens avaliados';
+  routineProgress.querySelector('progress').value=stats.percent;
+  for(const [value,button] of routineFilterButtons){button.firstChild.textContent=stats.counts[value];button.setAttribute('aria-pressed',String(routineViewFilter===value));}
+  const rows=[...$('routineChecklist').querySelectorAll('.routine-check')];
+  for(const row of rows){const checked=row.querySelector('input:checked');row.hidden=routineViewFilter!=='all'&&checked?.value!==routineViewFilter;row.dataset.routineValue=checked?.value||'Não verificado';}
+  const next=routineProgress.querySelector('[data-routine-next]');next.disabled=stats.next<0;next.textContent=stats.next<0?'Todos os itens avaliados':'Próximo item a avaliar';
+  routineProgress.querySelector('[data-routine-all]').hidden=routineViewFilter==='all';
+ }
+ routineProgress.querySelector('[data-routine-all]').onclick=()=>{routineViewFilter='all';paintRoutineProgress();};
+ routineProgress.querySelector('[data-routine-next]').onclick=()=>{const stats=routineVisualStats(routineValues());if(stats.next<0)return;routineViewFilter='all';paintRoutineProgress();const row=$('routineChecklist').querySelectorAll('.routine-check')[stats.next];row?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});row?.querySelector('input')?.focus({preventScroll:true});};
  function applyWeeklyRegisteredTag(){
   if(!routine||!weeklyCatalogTag||normalizeTag($('tag').value)!==weeklyCatalogTag)return;
   const row=routineCatalog.find(r=>normalizeTag(r.tag)===weeklyCatalogTag);
@@ -438,15 +469,22 @@
  }
  function drawRoutine(){
   const values=routineValues();$('routineScaleFields').hidden=!profileSelect.value.startsWith('Balança')||access.value==='blocked';$('routineChecklist').hidden=access.value==='blocked';$('scaleConstants').hidden=profileSelect.value==='Balança estática';$('scaleStaticZero').hidden=profileSelect.value!=='Balança estática';
+  const compact=!profileSelect.value.startsWith('Balança');
+  routineViewFilter='all';
+  $('routineChecklist').classList.toggle('routine-compact-checklist',compact);
+  form.dataset.routineCompact=String(compact);
   $('routineChecklist').replaceChildren(...values.map((item,i)=>{
    const group=document.createElement('fieldset');group.className='routine-check';
    const legend=document.createElement('legend');legend.textContent=item.label;group.append(legend);
    for(const v of ['Conforme','Não conforme','Não se aplica','Não verificado']){
     const label=document.createElement('label');const input=document.createElement('input');input.type='radio';input.name='routine-check-'+i;input.value=v;input.checked=item.value===v;
-    input.onchange=()=>{if(!input.checked)return;const next=routineValues();next[i].value=v;$('checklistData').value=JSON.stringify(next);updateRoutineFields();save();};
-    label.append(input,document.createTextNode(v));group.append(label);
+    input.onchange=()=>{if(!input.checked)return;const next=routineValues();next[i].value=v;$('checklistData').value=JSON.stringify(next);updateRoutineFields();save();if(compact)paintRoutineProgress();};
+    if(compact){input.setAttribute('aria-label',item.label+': '+v);label.title=v;label.dataset.routineChoice=v;label.append(input,document.createTextNode(routineValueOptions.find(option=>option[0]===v)[1]));}
+    else label.append(input,document.createTextNode(v));
+    group.append(label);
    }return group;
   }));
+  paintRoutineProgress();
  }
  function showRoutineUI(){
   syncRoutineIdentification();
@@ -580,6 +618,32 @@
 #form[data-inspection-mode="routine"]>.quick-save-row #deleteEditingPoint{flex:1 0 100%;min-height:44px;padding:7px 10px;font-size:12px;line-height:1.25;background:transparent;color:#a33e27;border:1px solid transparent;box-shadow:none}
 #form[data-inspection-mode="routine"]>.quick-save-row #deleteEditingPoint:focus-visible{outline:2px solid #a33e27;outline-offset:2px}
 `;
+ // Compact routine only; scale forms and their controls retain the original layout.
+ style.textContent+=`
+#form .routine-visual-summary{display:grid;gap:6px;background:#f8f5fb;border:1px solid #e2d8eb;border-radius:12px;padding:10px}
+#form .routine-visual-heading{display:flex;justify-content:space-between;gap:10px;align-items:center;color:#351463}
+#form .routine-visual-heading b{color:#246f47;font-size:20px}
+#form .routine-visual-summary p{font-size:12px;margin:0;color:#6b6079}
+#form .routine-visual-summary progress{width:100%;height:6px;accent-color:#277c50}
+#form .routine-visual-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+#form .routine-visual-filters button{display:grid;gap:2px;justify-items:center;min-height:54px;padding:5px 2px;font-size:10px;line-height:1.25;overflow-wrap:anywhere;border:1px solid #e5dfeb;background:white;color:#51465d}
+#form .routine-visual-filters button strong{font-size:20px}
+#form .routine-visual-filters button[data-routine-filter="Conforme"]{color:#216739}
+#form .routine-visual-filters button[data-routine-filter="Não conforme"]{color:#a32f36}
+#form .routine-visual-filters button[data-routine-filter="Não verificado"]{color:#865b14}
+#form .routine-visual-filters button[aria-pressed="true"]{outline:2px solid #75539c;outline-offset:-2px}
+#form .routine-visual-next{display:flex;flex-wrap:wrap;gap:5px}
+#form .routine-visual-next button{flex:1;min-height:44px;padding:6px;font-size:12px}
+#form #routinePanel .routine-compact-checklist .routine-check{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px 0 8px;border:0;border-bottom:1px solid #e5dfeb;border-radius:0;margin:4px 0}
+#form #routinePanel .routine-compact-checklist .routine-check legend{padding:4px 0;font-size:13px;line-height:1.35}
+#form #routinePanel .routine-compact-checklist .routine-check label{position:relative;justify-content:center;min-height:44px;padding:4px;font-size:14px;line-height:1.2}
+#form #routinePanel .routine-compact-checklist .routine-check input{position:absolute;opacity:0;width:100%;height:100%;inset:0;cursor:pointer}
+#form #routinePanel .routine-compact-checklist .routine-check label:focus-within{outline:2px solid #75539c;outline-offset:1px}
+#form #routinePanel .routine-compact-checklist .routine-check label[data-routine-choice="Não se aplica"]:has(input:checked){background:#e8e4ed;color:#554b62;border-color:#887b95}
+#form #routinePanel .routine-compact-checklist .routine-check label[data-routine-choice="Não verificado"]:has(input:checked){background:#fff6df;color:#865b14;border-color:#c5a35e}
+#form[data-inspection-mode="routine"][data-routine-compact="true"]>.quick-save-row{position:sticky;bottom:0;z-index:9;background:white;box-shadow:0 -4px 12px #25123b14;border-top:1px solid #e5dfeb}
+@media(max-width:750px){#form[data-inspection-mode="routine"][data-routine-compact="true"]>.quick-save-row{bottom:calc(65px + env(safe-area-inset-bottom))}}
+`;
  // Apenas espaçamento dos textos introdutórios da rotina; sem mover controles.
  style.textContent+=`
 #form #routinePanel>h3:first-child{margin:0;line-height:1.3}
@@ -667,7 +731,7 @@
   reportToggle.addEventListener('click',()=>setReportExpanded(!reportExpanded));
   const oldSteps=document.querySelector('#view-editor .editor-steps');
   if(oldSteps)oldSteps.hidden=true;
-  ['title','date','number','workOrder'].forEach(id=>document.getElementById(id)?.addEventListener('input',refreshReportSummary));
+  ['title','date','number','workOrder','reportArea','author'].forEach(id=>document.getElementById(id)?.addEventListener('input',refreshReportSummary));
   setReportExpanded(false);
  }
  function refreshReportSummary(){
@@ -676,7 +740,9 @@
   const title=document.getElementById('title')?.value.trim()||'Vistoria sem título';
   const os=document.getElementById('workOrder')?.value.trim();
   const label=(number||title)+(os?' · OS '+os:'');
-  reportToggle.textContent=(reportExpanded?'− Ocultar':'＋ Dados do relatório')+(reportExpanded?' dados do relatório':'')+' · '+label.slice(0,65);
+  const area=document.getElementById('reportArea')?.value.trim(),date=document.getElementById('date')?.value;
+  const detail=[area,label,date?date.split('-').reverse().join('/'):''].filter(Boolean).join(' · ');
+  reportToggle.textContent=(reportExpanded?'− Ocultar':'＋ Dados do relatório')+(reportExpanded?' dados do relatório':'')+' · '+detail.slice(0,120);
  }
  function setReportExpanded(open){
   if(!reportToggle)return;

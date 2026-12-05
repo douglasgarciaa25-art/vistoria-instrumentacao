@@ -21,6 +21,9 @@
   return [['Condição',r.condition],['Diagnóstico / testes',r.analysisDraft],['Histórico de análise',r.analysisHistory],['Impacto',r.impact],['Ação recomendada / realizada',r.action],['Responsável',r.owner],['Prazo',r.deadline],['Serviço realizado',r.completionWork],['Data de conclusão',r.completionDate],['Concluído por',r.completionBy]].filter(([,v])=>String(v??'').trim());
  }
  let filterReportId, initialSelectionPending=true;
+ let reportInlineReady=false,reportTab='points',reportCompact=true;
+ const reportAreaOpen=new Map(),reportDetailOpen=new Set();
+ const reportTabs=new Map(),reportPanels=new Map();
  const selectedPoints=new Set();
  const selectionBar=document.createElement('section');selectionBar.className='report-selection';
  selectionBar.innerHTML='<p id="pointSelectionCount" role="status"></p><button type="button" class="secondary" id="togglePointSelection" aria-haspopup="dialog">Selecionar pontos</button><input type="checkbox" id="onlySelectedPoints" checked hidden><button type="button" id="pdfSelectedPoints" disabled>Baixar PDF</button>';
@@ -108,11 +111,11 @@
  }
  function updatePointSelection(){
   const rows=scopedRows();
-  const status=$('reportStatusFilter').value;
-  const available=new Set(rows.filter(({r})=>reportPointMatches(r,'',status)).map(row=>row.key));
+  const available=new Set(rows.map(row=>row.key));
   for(const id of selectedPoints)if(!available.has(id))selectedPoints.delete(id);
   if(initialSelectionPending&&rows.length){if(rows.length===1&&!$('reportStatusFilter').value)selectedPoints.add(rows[0].key);initialSelectionPending=false}
   $('pointSelectionCount').textContent=selectedPoints.size+' / '+rows.length+' '+(rows.length===1?'ponto':'pontos');
+  const dockCount=$('reportDockCount');if(dockCount){const chosen=rows.filter(row=>selectedPoints.has(row.key));dockCount.textContent=chosen.length+' de '+rows.length+' pontos selecionados · '+chosen.reduce((sum,row)=>sum+(Array.isArray(row.r.photos)?row.r.photos.length:0),0)+' fotos';}
   $('selectionDialogCount').textContent=selectedPoints.size+' selecionado(s)';
   $('togglePointSelection').textContent=selectedPoints.size?'Alterar seleção':'Selecionar pontos';
   $('clearPointSelection').disabled=!selectedPoints.size;
@@ -146,20 +149,68 @@
   const total=scopedRows().length;
   emptySelection.textContent=total?'Escolha os pontos para montar a prévia.':'Nenhum ponto disponível neste escopo.';
   $('togglePointSelection').disabled=false;
-  if(selectionDialog.open)renderSelectionDialog();
+  if(selectionDialog.open||reportInlineReady&&reportTab==='points')renderSelectionDialog();
  }
  function selectableRows(){
   const q=$('reportSearch').value,status=$('reportStatusFilter').value;
   return scopedRows().filter(({r,doc})=>reportPointMatches({...r,pointWorkOrder:[r.pointWorkOrder,doc.meta?.workOrder,doc.meta?.number].filter(Boolean).join(' ')},q,status));
  }
+ function reportAreaGroups(rows){
+  const grouped=new Map();
+  for(const row of rows){const area=String(row.doc.meta?.reportArea||row.r.area||'').trim()||'Sem área';if(!grouped.has(area))grouped.set(area,[]);grouped.get(area).push(row);}
+  return [...grouped].sort(([a],[b])=>a.localeCompare(b,'pt-BR',{numeric:true}));
+ }
+ function setReportTab(tab){
+  if(!reportPanels.has(tab))return;
+  reportTab=tab;
+  for(const [key,panel] of reportPanels){panel.hidden=key!==tab;reportTabs.get(key).setAttribute('aria-pressed',String(key===tab));}
+  if(tab==='points')renderSelectionDialog();
+  if(tab==='preview')renderSelectedPreview();
+ }
  function renderSelectionDialog(){
-  const rows=selectableRows(),list=$('selectionDialogList');list.replaceChildren();
+  const rows=selectableRows(),list=$('selectionDialogList');
+  const active=document.activeElement,focusKey=active?.dataset?.dialogPoint;
+  list.replaceChildren();
+  if(reportInlineReady){
+   const searching=Boolean($('reportSearch').value.trim()||$('reportStatusFilter').value);
+   for(const [area,groupRows] of reportAreaGroups(rows)){
+    const card=document.createElement('section');card.className='report-area-card';
+    const header=document.createElement('div');header.className='report-area-heading';
+    const mark=document.createElement('input');mark.type='checkbox';mark.checked=groupRows.every(row=>selectedPoints.has(row.key));mark.indeterminate=!mark.checked&&groupRows.some(row=>selectedPoints.has(row.key));mark.setAttribute('aria-label','Selecionar pontos visíveis de '+area);
+    mark.onchange=()=>{initialSelectionPending=false;for(const row of groupRows){if(mark.checked)selectedPoints.add(row.key);else selectedPoints.delete(row.key);}invalidateSummary();filterReport();};
+    const toggle=document.createElement('button');toggle.type='button';toggle.className='secondary report-area-toggle';
+    const title=document.createElement('strong');title.textContent=area;
+    const summary=document.createElement('small');summary.textContent=groupRows.length+' visível(is) · '+groupRows.filter(row=>selectedPoints.has(row.key)).length+' selecionado(s)';
+    toggle.append(title,summary);
+    const content=document.createElement('div');content.className='report-area-content';
+    const open=reportAreaOpen.has(area)?reportAreaOpen.get(area):searching;content.hidden=!open;toggle.setAttribute('aria-expanded',String(open));
+    toggle.onclick=()=>{reportAreaOpen.set(area,content.hidden);content.hidden=!content.hidden;toggle.setAttribute('aria-expanded',String(!content.hidden));};
+    header.append(mark,toggle);card.append(header,content);
+    for(const {r,i,doc,key} of groupRows){
+     const item=document.createElement('article');item.className='report-compact-point';
+     const label=document.createElement('label');label.className='selection-dialog-row';
+     const input=document.createElement('input');input.type='checkbox';input.dataset.dialogPoint=key;input.checked=selectedPoints.has(key);input.setAttribute('aria-label','Selecionar '+(r.tag||'ponto '+(i+1)));
+     const info=document.createElement('span'),name=document.createElement('strong');name.textContent=r.tag||'TAG não informada';
+     const status=document.createElement('small');status.className='report-point-status';status.dataset.status=r.status||'';status.textContent=r.status||'Sem situação';
+     const extra=document.createElement('small');extra.className='report-point-meta';extra.textContent=[r.equipment,r.pointWorkOrder||doc.meta?.workOrder?'OS '+(r.pointWorkOrder||doc.meta?.workOrder):'',doc.meta?.number].filter(Boolean).join(' · ');
+     info.append(name,status,extra);label.append(input,info);
+     const details=document.createElement('details');details.className='report-inline-detail';details.open=reportDetailOpen.has(key);
+     const more=document.createElement('summary');more.textContent=(r.photos?.length||0)+' fotos · Detalhes';details.append(more);
+     const fillDetails=()=>{if(details.children.length>1)return;const problem=document.createElement('p');problem.textContent=r.problem||'Sem descrição';details.append(problem);for(const [field,value] of reportPointDetails(r)){const p=document.createElement('p');p.textContent=field+': '+value;details.append(p);}if(r.photos?.length){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Ampliar / comparar fotos';b.onclick=()=>openPhotos(r.photos,r.tag);details.append(b);}};
+     if(details.open)fillDetails();details.ontoggle=()=>{if(details.open){reportDetailOpen.add(key);fillDetails();}else reportDetailOpen.delete(key);};
+     item.append(label,details);content.append(item);
+    }
+    list.append(card);
+   }
+  }else{
   for(const {r,i,doc,key} of rows){
    const label=document.createElement('label');label.className='selection-dialog-row';
    const input=document.createElement('input');input.type='checkbox';input.dataset.dialogPoint=key;input.checked=selectedPoints.has(key);
    const text=document.createElement('span');const title=document.createElement('strong');title.textContent='Ponto '+String(i+1).padStart(2,'0')+' · '+(r.tag||'TAG não informada');
    const info=document.createElement('small');info.textContent=[doc.meta?.number,doc.meta?.workOrder?'OS '+doc.meta.workOrder:'',r.area,r.equipment,r.status,r.priority].filter(Boolean).join(' · ');text.append(title,info);label.append(input,text);list.append(label);
   }
+  }
+  if(focusKey){const input=[...list.querySelectorAll('[data-dialog-point]')].find(el=>el.dataset.dialogPoint===focusKey);input?.focus({preventScroll:true});}
   $('reportSearchCount').textContent=rows.length+' de '+scopedRows().length+' pontos disponíveis';
   if(!rows.length){const message=document.createElement('p');message.className='muted';message.textContent='Nenhum ponto encontrado.';list.append(message)}
   const visibleSelected=rows.filter(row=>selectedPoints.has(row.key)).length;
@@ -182,16 +233,14 @@
  $('reportSearch').oninput=filterReport;
  function applyScopeOrStatus(){
   initialSelectionPending=false;
-  const status=$('reportStatusFilter').value;
-  const allowed=new Set(scopedRows().filter(({r})=>reportPointMatches(r,'',status)).map(row=>row.key));
-  for(const id of selectedPoints)if(!allowed.has(id))selectedPoints.delete(id);
-  invalidateSummary();filterReport();
+  // Filtros alteram somente a lista; não excluem pontos selecionados do PDF.
+  filterReport();
  }
  $('reportStatusFilter').onchange=applyScopeOrStatus;
 
  $('onlySelectedPoints').onchange=filterReport;
- $('togglePointSelection').onclick=()=>{selectionDialog.showModal();filterReport()};
- $('closePointSelection').onclick=$('confirmPointSelection').onclick=()=>selectionDialog.close();
+ $('togglePointSelection').onclick=()=>{if(reportInlineReady)setReportTab('points');else selectionDialog.showModal();filterReport()};
+ $('closePointSelection').onclick=$('confirmPointSelection').onclick=()=>{if(reportInlineReady)setReportTab('preview');else selectionDialog.close();};
  $('selectionDialogList').addEventListener('change',e=>{const id=e.target.dataset.dialogPoint;if(!id)return;initialSelectionPending=false;if(e.target.checked)selectedPoints.add(id);else selectedPoints.delete(id);invalidateSummary();filterReport()});
  function invalidateSummary(){const field=$('summaryText');if(field)field.value='';}
  $('entries').addEventListener('change',e=>{const input=e.target;if(!input.matches('[data-select-point]')||!input.dataset.selectPoint)return;const id=input.dataset.selectPoint;initialSelectionPending=false;if(input.checked)selectedPoints.add(id);else selectedPoints.delete(id);invalidateSummary();filterReport()});
@@ -208,7 +257,7 @@
   const button=$('pdfSelectedPoints');button.disabled=true;
   try{if(preview)await exportReportDocuments(snapshots,[],{preview:true});else await exportReportDocuments(snapshots)}finally{filterReport()}
  });}
- $('pdfSelectedPoints').onclick=()=>generateSelectedPdf();previewButton.onclick=()=>generateSelectedPdf(true);
+ $('pdfSelectedPoints').onclick=()=>generateSelectedPdf();previewButton.onclick=()=>{if(reportInlineReady)setReportTab('preview');return generateSelectedPdf(true);};
  document.addEventListener('vistoria-saved',filterReport);document.addEventListener('vistoria-history-refreshed',filterReport);
  document.addEventListener('DOMContentLoaded',()=>{
   const report=$('view-review'),review=$('entries').closest('.card'),formats=report.querySelector('.report-formats'),actions=formats?.querySelector('.actions');
@@ -224,6 +273,33 @@
   if(formats)extras.append(formats);extras.append(audit);
   const exec=$('makeSummary').closest('details');exec.classList.add('report-executive');report.insertBefore(exec,extras);
   report.insertBefore(dock,review);
+  const tabs=document.createElement('nav');tabs.className='report-workspace-tabs';tabs.setAttribute('aria-label','Área do relatório');
+  for(const [key,label] of [['points','Pontos'],['preview','Visualização'],['tools','Ferramentas']]){
+   const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.onclick=()=>setReportTab(key);tabs.append(button);reportTabs.set(key,button);
+   const panel=document.createElement('section');panel.className='report-workspace-panel';panel.dataset.reportPanel=key;reportPanels.set(key,panel);
+  }
+  const pointsPanel=reportPanels.get('points'),previewPanel=reportPanels.get('preview'),toolsPanel=reportPanels.get('tools');
+  report.insertBefore(tabs,dock);for(const panel of reportPanels.values())report.insertBefore(panel,dock);
+  const selector=document.createElement('div');selector.className='card report-inline-selection report-selection-dialog';selector.append(...selectionDialog.children);
+  selector.querySelector('.selection-dialog-head').hidden=true;selector.querySelector('.selection-dialog-footer').hidden=true;
+  const viewControls=document.createElement('div');viewControls.className='report-view-controls';
+  const compact=document.createElement('button');compact.type='button';compact.className='secondary';compact.textContent='Modo detalhado';compact.onclick=()=>{reportCompact=!reportCompact;selector.classList.toggle('report-compact-mode',reportCompact);compact.textContent=reportCompact?'Modo detalhado':'Modo compacto';};
+  selector.classList.add('report-compact-mode');
+  const collapse=document.createElement('button');collapse.type='button';collapse.className='secondary';collapse.textContent='Recolher áreas';collapse.onclick=()=>{const groups=reportAreaGroups(selectableRows());const allOpen=groups.every(([area])=>reportAreaOpen.get(area)===true);for(const [area] of groups)reportAreaOpen.set(area,!allOpen);collapse.textContent=allOpen?'Expandir áreas':'Recolher áreas';renderSelectionDialog();};
+  viewControls.append(compact,collapse);$('selectionTools').after(viewControls);pointsPanel.append(selector);
+  const chips=document.createElement('div');chips.className='report-filter-chips';
+  for(const [value,label] of [['','Todos'],['Pendente','Pendentes'],['Em acompanhamento','Acomp.'],['finalizados','Finalizados']]){
+   const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.dataset.reportFilter=value;button.onclick=()=>{$('reportStatusFilter').value=value;applyScopeOrStatus();};chips.append(button);
+  }
+  $('reportStatusFilter').closest('label').hidden=true;$('reportStatusFilter').closest('label').after(chips);
+  const updateChips=()=>{for(const button of chips.children)button.setAttribute('aria-pressed',String(button.dataset.reportFilter===$('reportStatusFilter').value));};
+  const previousRender=renderSelectionDialog;renderSelectionDialog=function(){previousRender();updateChips();};
+  const previewTitle=document.createElement('p');previewTitle.className='report-preview-guide';previewTitle.textContent='Confira os pontos selecionados. Visualizar PDF abre o documento real, com zoom e navegação entre páginas.';
+  previewPanel.append(previewTitle,review);
+  toolsPanel.append(exec,extras);
+  const count=document.createElement('p');count.id='reportDockCount';count.setAttribute('role','status');dock.prepend(count);
+  selectionBar.hidden=true;
+  reportInlineReady=true;setReportTab('points');
   const note=[...review.children].find(el=>el.matches('p.muted')&&el.textContent.startsWith('PDF:'));if(note&&formats)formats.append(note);
   const nav=document.querySelector('.app-nav');if(nav&&typeof ResizeObserver!=='undefined'){const setOffset=()=>document.documentElement.style.setProperty('--report-nav-height',nav.getBoundingClientRect().height+'px');new ResizeObserver(setOffset).observe(nav);setOffset()}
   filterReport();
