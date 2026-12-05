@@ -375,8 +375,8 @@ test('falha de download isolada não bloqueia outra vistoria e é recuperada no 
  const remote=['falha','ok'].map(report_id=>({report_id,revision:1}));
  const local=new Map(),cache=new Map(),messages=[];
  const member={status:'approved',google_subject:'tech'};
- let fail=true;
- const context={appUpdatePriority:false,teamRunning:false,accessToken:'token',navigator:{onLine:true},validToken:()=>true,queueMember:null,queueGeneration:0,
+ let fail=true;const subjects=[];
+ const context={appUpdatePriority:false,teamRunning:false,accessToken:'token',navigator:{onLine:true},validToken:()=>true,queueMember:null,queueGeneration:0,rememberWeeklySubject:s=>subjects.push(s),
   teamRequest:async()=>({member}),reportRequest:async(method,id)=>{if(!id)return {reports:remote};if(id==='falha'&&fail)throw Error('Drive temporariamente indisponível');return {revision:1,document:{hash:id}};},
   rememberTeamIds:()=>{},seedNoticeIds:()=>{},newReportNotice:()=>{},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},window:{},reports:async()=>[...local.values()],isSharedTrashReport:()=>false,showPendingQueue:async()=>{},
   db:{transaction:()=>({objectStore:()=>({get:key=>local.get(key)})})},idbReq:async v=>v,digest:async d=>d.hash,validate:()=>true,
@@ -385,7 +385,7 @@ test('falha de download isolada não bloqueia outra vistoria e é recuperada no 
  vm.createContext(context);await vm.runInContext(code+';syncTeam()',context);
  assert.equal(local.size,1);assert.ok(local.has('ok'));assert.match(messages.at(-1),/Sincronização parcial/);assert.match(messages.at(-1),/ainda não recebidas: 1/);assert.match(messages.at(-1),/falha: Drive temporariamente indisponível/);
  fail=false;await vm.runInContext('syncTeam()',context);
- assert.equal(local.size,2);assert.match(messages.at(-1),/Equipe sincronizada/);assert.match(messages.at(-1),/ainda não recebidas: 0/);
+ assert.equal(local.size,2);assert.match(messages.at(-1),/Equipe sincronizada/);assert.match(messages.at(-1),/ainda não recebidas: 0/);assert.deepEqual(subjects,['tech','tech']);
 });
 test('resultado de sincronização permanece separado do cadastro de equipe',()=>{
  const src=file('google-drive-sync.js');

@@ -496,3 +496,13 @@ body>.app-nav button.active{color:#fff;background:#ffffff25;border-color:#b582ef
 #historyPanel.history-field-compact .selection-bar .actions{gap:6px}
 #historyPanel.history-field-compact .selection-bar button{min-height:44px;padding:8px;font-size:11px}
 #historyPanel.history-field-compact #historyList{margin-top:10px}
+
+/* Sinal de rede global, distinto do recibo de sincronização. */
+body>header .connection{flex:none;white-space:nowrap;gap:5px;padding:6px 9px;background:#e8faef;color:#17663b;border:1px solid #d0ebda}
+body>header .connection::before{display:none}
+body>header .connection svg{display:block;width:17px;height:17px;flex:none}
+body>header .connection.offline{background:#fff0d0;color:#875100;border-color:#f5dba3}
+body>header .connection.sending{background:#e8efff;color:#234d91;border-color:#ccd9f3}
+@media(max-width:480px){body>header .connection{font-size:10px;padding:5px 6px;gap:3px}body>header .connection svg{width:14px;height:14px}}
+
+body>header .connection span{display:inline;border:0;padding:0;margin:0;color:inherit;font:inherit;white-space:nowrap}

@@ -928,3 +928,8 @@ test('últimas vistorias abre a revisão salva pelo identificador, independente 
  await assert.rejects(()=>opener.openSavedReportReview('missing'),/não encontrada/);
  assert.equal(opener.getActive(),row.id);
 });
+
+test('sinal de internet permanece no cabeçalho global e reage à conexão e à fila local',()=>{
+ const js=readFileSync('layout.js','utf8'),css=readFileSync('layout.css','utf8');
+ assert.match(js,/id="connectionBadge"/);assert.match(js,/addEventListener\('online',connection\)/);assert.match(js,/addEventListener\('offline',connection\)/);assert.match(js,/addEventListener\('vistoria-weekly-offline',connection\)/);assert.match(css,/body>header \.connection\.offline/);
+});
