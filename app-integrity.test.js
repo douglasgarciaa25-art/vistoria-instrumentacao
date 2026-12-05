@@ -899,7 +899,13 @@ test('histórico da equipe é consultado após conexão sem depender de syncTeam
  assert.match(cloud,/canReadIndicatorTrend:\(\)=>validToken\(\)/);
  assert.match(cloud,/async function teamIndicatorTrend\(\)\{[\s\S]*?await ensureGoogleSession\(\)/);
  assert.match(ui,/document\.addEventListener\('vistoria-google-status'/);
- assert.match(ui,/Atualizar histórico da equipe/);
+ assert.doesNotMatch(ui,/Atualizar histórico da equipe/);
+ assert.match(ui,/Nova tentativa automática/);
+ assert.match(ui,/window\.addEventListener\('online',\(\)=>\{trendNextAt=0/);
+ assert.match(ui,/document\.addEventListener\('visibilitychange'/);
+ assert.match(ui,/trendNextAt=Date\.now\(\)\+\(complete\?60000:indicatorTrendRetryDelay\(trendFailures\)\)/);
+ const retry=new Function(ui.slice(ui.indexOf('function indicatorTrendRetryDelay('),ui.indexOf('function refreshSharedTrend('))+';return indicatorTrendRetryDelay;')();
+ assert.deepEqual([1,2,3,4,5,20].map(retry),[15000,30000,60000,120000,120000,120000]);
  assert.match(ui,/trendFailure=e\?\.message/);
  assert.match(api,/if\(!m\)return reply\(403/);
  assert.match(api,/await load\(ids\[0\]\)/);
