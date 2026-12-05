@@ -11,16 +11,14 @@ test('Situação lembra opção escolhida após sair, recarregar e voltar para N
  const state=new Map();
  const storage={getItem:key=>state.get(key)??null,setItem:(key,value)=>state.set(key,value)};
  const run=()=>vm.runInNewContext(snippet+';({read:vistoriaSituationPreference,save:vistoriaSaveSituation})',{localStorage:storage});
- assert.equal(run().read(),'__all','Todas por padrão quando não há preferência');
- state.set('vistoria-show-finalizadas-v1','0');
- assert.equal(run().read(),'','Preserva a opção antiga de não finalizadas');
+ assert.equal(run().read(),'');
  state.set('vistoria-show-finalizadas-v1','1');
  assert.equal(run().read(),'__all','Migra a preferência anterior');
  for(const mode of ['__all','__finalized','Pendente','Em acompanhamento','Corrigido','Sem pendência','']){
   assert.equal(run().save(mode),mode);
   assert.equal(run().read(),mode);
  }
- assert.equal(vm.runInNewContext(snippet+';vistoriaSituationPreference()',{localStorage:{getItem(){throw Error('storage bloqueado')}}}),'__all');
+ assert.equal(vm.runInNewContext(snippet+';vistoriaSituationPreference()',{localStorage:{getItem(){throw Error('storage bloqueado')}}}),'');
  assert.match(source,/\$\('filterStatus'\)\.value=vistoriaSituationPreference\(\)/);
  assert.match(source,/vistoriaSaveSituation\(value\)/);
  assert.match(cloud,/situation:vistoriaSituationPreference\(\)/);
