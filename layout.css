@@ -504,3 +504,5 @@ body>header .connection svg{display:block;width:17px;height:17px;flex:none}
 body>header .connection.offline{background:#fff0d0;color:#875100;border-color:#f5dba3}
 body>header .connection.sending{background:#e8efff;color:#234d91;border-color:#ccd9f3}
 @media(max-width:480px){body>header .connection{font-size:10px;padding:5px 6px;gap:3px}body>header .connection svg{width:14px;height:14px}}
+
+body>header .connection span{display:inline;border:0;padding:0;margin:0;color:inherit;font:inherit;white-space:nowrap}
