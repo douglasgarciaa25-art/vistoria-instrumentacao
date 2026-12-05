@@ -746,3 +746,29 @@ test('filtros rápidos usam situação existente sem modificar registros',()=>{
  assert.match(src,/vistoriaAreaOpen\.set\(key,false\)/);
  assert.match(css,/\.home-quick-filters button\[aria-pressed="true"\]/);
 });
+
+
+test('checklist compacto conta os quatro estados sem modificar respostas, inclusive N/A',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ const stats=new Function(source.slice(source.indexOf(' function routineVisualStats('),source.indexOf(' let routineViewFilter='))+';return routineVisualStats;')();
+ const rows=['Conforme','Não conforme','Não se aplica','Não verificado'].map(value=>({value}));
+ const original=JSON.stringify(rows);
+ const result=stats(rows);
+ assert.equal(result.total,4);assert.equal(result.answered,3);assert.equal(result.percent,75);assert.equal(result.next,3);
+ assert.equal(result.counts['Não conforme'],1);
+ assert.equal(stats([{value:'Não se aplica'}]).percent,100);
+ assert.equal(stats([{value:'Não se aplica'}]).next,-1);
+ assert.equal(stats([]).answered,0);
+ assert.equal(JSON.stringify(rows),original);
+});
+test('checklist compacto é exclusivo de instrumentos não relacionados a balanças e mantém quatro respostas',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ assert.doesNotThrow(()=>new vm.Script(source));
+ assert.match(source,/const compact=!profileSelect\.value\.startsWith\('Balança'\)/);
+ assert.match(source,/routineProgress\.hidden=!compact/);
+ assert.match(source,/for\(const v of \['Conforme','Não conforme','Não se aplica','Não verificado'\]\)/);
+ assert.match(source,/else label\.append\(input,document\.createTextNode\(v\)\)/);
+ assert.match(source,/updateRoutineFields\(\);save\(\);if\(compact\)paintRoutineProgress\(\)/);
+ assert.match(source,/row\?\.scrollIntoView/);
+ assert.match(source,/data-routine-compact="true"\]>\.quick-save-row\{position:sticky/);
+});
