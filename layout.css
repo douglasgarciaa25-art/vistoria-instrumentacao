@@ -421,14 +421,14 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 @media(max-width:370px){#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:repeat(2,minmax(0,1fr))}#view-home .maintenance-indicators .home-conclusion-ring{grid-column:1/-1;grid-row:auto;width:92px;max-width:100%;margin:0 auto 3px}#view-home .maintenance-indicators .indicator-stat .indicator-caption{font-size:12px}}
 @media(min-width:600px){#view-home .maintenance-indicators .indicator-stat{padding:12px;min-height:100px}#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:minmax(120px,.8fr) repeat(2,minmax(0,1fr));gap:12px}}
 
-/* Dashboard responsivo aprovado: apenas a tela Início. */
-body:has(#view-home:not([hidden])) header{background:linear-gradient(115deg,#251043,#54218a 72%,#321358);color:#fff}
-body:has(#view-home:not([hidden])) header h1,body:has(#view-home:not([hidden])) header .brand small{color:#fff}
-body:has(#view-home:not([hidden])) header .brand>div{border-color:#ffffff45}
-body:has(#view-home:not([hidden])) header .brand>img{background:#fff;border-radius:8px;padding:4px}
-body:has(#view-home:not([hidden])) .app-nav{background:linear-gradient(120deg,#251043,#3b1467);border-color:#ffffff22}
-body:has(#view-home:not([hidden])) .app-nav button{color:#e9dff7}
-body:has(#view-home:not([hidden])) .app-nav button.active{color:#fff;background:#ffffff25;border-color:#b582ef}
+/* Identidade visual global: cabeçalho e navegação em todas as abas; dashboard restrito ao Início. */
+body>header{background:linear-gradient(115deg,#251043,#54218a 72%,#321358);color:#fff}
+body>header h1,body>header .brand small{color:#fff}
+body>header .brand>div{border-color:#ffffff45}
+body>header .brand>img{background:#fff;border-radius:8px;padding:4px}
+body>.app-nav{background:linear-gradient(120deg,#251043,#3b1467);border-color:#ffffff22}
+body>.app-nav button{color:#e9dff7}
+body>.app-nav button.active{color:#fff;background:#ffffff25;border-color:#b582ef}
 #view-home .maintenance-indicators{padding:14px;border-radius:16px;box-shadow:0 4px 18px #32135812}
 #view-home .maintenance-indicators .indicator-heading{font-size:clamp(17px,4.4vw,24px)}
 #view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:minmax(0,.98fr) repeat(2,minmax(0,1fr));gap:6px;margin:12px 0 10px}
