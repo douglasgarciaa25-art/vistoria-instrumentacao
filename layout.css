@@ -420,3 +420,48 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #view-home .maintenance-indicators select:focus-visible,#view-home .maintenance-indicators button:focus-visible{outline:3px solid #8b5cb3;outline-offset:2px}
 @media(max-width:370px){#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:repeat(2,minmax(0,1fr))}#view-home .maintenance-indicators .home-conclusion-ring{grid-column:1/-1;grid-row:auto;width:92px;max-width:100%;margin:0 auto 3px}#view-home .maintenance-indicators .indicator-stat .indicator-caption{font-size:12px}}
 @media(min-width:600px){#view-home .maintenance-indicators .indicator-stat{padding:12px;min-height:100px}#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:minmax(120px,.8fr) repeat(2,minmax(0,1fr));gap:12px}}
+
+/* Dashboard responsivo aprovado: apenas a tela Início. */
+body:has(#view-home:not([hidden])) header{background:linear-gradient(115deg,#251043,#54218a 72%,#321358);color:#fff}
+body:has(#view-home:not([hidden])) header h1,body:has(#view-home:not([hidden])) header .brand small{color:#fff}
+body:has(#view-home:not([hidden])) header .brand>div{border-color:#ffffff45}
+body:has(#view-home:not([hidden])) header .brand>img{background:#fff;border-radius:8px;padding:4px}
+body:has(#view-home:not([hidden])) .app-nav{background:linear-gradient(120deg,#251043,#3b1467);border-color:#ffffff22}
+body:has(#view-home:not([hidden])) .app-nav button{color:#e9dff7}
+body:has(#view-home:not([hidden])) .app-nav button.active{color:#fff;background:#ffffff25;border-color:#b582ef}
+#view-home .maintenance-indicators{padding:14px;border-radius:16px;box-shadow:0 4px 18px #32135812}
+#view-home .maintenance-indicators .indicator-heading{font-size:clamp(17px,4.4vw,24px)}
+#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:minmax(0,.98fr) repeat(2,minmax(0,1fr));gap:6px;margin:12px 0 10px}
+#view-home .maintenance-indicators .home-conclusion-ring{grid-column:1;grid-row:1/span 2;width:100%;max-width:150px;align-self:center;margin:0;box-shadow:0 5px 15px #1685481b;background:conic-gradient(#12943f var(--completion),#e8e3ef 0)}
+#view-home .maintenance-indicators .home-conclusion-ring strong{font-size:clamp(18px,5.8vw,36px)}
+#view-home .maintenance-indicators .home-conclusion-ring small{font-size:10px}
+#view-home .maintenance-indicators .home-conclusion-ring .indicator-icon{color:#351463;margin-bottom:3px}
+#view-home .maintenance-indicators .home-conclusion-ring .indicator-icon svg{width:17px;height:17px}
+#view-home .maintenance-indicators .indicator-stat:not([data-tone="critical"]){position:relative;isolation:isolate;overflow:hidden;min-height:72px;padding:8px;display:grid;grid-template-columns:1fr;grid-template-rows:auto auto 1fr;gap:3px}
+#view-home .maintenance-indicators .indicator-stat:not([data-tone="critical"])::after{content:'';position:absolute;z-index:-1;width:60%;height:40%;right:-12%;bottom:-17%;background:currentColor;opacity:.12;border-radius:65% 20% 0 0;transform:rotate(-15deg)}
+#view-home .maintenance-indicators .indicator-stat .indicator-caption{font-size:11px;overflow-wrap:normal;word-break:normal;hyphens:none}
+#view-home .maintenance-indicators .indicator-stat strong{font-size:clamp(21px,5.8vw,34px);margin-top:0}
+#view-home .maintenance-indicators .indicator-stat>.indicator-icon{justify-content:flex-start}
+#view-home .maintenance-indicators .indicator-stat[data-tone="critical"]{grid-column:1/-1;min-height:44px}
+#view-home .maintenance-indicators .indicator-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);gap:8px;align-items:end;margin-top:12px;border-top:1px solid #e9e4ef;padding-top:10px}
+#view-home .maintenance-indicators .indicator-controls .indicator-area{margin:0;padding:0;border:0;min-width:0}
+#view-home .maintenance-indicators .indicator-controls .indicator-area select{font-size:13px;min-height:44px}
+#view-home .maintenance-indicators .indicator-export{min-height:44px;padding:8px;font-size:11px}
+#view-home .indicator-trend,#view-home .indicator-recent{padding:14px;border-radius:16px;box-shadow:0 4px 18px #3213580d}
+#view-home .indicator-trend h2,#view-home .indicator-recent h2{font-size:17px;color:#351463;display:flex;align-items:center;gap:7px;margin:0 0 8px}
+#view-home .indicator-trend svg[role="img"]{width:100%;height:auto;display:block}
+#view-home .indicator-trend-current{display:block;color:#167442;font-size:27px;line-height:1.2}
+#view-home .indicator-trend p,#view-home .indicator-recent p{color:#655e71;font-size:12px;margin:6px 0 0;line-height:1.4}
+#view-home .indicator-recent-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#view-home .indicator-recent-heading button{min-height:40px;padding:6px 9px;font-size:12px}
+#view-home .indicator-recent-row{display:flex;align-items:center;gap:8px;border-top:1px solid #eee9f3;padding:10px 0}
+#view-home .indicator-recent-row>.indicator-icon{color:#65517c}
+#view-home .indicator-recent-meta{min-width:0;flex:1;display:grid;gap:3px}
+#view-home .indicator-recent-meta strong{font-size:13px;overflow-wrap:anywhere}
+#view-home .indicator-recent-meta small{font-size:11px;color:#6e647a}
+#view-home .indicator-recent-status{font-size:10px;padding:5px 7px;border-radius:7px;background:#fff3d9;color:#875500;font-weight:700;max-width:40%;text-align:center}
+#view-home .indicator-recent-status[data-kind="done"]{background:#e3f5e8;color:#186a38}
+#view-home .indicator-recent-status[data-kind="pending"]{background:#ffe6eb;color:#ac2038}
+#view-home .action-plan>summary{color:#351463}
+@media(max-width:370px){#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:minmax(0,.86fr) repeat(2,minmax(0,1fr));gap:5px}#view-home .maintenance-indicators .indicator-stat:not([data-tone="critical"]){padding:6px;min-height:70px}#view-home .maintenance-indicators .indicator-stat .indicator-caption{font-size:10px;overflow-wrap:normal}#view-home .maintenance-indicators .home-conclusion-ring small{font-size:9px}#view-home .maintenance-indicators .indicator-controls{grid-template-columns:1fr}#view-home .maintenance-indicators .indicator-export{font-size:12px}}
+@media(min-width:760px){#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:minmax(145px,1.2fr) repeat(4,minmax(0,1fr));gap:12px}#view-home .maintenance-indicators .home-conclusion-ring{grid-row:1/span 2;max-width:160px}#view-home .maintenance-indicators .indicator-stat[data-tone="critical"]{grid-column:2/-1}#view-home .maintenance-indicators .indicator-stat:not([data-tone="critical"]){min-height:96px;padding:12px}#view-home .maintenance-indicators .indicator-stat .indicator-caption{font-size:13px}}
