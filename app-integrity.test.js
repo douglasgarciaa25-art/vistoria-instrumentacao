@@ -866,3 +866,17 @@ test('histórico compacto mantém os comandos originais e unifica situação',()
  assert.match(pdf,/Como funciona a importação/);
  assert.equal((html.match(/id="newReport"/g)||[]).length,1);
 });
+
+test('evolução usa revisões reais, área histórica e não calcula dias incompletos',()=>{
+ const src=readFileSync('api/team-reports.mjs','utf8'),ui=readFileSync('management-tools.js','utf8');
+ const f=new Function(src.slice(src.indexOf('const trendAreaName='),src.indexOf('const trendRevisionCache=')).replaceAll('export function','function')+';return {trendReportCounts,trendDayPlans,trendAggregate};')();
+ const counts=new Map([['v1',f.trendReportCounts({meta:{reportArea:'BV'},records:[{status:'Pendente'},{status:'Corrigido'}]})],['v2',f.trendReportCounts({meta:{reportArea:'DW'},records:[{status:'Corrigido'},{status:'Sem pendência'}]})]]);
+ const plans=f.trendDayPlans([{report_id:'r',drive_file_id:'v2'}],[{report_id:'r',revision:1,action:'create',occurred_at:'2026-12-04T10:00:00Z',drive_file_id:'v1'}],['2026-12-04','2026-12-05']);
+ assert.equal(f.trendAggregate(plans[0],counts).scopes[0].rate,50);
+ assert.equal(f.trendAggregate(plans[1],counts).scopes[0].rate,100);
+ assert.equal(f.trendAggregate(plans[0],counts).scopes[1].scope,'area:bv');
+ assert.equal(f.trendAggregate({day:'2026-12-04',entries:['v1',null]},counts).scopes[0].rate,null);
+ assert.match(ui,/last>first\?30\+282\*/);
+ assert.doesNotMatch(ui,/series\.length<2/);
+ assert.match(src,/if\(!m\)return reply\(403/);
+});
