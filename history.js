@@ -73,7 +73,7 @@ if(typeof document.addEventListener==='function'){const flush=()=>{if(saveTimer&
 const VISTORIA_AREA_KEY='vistoria-report-areas-v1';
 const VISTORIA_SITUATION_KEY='vistoria-situation-v1';
 function vistoriaSituationPreference(){
- try{const saved=localStorage.getItem(VISTORIA_SITUATION_KEY);if(['','__all','__finalized','Pendente','Em acompanhamento','Corrigido','Sem pendência'].includes(saved))return saved;return localStorage.getItem('vistoria-show-finalizadas-v1')==='0'?'':'__all';}catch{return '__all';}
+ try{const saved=localStorage.getItem(VISTORIA_SITUATION_KEY);if(['','__all','__finalized','Pendente','Em acompanhamento','Corrigido','Sem pendência'].includes(saved))return saved;return localStorage.getItem('vistoria-show-finalizadas-v1')==='1'?'__all':'';}catch{return '';}
 }
 function vistoriaSaveSituation(value){
  try{localStorage.setItem(VISTORIA_SITUATION_KEY,value);}catch{}

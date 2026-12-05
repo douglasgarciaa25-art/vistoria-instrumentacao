@@ -294,8 +294,9 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #view-home .home-conclusion-ring strong{font-size:24px}
 #view-home .home-conclusion-ring small{font-size:10px;color:#625c70}
 #view-home .home-indicator-summary .indicator-stat[data-tone="critical"]{grid-column:1/-1;background:#fff5f2;flex-direction:row;justify-content:space-between;align-items:center}
-#view-home .home-area-controls{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
-#view-home .home-area-controls button{font-size:12px;padding:7px 10px;min-height:44px;border-radius:18px}
+#view-home .home-quick-filters,#view-home .home-area-controls{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+#view-home .home-quick-filters button,#view-home .home-area-controls button{font-size:12px;padding:7px 10px;min-height:44px;border-radius:18px}
+#view-home .home-quick-filters button[aria-pressed="true"]{background:#351463;color:#fff}
 #historyPanel.home-compact-mode #historyList .vistoria-area-group>summary{padding:8px 10px}
 #historyPanel.home-compact-mode #historyList .home-area-progress{gap:2px;margin-top:3px}
 #historyPanel:not(.home-compact-mode) #historyList .home-area-progress progress{height:9px}
@@ -387,38 +388,3 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #view-cloud .cloud-activity-row[data-state="confirmed"],#view-cloud .cloud-activity-row[data-state="recovered"]{color:#216739}
 #view-cloud .cloud-app-version{font-size:11px;color:#70667d;text-align:center;padding:10px 0}
 #view-cloud .cloud-app-version p{margin:4px 0}
-
-/* Compact home: native situation selector, documents and maintenance metrics. */
-#view-home #historyPanel,#view-home .maintenance-indicators{border-radius:18px;border:1px solid #e3ddeb;box-shadow:0 4px 14px rgba(53,20,99,.06)}
-#view-home .home-documents{margin:12px 0 16px;padding:12px;background:#f8f6fb;border:1px solid #e4ddec;border-radius:14px}
-#view-home .home-documents h3{margin:0 0 10px;font-size:16px;color:var(--purple)}
-#view-home .home-documents-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 8px}
-#view-home .home-documents-actions button{min-height:44px;padding:9px 8px;font-size:12px;border-radius:10px;white-space:normal;line-height:1.3}
-#view-home .home-documents .filebtn{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin:0;padding:10px;background:var(--purple);color:#fff;border-radius:10px;text-align:center;font-size:13px;font-weight:700}
-#view-home .home-document-help{margin:8px 0 0;font-size:12px;color:#655b74}
-#view-home .home-document-help summary{cursor:pointer;min-height:28px;padding:5px 0}
-#view-home .home-document-help p{font-size:12px;line-height:1.5;margin:4px 0}
-#view-home .home-situation-control{display:block;margin:10px 0 8px;font-size:13px;color:#443456}
-#view-home .home-situation-control select,#view-home #historySearch,#view-home .indicator-area select{width:100%;min-height:46px;border-radius:12px;border:1px solid #d8cfe6;background:#fcfbfe;font-size:15px;color:#322545}
-#view-home #historyFilters{margin:8px 0;border:1px solid #e4ddec;border-radius:12px;background:#f8f6fb;padding:8px 12px}
-#view-home #historyFilters>summary{min-height:30px;cursor:pointer;color:#443456;font-size:13px;font-weight:700}
-#view-home .home-area-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-#view-home .home-area-controls button{border-radius:10px;min-height:44px;padding:7px;font-size:12px;white-space:normal}
-#view-home .vistoria-area-tools{margin:10px 0;gap:6px}
-#view-home .vistoria-area-tools small{font-size:12px;line-height:1.45}
-#view-home #historyPanel .selection-bar{padding:10px;background:#f8f6fb;border-radius:12px;border:1px solid #e4ddec;gap:6px}
-#view-home #historyPanel .selection-bar .actions{display:flex;flex-wrap:wrap;gap:6px;width:100%}
-#view-home #historyPanel .selection-bar button{flex:1 1 120px;min-height:44px;font-size:12px;padding:7px 9px;white-space:normal;border-radius:10px}
-#view-home .maintenance-indicators h2{font-size:20px;color:var(--purple);line-height:1.25}
-#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}
-#view-home .home-conclusion-ring{grid-column:1/-1;grid-row:auto;width:116px;margin:4px auto 8px}
-#view-home .home-conclusion-ring strong{font-size:26px}
-#view-home .home-conclusion-ring small{font-size:12px}
-#view-home .maintenance-indicators .indicator-stat{min-height:72px;padding:10px 12px;border-radius:12px;justify-content:space-between;gap:4px;background:#f6f2fb}
-#view-home .maintenance-indicators .indicator-stat span{font-size:12px;line-height:1.25;overflow-wrap:normal;word-break:normal}
-#view-home .maintenance-indicators .indicator-stat[data-tone="pending"]{background:#fff4f4;border-color:#f0d8dc}
-#view-home .maintenance-indicators .indicator-stat[data-tone="progress"]{background:#fffbef;border-color:#eee2c6}
-#view-home .maintenance-indicators .indicator-stat[data-tone="done"]{background:#eef8f1;border-color:#d9ebdd}
-#view-home .maintenance-indicators .indicator-stat[data-tone="critical"]{min-height:48px;background:#fff4f4;border-color:#f0d8dc}
-#view-home .maintenance-indicators>button{width:100%;min-height:46px;border-radius:12px;font-size:13px}
-@media(min-width:480px){#view-home .maintenance-indicators .indicator-grid.home-indicator-summary{grid-template-columns:124px repeat(2,minmax(0,1fr))}#view-home .home-conclusion-ring{grid-column:1;grid-row:1/span 2;margin:0}}

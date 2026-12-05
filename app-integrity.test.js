@@ -739,19 +739,12 @@ test('gráfico geral pondera todos os pontos e não médias de áreas',()=>{
  assert.deepEqual(stats(['Corrigido','Sem pendência','Pendente','Em acompanhamento','Outro'].map(status=>({p:{status}}))),{total:5,done:2,rate:40});
  assert.match(src,/ring\.setAttribute\('aria-label'/);
 });
-test('seletor recolhido reutiliza a situação original e mantém ações do histórico',()=>{
- const src=readFileSync('layout.js','utf8'),css=readFileSync('layout.css','utf8'),html=readFileSync('index.html','utf8'),logic=readFileSync('improvements.js','utf8');
- assert.doesNotThrow(()=>new vm.Script(src));
- assert.match(src,/const situationControl=\$\('filterStatus'\)\.closest\('label'\)/);
- assert.match(src,/searchLabel\.after\(situationControl,filters,areaControls\)/);
- assert.match(logic,/vistoriaSetSituation\(\$\('filterStatus'\)\.value,\$\('filterStatus'\)\)/);
- assert.equal((html.match(/id="filterStatus"/g)||[]).length,1);
- assert.doesNotMatch(src,/dataset\.homeSituation/);
+test('filtros rápidos usam situação existente sem modificar registros',()=>{
+ const src=readFileSync('layout.js','utf8'),css=readFileSync('layout.css','utf8');
+ assert.match(src,/vistoriaSetSituation\(value,\$\('filterStatus'\)\)/);
  assert.match(src,/modeControl\.onclick=.*home-compact-mode/);
  assert.match(src,/vistoriaAreaOpen\.set\(key,false\)/);
- assert.match(src,/docsActions\.append\(\$\('pdfAll'\),\$\('backupAll'\)\)/);
- assert.match(src,/docs\.append\(importer\)/);
- assert.match(css,/\.home-situation-control select/);
+ assert.match(css,/\.home-quick-filters button\[aria-pressed="true"\]/);
 });
 
 
