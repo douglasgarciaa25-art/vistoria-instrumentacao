@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v229-home-restaurado';
+const CACHE='vistoria-shell-v230-indicadores-visual';
 importScripts('/background-sync.js');
 const FILES=['/work-hours.js','/weekly-v2-core.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
