@@ -286,3 +286,18 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #view-home .maintenance-indicators .indicator-stat{padding:8px;gap:3px}
 #view-home .maintenance-indicators .indicator-stat strong{font-size:22px}
 @media(max-width:750px){#view-home .maintenance-indicators .indicator-grid{grid-template-columns:repeat(3,minmax(0,1fr))}#view-home .maintenance-indicators .indicator-stat span{font-size:11px;overflow-wrap:anywhere}#view-home #historyPanel{padding:12px}#historyList .vistoria-area-group>summary{padding:9px 10px}}
+
+
+#view-home .home-indicator-summary{grid-template-columns:110px repeat(2,minmax(0,1fr));align-items:stretch}
+#view-home .home-conclusion-ring{grid-column:1;grid-row:1/span 2;align-self:center;justify-self:center;width:100px;aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:conic-gradient(#277c50 var(--completion),#e9e4ef 0)}
+#view-home .home-conclusion-ring>div{display:flex;flex-direction:column;align-items:center;justify-content:center;width:81%;height:81%;background:white;border-radius:50%;color:#351463}
+#view-home .home-conclusion-ring strong{font-size:24px}
+#view-home .home-conclusion-ring small{font-size:10px;color:#625c70}
+#view-home .home-indicator-summary .indicator-stat[data-tone="critical"]{grid-column:1/-1;background:#fff5f2;flex-direction:row;justify-content:space-between;align-items:center}
+#view-home .home-quick-filters,#view-home .home-area-controls{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+#view-home .home-quick-filters button,#view-home .home-area-controls button{font-size:12px;padding:7px 10px;min-height:44px;border-radius:18px}
+#view-home .home-quick-filters button[aria-pressed="true"]{background:#351463;color:#fff}
+#historyPanel.home-compact-mode #historyList .vistoria-area-group>summary{padding:8px 10px}
+#historyPanel.home-compact-mode #historyList .home-area-progress{gap:2px;margin-top:3px}
+#historyPanel:not(.home-compact-mode) #historyList .home-area-progress progress{height:9px}
+@media(max-width:360px){#view-home .home-indicator-summary{grid-template-columns:85px repeat(2,minmax(0,1fr))}#view-home .home-conclusion-ring{width:80px}#view-home .home-conclusion-ring strong{font-size:20px}}
