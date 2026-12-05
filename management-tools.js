@@ -33,21 +33,32 @@ function indicatorTrendSeries(saved,day,rate){
 function indicatorRecentRows(saved,area){
  return (saved||[]).filter(row=>row?.document?.records?.length&&(!area||vistoriaAreaKey(vistoriaReportArea(row.document))===area)).slice().sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||''))).slice(0,3);
 }
+let sharedTrend=null,trendRequested=0,trendLoading=false;
+function refreshSharedTrend(){
+ const client=window.VistoriaGoogleDrive;if(!client?.canReadIndicatorTrend?.()){sharedTrend=null;trendRequested=0;return;}
+ if(trendLoading||!navigator.onLine||document.visibilityState==='hidden'||Date.now()-trendRequested<60000)return;
+ trendLoading=true;trendRequested=Date.now();client.teamIndicatorTrend().then(result=>{if(result?.scope==='active-team-reports'&&Array.isArray(result.days))sharedTrend=result;}).catch(()=>{}).finally(()=>{trendLoading=false;updateTrend(rows());});
+}
 function updateTrend(data){
  const rate=homeIndicatorStats(data).rate;let saved={};const key='vistoria-indicator-trend-v1';
  try{const raw=JSON.parse(localStorage.getItem(key)||'{}');if(raw&&typeof raw==='object'&&!Array.isArray(raw))saved=raw;}catch{}
- const scope='area:'+filter.value,series=indicatorTrendSeries(saved[scope],today(),rate);
- try{saved[scope]=series;const keys=Object.keys(saved);for(const k of keys.slice(0,Math.max(0,keys.length-80)))delete saved[k];localStorage.setItem(key,JSON.stringify(saved));}catch{}
+ const scope='area:'+filter.value,localSeries=indicatorTrendSeries(saved[scope],today(),rate);
+ try{saved[scope]=localSeries;const keys=Object.keys(saved);for(const k of keys.slice(0,Math.max(0,keys.length-80)))delete saved[k];localStorage.setItem(key,JSON.stringify(saved));}catch{}
+ refreshSharedTrend();
+ const shared=!!sharedTrend&&window.VistoriaGoogleDrive?.canReadIndicatorTrend?.();
+ const scopeKey=filter.value?'area:'+filter.value:'all';
+ const source=shared?sharedTrend.days.map(d=>({day:d.day,rate:d.scopes?.find(s=>s.scope===scopeKey)?.rate??null,missing:d.missing})):localSeries;
+ const series=source.filter(v=>Number.isInteger(v.rate)&&v.rate>=0&&v.rate<=100);
  trendBody.replaceChildren();
- if(rate===null){trendBody.append(el('p','Sem pontos registrados nesta área.'));return;}
- if(series.length<2){const label=el('strong',rate+'%');label.className='indicator-trend-current';trendBody.append(label,el('p','Primeira medição registrada. A evolução será exibida conforme houver novos dias de acompanhamento.'));return;}
+ if(!series.length){trendBody.append(el('p',shared?'Sem medições completas nesta área no período.':'Sem pontos registrados nesta área.'));return;}
+ const label=el('strong',series[series.length-1].rate+'%');label.className='indicator-trend-current';trendBody.append(label);
  const ns='http://www.w3.org/2000/svg';const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 320 115');svg.setAttribute('role','img');svg.setAttribute('aria-label','Evolução da conclusão: '+series.map(v=>v.day+' '+v.rate+'%').join(', '));
  const add=(tag,attrs,label)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(label)n.textContent=label;svg.append(n);return n;};
- const x=i=>30+282*i/(series.length-1),y=v=>94-v*.8;
+ const dayNum=d=>Date.parse(d+'T12:00:00Z');const first=dayNum(source[0].day),last=dayNum(source[source.length-1].day);const x=i=>last>first?30+282*(dayNum(series[i].day)-first)/(last-first):171,y=v=>94-v*.8;
  for(const value of [0,50,100]){add('line',{x1:30,x2:312,y1:y(value),y2:y(value),stroke:'#e3e1e9'});add('text',{x:0,y:y(value)+3,fill:'#746c80','font-size':9},value+'%');}
- const pts=series.map((v,i)=>x(i)+','+y(v.rate));add('polygon',{points:'30,94 '+pts.join(' ')+' 312,94',fill:'#dff2e5'});add('polyline',{points:pts.join(' '),fill:'none',stroke:'#168548','stroke-width':2.5,'stroke-linejoin':'round'});
+ const pts=series.map((v,i)=>x(i)+','+y(v.rate));if(series.length>1&&!source.some(v=>v.rate===null)){add('polygon',{points:x(0)+',94 '+pts.join(' ')+' '+x(series.length-1)+',94',fill:'#dff2e5'});add('polyline',{points:pts.join(' '),fill:'none',stroke:'#168548','stroke-width':2.5,'stroke-linejoin':'round'});}
  series.forEach((v,i)=>{add('circle',{cx:x(i),cy:y(v.rate),r:3,fill:'#fff',stroke:'#168548','stroke-width':2});add('text',{x:x(i),y:109,'text-anchor':i===0?'start':i===series.length-1?'end':'middle',fill:'#62596e','font-size':9},v.day.slice(8,10)+'/'+v.day.slice(5,7));});
- trendBody.append(svg,el('p','Últimas medições diárias disponíveis neste aparelho.'));
+ trendBody.append(svg,el('p',shared?'Histórico das vistorias atualmente ativas da equipe · revisões reais.':'Medições deste aparelho · histórico da equipe ainda não confirmado.'));if(shared&&source.some(v=>v.missing))trendBody.append(el('p','Dias com revisões indisponíveis não têm percentual calculado.'));
 }
 function updateRecent(){
  recentBody.replaceChildren();
@@ -77,6 +88,7 @@ function update(){
  const meter=el('progress');meter.max=Math.max(1,data.length);meter.value=done;meter.setAttribute('aria-label','Índice de conclusão');completion.append(meter);completion.classList.add('home-sr-only');summary.append(completion);
  updateTrend(data);updateRecent();
 }
+setInterval(()=>{if(document.visibilityState==='visible'&&!home.hidden)updateTrend(rows());},60000);window.addEventListener('online',()=>{trendRequested=0;updateTrend(rows());});
 filter.onchange=update;for(const event of ['vistoria-saved','vistoria-history-refreshed','vistoria-dirty'])document.addEventListener(event,update);new MutationObserver(update).observe(document.getElementById('historyList'),{childList:true});new MutationObserver(update).observe(document.getElementById('entries'),{childList:true});update();
 const cell=v=>{let s=String(v??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 csv.onclick=()=>{const table=[['OS / referência','Data','TAG','Área da vistoria','Localização do ponto','Equipamento','Prioridade','Situação','Responsável','Prazo','Condição','Ação'],...rows().map(({p,m,area})=>[p.pointWorkOrder||m.workOrder||m.number,m.date,p.tag,area,p.area,p.equipment,p.priority,p.status,p.owner,p.deadline,p.problem,p.action])];download(new Blob(['\ufeff'+table.map(row=>row.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'Indicadores-vistoria-'+today()+'.csv')};

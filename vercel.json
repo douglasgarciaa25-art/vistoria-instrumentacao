@@ -61,7 +61,10 @@
     },
     {
       "src": "api/team-reports.mjs",
-      "use": "@vercel/node"
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 60
+      }
     },
     {
       "src": "api/team.mjs",
