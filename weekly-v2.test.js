@@ -102,7 +102,9 @@ test('layout compacto: preenchimento principal sem gestão ou históricos, foco 
  for(const id of ['wdSearch','wdForm','wdStart','wdEnd','wdSave','wdCancel','wdNew','wdAdvancedFilters'])assert.ok(field.includes('id="'+id+'"'),id);
  for(const id of ['wdTeam','wdPersonalActivity','wdRosterHistory']){assert.ok(!field.includes('id="'+id+'"'));assert.ok(manager.includes('<details id="'+id+'"'));}
  assert.ok(jobs.includes('<details id="wdJobHistory" hidden>'));
- assert.match(source,/unitJobs\.filter\(j=>j\.state!=='synced'\)/);
+ assert.match(source,/wdSendPending=jobs\.filter\(j=>j\.state!=='synced'\)/);
+ assert.match(source,/wdSendHistory=jobs\.filter\(j=>j\.state==='synced'\)/);
+ assert.match(source,/const jobs=\(direct\?\.jobs\|\|\[\]\)\.filter\(j=>j\.unit===unit\)/);
  assert.match(source,/rosterJobs\.filter\(j=>j\.state!=='synced'\)/);
  assert.match(source,/wdFormFocus\(true\);\$\('wdForm'\)\.scrollIntoView/);
  assert.match(source,/wdFormFocus\(false\);\$\('wdForm'\)\.hidden=true/);
@@ -333,7 +335,7 @@ test('cartão da OS exibe vistoria vinculada local ou da equipe sem confundir n�
 });
 
 test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administrador, sem liberar ações administrativas',async()=>{
- const manager={source_sheet:'Programadas Instrumentação DW',source_range:'Q1:U29',captured_at:'2026-12-03T11:00:00Z',daily:{names:['Alenir','Urias','Alexandre'],rows:[{day:'SEGUNDA',cells:[{value:'0:00',color:'#e97a74'},{value:'8:00',color:'#57bb8a'},{value:'0:00',color:'#e97a74'}]}]},weekend:{names:[],rows:[{day:'SÁBADO',cells:[]}]},metrics:Array.from({length:10},(_,i)=>({label:'Indicador '+i,value:String(i)})),justifications:['Exemplo']};
+ const manager={source_sheet:'Programadas Instrumentação DW',source_range:'Q1:U29',captured_at:'2026-12-03T11:00:00Z',daily:{names:['Alenir','Urias','Alexandre'],rows:[{day:'SEGUNDA',cells:[{value:'0:00',color:'#e97a74'},{value:'8:00',color:'#57bb8a'},{value:'0:00',color:'#e97a74'}]}]},weekend:{names:[],rows:[{day:'SÁBADO',cells:[]}]},metrics:Array.from({length:10},(_,i)=>({label:'Indicador '+i,value:String(i)})),justifications:['Exemplo','OS 00123 | TAG-TESTE | SEGUNDA | Motivo: Equipamento indisponível | Técnico: Alenir']};
  const groups=['BV','DW'].map(unit=>({unit,planned:true,techs:manager.daily.names,manager,items:[]}));
  groups.push({unit:'Outra',planned:true,read_only:true,techs:[],manager,items:[]});
  const db=async p=>p.includes('select=original_payload')?[{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups}}]:[];
@@ -342,10 +344,10 @@ test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administra
  for(let i=0;i<2;i++)assert.deepEqual(normal.body.direct.groups[i].manager,admin.body.direct.groups[i].manager);
  assert.equal(normal.body.direct.groups[2].manager,undefined);assert.deepEqual(normal.body.direct.rosterJobs,[]);
  const src=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
- const fn=src.slice(src.indexOf(' function renderNativeManager('),src.indexOf(' let wdTeamPendingId='));
+ const fn=src.slice(src.indexOf(' const parseManagerJustification='),src.indexOf(' let wdTeamPendingId='));
  const el=()=>({hidden:false,innerHTML:'',querySelector:()=>({append(){}})}),els={wdNativeManager:el(),wdSummary:el(),wdChart:el()};
  const ctx={$:id=>els[id],member:{admin:false},direct:{groups},C,esc:v=>String(v??''),wdValid:()=>true,wdHH:v=>String(v),document:{createElement:()=>({setAttribute(){}})}};
- vm.runInNewContext(fn,ctx);assert.equal(ctx.renderNativeManager('DW'),true);assert.equal(els.wdNativeManager.hidden,false);assert.equal(els.wdSummary.hidden,true);assert.equal(els.wdChart.hidden,true);assert.match(els.wdNativeManager.innerHTML,/Alenir/);assert.match(els.wdNativeManager.innerHTML,/Urias/);assert.match(els.wdNativeManager.innerHTML,/#57bb8a/);const techHtml=els.wdNativeManager.innerHTML;ctx.member.admin=true;ctx.renderNativeManager('DW');assert.equal(els.wdNativeManager.innerHTML,techHtml);
+ vm.runInNewContext(fn,ctx);assert.equal(ctx.renderNativeManager('DW'),true);assert.equal(els.wdNativeManager.hidden,false);assert.equal(els.wdSummary.hidden,true);assert.equal(els.wdChart.hidden,true);assert.match(els.wdNativeManager.innerHTML,/Alenir/);assert.match(els.wdNativeManager.innerHTML,/Urias/);assert.match(els.wdNativeManager.innerHTML,/#57bb8a/);assert.match(els.wdNativeManager.innerHTML,/OS 00123/);assert.match(els.wdNativeManager.innerHTML,/Equipamento indisponível/);const techHtml=els.wdNativeManager.innerHTML;ctx.member.admin=true;ctx.renderNativeManager('DW');assert.equal(els.wdNativeManager.innerHTML,techHtml);
  assert.match(src,/el.hidden=!member\?\.admin\|\|!g\|\|wdReadOnly\(\)/);
 });
 
@@ -553,12 +555,13 @@ test('worker do Drive reserva IDs uma única vez, conserva fila e não duplica a
 test('remanejamento não confirmado bloqueia salvar, excluir, não executar e abrir vistoria',()=>{
  const ui=readFileSync('weekly-v2-ui.js','utf8');
  const pending=ui.slice(ui.indexOf(' function wdDayPending()'),ui.indexOf(' function weeklyVistoriaDraft()'));
- const nodes={wdMoveDayFields:{hidden:false},wdMoveDay:{value:'QUINTA'},wdResult:{textContent:''}};
+ const nodes={wdMoveDayFields:{hidden:false},wdMoveEditor:{hidden:false},wdMoveDay:{value:'QUINTA'},wdResult:{textContent:''}};
  const context=vm.createContext({$:id=>nodes[id],directNew:false,directSelected:{day:'TERÇA'}});
  vm.runInContext(pending,context);
  assert.equal(context.wdDayPending(),true);
  assert.equal(context.wdRequireConfirmedDay(),false);
  assert.match(nodes.wdResult.textContent,/Nenhuma hora foi lançada/);
+ nodes.wdMoveEditor.hidden=true;assert.equal(context.wdDayPending(),false);nodes.wdMoveEditor.hidden=false;assert.equal(context.wdDayPending(),true);
  context.directSelected.day='QUINTA';assert.equal(context.wdRequireConfirmedDay(),true);
  context.directNew=true;nodes.wdMoveDay.value='SEXTA';assert.equal(context.wdDayPending(),false);
  assert.match(ui,/function submitDirect\(reset=false\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
