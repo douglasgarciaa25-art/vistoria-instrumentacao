@@ -6,7 +6,7 @@
  const formatDate=d=>d?String(d).split('-').reverse().join('/'):'A definir';
  let mode='live',plans=[],logs=[],previousLogs=[],member=null,sheetReference={},original=null,activePanel='direct',direct=null,request=0,importRows=[],pendingId=null,pendingFingerprint='',loadedWeek='',busy=false;
  const demo=new Map();
- const O=window.VistoriaWeeklyOffline;let localJobs=[],cacheUsed=false,cacheStamp='',offlineDrainAt=0,offlineDrainBusy=false,offlineMoveContext=null;
+ const O=window.VistoriaWeeklyOffline;let localJobs=[],cacheUsed=false,cacheStamp='',offlineDrainAt=0,offlineDrainBusy=false,offlineMoveContext=null,offlinePaintKey='';
  const offlineSubject=()=>window.VistoriaGoogleDrive?.weeklyOfflineSubject?.()||'';
  view.innerHTML=`<div class="view-heading"><div><p class="eyebrow">FL05 · MANUTENÇÃO</p><h2>Apontamento semanal</h2></div></div>
  <section class="card weekly-top"><h3 id="wdHeaderTitle" hidden>Apontamento de horas</h3><div class="weekly-actions"><label class="wv-week-label">Semana de programação<select id="wvWeek" aria-label="Semana de programação"></select></label><button type="button" id="wvRefresh" class="wv-refresh" aria-label="Atualizar apontamento"><svg class="wv-refresh-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5M6 8a7 7 0 0 1 11-3l3 3M4 16l3 3a7 7 0 0 0 11-3"/></svg><span id="wvRefreshText">Atualizar</span></button></div><p id="wvPeriod"></p><div id="wdHeaderWeek" hidden><div class="wd-header-ring"><strong id="wdHeaderPercent">—</strong><small>HH executadas</small></div><div class="wd-header-values"><div><span>HH planejadas</span><strong id="wdHeaderPlanned">—</strong></div><div><span>HH executadas</span><strong id="wdHeaderActual">—</strong></div><div><span id="wdHeaderBalanceLabel">Saldo planejado</span><strong id="wdHeaderBalance">—</strong></div></div><p id="wdHeaderSource" class="wd-header-source"></p></div><p id="wvStatus" role="status" aria-live="polite"></p><details class="wd-source"><summary>Origem e atualização</summary><a href="/api/weekly-sheet" target="_blank" rel="noopener">Abrir planilha on-line</a><p id="wvSheetRef" class="muted">Referência: Apontamento Semanal BV-27/26.</p></details></section>
@@ -62,11 +62,11 @@
   const subject=offlineSubject(),w=week(),online=navigator.onLine!==false;
   if(!subject||member?.subject!==subject||!O){if(online)return api('POST',body);throw Error('Conta e programação não verificadas para uso offline.');}
   const b={...body,id:body.id||crypto.randomUUID()},row={os:target.os,description:target.description,tag:target.tag,day:target.day};
-  if(b.action==='direct-not-executed')b.offline_previous_line=offlinePreviousLine(wdGroup(),target);
+  if(b.action==='direct-not-executed'){b.offline_previous_line=offlinePreviousLine(wdGroup(),target);const hh=target.team_total_minutes??target.total_minutes;if(typeof hh==='number'&&Number.isFinite(hh)&&hh>=0)b.offline_expected_hours=hh;}
   const job=await O.enqueue(subject,w,b,row,{inFlight:online});
   if(!online){await readLocalJobs();return {state:'local-pending',localId:job.id};}
   try{
-   const result=await window.VistoriaGoogleDrive.weeklyRequest('POST',w,{...body,id:b.id,offline_subject:subject});
+   const result=await window.VistoriaGoogleDrive.weeklyRequest('POST',w,{...(cacheUsed?b:body),id:b.id,offline_subject:subject});
    if(!O.accepted(result))throw Object.assign(Error('Envio não confirmado.'),{status:503});
    await O.foregroundResult(job,{accepted:true});await readLocalJobs();return result;
   }catch(e){
@@ -104,6 +104,7 @@
  async function refreshOfflineDisplay(){
   await readLocalJobs();
   if(view.hidden||mode!=='live')return;
+  const paint=JSON.stringify([week(),$('wdUnit').value,localJobs,!!O?.isRunning()]);if(paint===offlinePaintKey)return;offlinePaintKey=paint;
   if(direct&&loadedWeek===week()){$('wdPendingCount').textContent=String((direct.jobs||[]).filter(j=>j.unit===$('wdUnit').value&&['pending','conflict'].includes(j.state)).length+localJobsFor($('wdUnit').value).length||'');wdRenderSends($('wdUnit').value);if($('wdForm').hidden)renderDirectRows();else wdTimePreview();}
  }
  function offlineChanged(){void refreshOfflineDisplay();}
