@@ -86,8 +86,9 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    if(req.method==='POST'&&req.body?.action==='direct-not-executed'){
     const b=req.body;
     if(week!==currentProgrammingWeek()||!['BV','DW'].includes(b.unit)||typeof b.signature!=='string'||typeof b.row_key!=='string'||typeof b.technician!=='string'||typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000)return reply(400,{error:'Informe a OS, o técnico e a justificativa (até 1000 caracteres).'});
+    if(b.offline_expected_hours!==undefined&&(!Number.isFinite(b.offline_expected_hours)||b.offline_expected_hours<0))return reply(400,{error:'Referência local de HH inválida.'});
     if(b.offline_previous_line!==undefined&&(typeof b.offline_previous_line!=='string'||b.offline_previous_line.length>3000))return reply(400,{error:'Referência local de justificativa inválida.'});
-    try{return reply(200,{ok:true,...await notExecuted({unit:b.unit,rowKey:b.row_key,week,signature:b.signature,actor:member.google_subject,technician:b.technician,registeredBy:clean(member.technician_name,120),reason:b.reason,...(b.offline_previous_line!==undefined?{offlinePreviousLine:b.offline_previous_line}:{})},{db})});}catch(e){return reply(409,{error:e.message});}
+    try{return reply(200,{ok:true,...await notExecuted({unit:b.unit,rowKey:b.row_key,week,signature:b.signature,actor:member.google_subject,technician:b.technician,registeredBy:clean(member.technician_name,120),reason:b.reason,...(b.offline_previous_line!==undefined?{offlinePreviousLine:b.offline_previous_line}:{}),...(b.offline_expected_hours!==undefined?{offlineExpectedHours:b.offline_expected_hours}:{})},{db})});}catch(e){return reply(409,{error:e.message});}
    }
    if(req.method==='POST'&&req.body?.action==='direct-move-day'){
     const b=req.body;
@@ -175,7 +176,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
      }
      const date=C.directDay(week,target.day);if(!date)return reply(400,{error:'Dia da atividade inválido'});
      let d;try{d=C.duration(resetting?target.previous_start:b.start,resetting?target.previous_end:b.end,0);}catch(e){return reply(400,{error:e.message})}
-     const submittedAt=new Date();target.work_schedule={recorded_at:submittedAt.toISOString(),activity_date:date,outside_recording_window:!admInHours(submittedAt),outside_activity_window:admActivityOutside(date,d.start_min,d.end_min),note:clean(b.work_schedule_note,1000)};
+     const submittedAt=new Date(),localStamp=typeof b.offline_recorded_at==='string'?Date.parse(b.offline_recorded_at):NaN;target.work_schedule={recorded_at:submittedAt.toISOString(),...(Number.isFinite(localStamp)&&localStamp<=submittedAt.getTime()+300000&&localStamp>=submittedAt.getTime()-30*86400000?{client_recorded_at_unverified:new Date(localStamp).toISOString(),offline_replay:true}:{}),activity_date:date,outside_recording_window:!admInHours(submittedAt),outside_activity_window:admActivityOutside(date,d.start_min,d.end_min),note:clean(b.work_schedule_note,1000)};
      // Check hours already recorded in this unit, including across midnight. BV/DW may be duplicate views.
      const base=Date.parse(date+'T00:00:00Z')/60000, a=base+d.start_min,z=base+d.end_min;
      const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){if(editing&&group.planned===b.planned&&C.directRowKey(item)===C.directRowKey(target))continue;const t=item.technicians.find(v=>name===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(C.directTime(t.start),C.directTime(t.end),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes,item.os]);}catch{}}
