@@ -301,3 +301,46 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #historyPanel.home-compact-mode #historyList .home-area-progress{gap:2px;margin-top:3px}
 #historyPanel:not(.home-compact-mode) #historyList .home-area-progress progress{height:9px}
 @media(max-width:360px){#view-home .home-indicator-summary{grid-template-columns:85px repeat(2,minmax(0,1fr))}#view-home .home-conclusion-ring{width:80px}#view-home .home-conclusion-ring strong{font-size:20px}}
+
+
+/* Central de relatórios: apresentação e seleção; exportador original intacto. */
+#view-review .report-workspace-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:5px;background:#fff;border:1px solid var(--line);border-radius:12px;margin:8px 0 12px}
+#view-review .report-workspace-tabs button{min-height:46px;padding:8px 4px;font-size:12px;border:0;box-shadow:none;color:#513b6a;background:#f7f4fa}
+#view-review .report-workspace-tabs button[aria-pressed="true"]{background:#351463;color:white}
+#view-review [hidden]{display:none!important}
+#view-review .report-workspace-panel{min-width:0}
+#view-review .report-inline-selection{width:auto;max-height:none;padding:12px;margin:0;overflow:visible;box-shadow:none;border:1px solid var(--line);border-radius:12px}
+#view-review .report-inline-selection .report-origin{margin:0;color:#51465d;font-size:12px}
+#view-review .report-inline-selection .report-filters{margin:0;gap:7px}
+#view-review .report-inline-selection #selectionTools{margin:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#view-review .report-view-controls,#view-review .report-filter-chips{display:flex;flex-wrap:wrap;gap:5px}
+#view-review .report-view-controls button{flex:1;min-height:42px;padding:7px 5px;font-size:12px}
+#view-review .report-filter-chips button{flex:1;min-height:42px;padding:5px 4px;border-radius:8px;white-space:normal;font-size:11px}
+#view-review .report-filter-chips button[aria-pressed="true"]{background:#351463;color:#fff;border-color:#351463}
+#view-review #selectionDialogList{display:grid;gap:8px;margin-top:10px}
+#view-review .report-area-card{border:1px solid #e3dce9;border-radius:10px;padding:8px;background:#faf8fc}
+#view-review .report-area-heading{display:flex;align-items:center;gap:8px}
+#view-review .report-area-heading>input{width:22px;height:22px;flex:none;accent-color:#351463;margin:0}
+#view-review .report-area-toggle{flex:1;min-width:0;display:grid;text-align:left;justify-items:start;gap:4px;position:relative;padding:8px 26px 8px 8px;min-height:48px;border:0;background:transparent;box-shadow:none;color:#351463}
+#view-review .report-area-toggle small{font-size:11px;font-weight:400;color:#6b6079;white-space:normal}
+#view-review .report-area-toggle:after{content:'▾';position:absolute;right:9px;top:16px}
+#view-review .report-area-toggle[aria-expanded="true"]:after{content:'▴'}
+#view-review .report-area-content{display:grid;gap:4px}
+#view-review .report-compact-point{border-top:1px solid #e7e1ed;padding:6px 0}
+#view-review .report-compact-point .selection-dialog-row{border:0;padding:4px;min-height:44px}
+#view-review .report-point-status[data-status="Pendente"]{color:#a32f36;font-weight:700}
+#view-review .report-point-status[data-status="Em acompanhamento"]{color:#865b14;font-weight:700}
+#view-review .report-point-status[data-status="Corrigido"],#view-review .report-point-status[data-status="Sem pendência"]{color:#216739;font-weight:700}
+#view-review .report-compact-mode .report-point-meta{display:none}
+#view-review .report-inline-detail{margin:0 4px 2px 34px;padding:0;color:#51465d}
+#view-review .report-inline-detail summary{cursor:pointer;font-size:12px;padding:8px 0;min-height:32px}
+#view-review .report-inline-detail p{font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+#view-review .report-preview-guide{font-size:12px;color:#6b6079;padding:4px 8px;margin:0 0 8px}
+#view-review .report-export-dock{position:sticky;top:auto;bottom:0;z-index:12;display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#fff;padding:10px;border:1px solid #ded6e7;border-radius:12px;margin:12px 0;box-shadow:0 -4px 16px #25123b12}
+#view-review #reportDockCount{grid-column:1/-1;text-align:center;font-size:12px;color:#51465d;margin:0}
+#view-review .report-export-dock #previewSelectedPdf,#view-review .report-export-dock #pdfSelectedPoints{width:100%;min-width:0;min-height:46px;margin:0;font-size:13px;padding:8px 4px}
+#view-review .report-export-dock #previewSelectedPdf{background:#351463;color:#fff;border-color:#351463}
+#view-review .report-export-dock #pdfSelectedPoints{background:#c1dd99;color:#294c24;border-color:#c1dd99}
+#view-review .report-export-dock button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:750px){#view-review .report-export-dock{top:auto;bottom:var(--report-nav-height,65px)}}
+@media print{#view-review .report-workspace-tabs,#view-review .report-inline-selection,#view-review .report-export-dock{display:none!important}}
