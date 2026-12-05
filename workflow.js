@@ -239,7 +239,7 @@
  $('reportStatusFilter').onchange=applyScopeOrStatus;
 
  $('onlySelectedPoints').onchange=filterReport;
- $('togglePointSelection').onclick=()=>{if(reportInlineReady)setReportTab('points');else selectionDialog.showModal();filterReport()};
+ $('togglePointSelection').onclick=()=>{if(reportInlineReady)setReportTab('points');else if(selectionDialog.children.length)selectionDialog.showModal();else return notify('Seleção de pontos indisponível. Reabra o aplicativo.');filterReport()};
  $('closePointSelection').onclick=$('confirmPointSelection').onclick=()=>{if(reportInlineReady)setReportTab('preview');else selectionDialog.close();};
  $('selectionDialogList').addEventListener('change',e=>{const id=e.target.dataset.dialogPoint;if(!id)return;initialSelectionPending=false;if(e.target.checked)selectedPoints.add(id);else selectedPoints.delete(id);invalidateSummary();filterReport()});
  function invalidateSummary(){const field=$('summaryText');if(field)field.value='';}
@@ -280,13 +280,13 @@
   }
   const pointsPanel=reportPanels.get('points'),previewPanel=reportPanels.get('preview'),toolsPanel=reportPanels.get('tools');
   report.insertBefore(tabs,dock);for(const panel of reportPanels.values())report.insertBefore(panel,dock);
-  const selector=document.createElement('div');selector.className='card report-inline-selection report-selection-dialog';selector.append(...selectionDialog.children);
-  selector.querySelector('.selection-dialog-head').hidden=true;selector.querySelector('.selection-dialog-footer').hidden=true;
+  const selector=document.createElement('div');selector.className='card report-inline-selection report-selection-dialog';pointsPanel.append(selector);selector.append(...selectionDialog.children);
+  selector.querySelector('.selection-dialog-head').hidden=true;const selectionFooter=selector.querySelector('.selection-dialog-footer');selectionFooter.hidden=false;
   const viewControls=document.createElement('div');viewControls.className='report-view-controls';
   const compact=document.createElement('button');compact.type='button';compact.className='secondary';compact.textContent='Modo detalhado';compact.onclick=()=>{reportCompact=!reportCompact;selector.classList.toggle('report-compact-mode',reportCompact);compact.textContent=reportCompact?'Modo detalhado':'Modo compacto';};
   selector.classList.add('report-compact-mode');
   const collapse=document.createElement('button');collapse.type='button';collapse.className='secondary';collapse.textContent='Recolher áreas';collapse.onclick=()=>{const groups=reportAreaGroups(selectableRows());const allOpen=groups.every(([area])=>reportAreaOpen.get(area)===true);for(const [area] of groups)reportAreaOpen.set(area,!allOpen);collapse.textContent=allOpen?'Expandir áreas':'Recolher áreas';renderSelectionDialog();};
-  viewControls.append(compact,collapse);$('selectionTools').after(viewControls);pointsPanel.append(selector);
+  viewControls.append(compact,collapse);selector.querySelector('#selectionTools').after(viewControls);
   const chips=document.createElement('div');chips.className='report-filter-chips';
   for(const [value,label] of [['','Todos'],['Pendente','Pendentes'],['Em acompanhamento','Acomp.'],['finalizados','Finalizados']]){
    const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.dataset.reportFilter=value;button.onclick=()=>{$('reportStatusFilter').value=value;applyScopeOrStatus();};chips.append(button);
@@ -299,6 +299,7 @@
   toolsPanel.append(exec,extras);
   const count=document.createElement('p');count.id='reportDockCount';count.setAttribute('role','status');dock.prepend(count);
   selectionBar.hidden=true;
+  selectionDialog.remove();
   reportInlineReady=true;setReportTab('points');
   const note=[...review.children].find(el=>el.matches('p.muted')&&el.textContent.startsWith('PDF:'));if(note&&formats)formats.append(note);
   const nav=document.querySelector('.app-nav');if(nav&&typeof ResizeObserver!=='undefined'){const setOffset=()=>document.documentElement.style.setProperty('--report-nav-height',nav.getBoundingClientRect().height+'px');new ResizeObserver(setOffset).observe(nav);setOffset()}
