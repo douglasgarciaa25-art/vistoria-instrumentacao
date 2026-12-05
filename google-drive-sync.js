@@ -2344,12 +2344,38 @@
     #vn-dialog .vn-labels{display:grid;gap:3px;min-width:0}#vn-dialog .vn-labels strong{font-size:14px}#vn-dialog .vn-labels small{font-size:12px;font-weight:400;overflow-wrap:anywhere;color:#60576d}#vn-dialog .vn-more{font-size:13px;background:#351463;color:white}
     #vn-dialog [hidden],.vn-bell [hidden]{display:none!important}
     @media(max-width:480px){body>header .vn-actions{gap:5px}body>header .vn-bell{min-width:35px;min-height:35px;padding:6px}body>header .brand{min-width:0;gap:8px}body>header .brand>div{min-width:0;padding-left:10px}body>header .brand h1{font-size:16px}body>header .brand small{font-size:8px;letter-spacing:.65px}body>header .brand>img{width:49px!important;height:49px!important}}
+    
+    /* The old mobile header rule hides every span; override it explicitly. */
+    body>header .vn-bell{overflow:visible!important;flex:none;min-width:42px;min-height:42px;width:42px;height:42px}
+    body>header .vn-bell .vn-count:not([hidden]){display:grid!important;place-items:center;z-index:2;top:-6px;right:-6px;min-width:22px;height:20px;padding:0 4px;border:2px solid #42196a;border-radius:12px;background:#bd2853;color:#fff;line-height:1;font-size:10px;font-weight:800;white-space:nowrap}
+    body>header .vn-bell .vn-count[hidden]{display:none!important}
+    @media screen{body>header{position:sticky;top:0;z-index:20;overflow:visible;box-shadow:0 3px 10px #24103b18}html{scroll-padding-top:calc(var(--vn-header-height,80px) + 12px)}}
+    @media screen and (min-width:751px){body>.app-nav{top:var(--vn-header-height,100px)}html{scroll-padding-top:calc(var(--vn-header-height,100px) + 68px)}}
+    @media(max-width:750px){body>header{padding:10px 14px;gap:8px;justify-content:space-between}body>header .brand{min-width:0;flex:1;gap:8px}body>header .brand>img{width:46px!important;height:46px!important;flex:none}body>header .brand>div{padding-left:8px;min-width:0}body>header .brand small{font-size:7px;letter-spacing:.45px;line-height:1.3}body>header .brand h1{font-size:clamp(13px,3.9vw,17px);line-height:1.15;letter-spacing:-.3px}body>header .vn-actions{gap:7px}body>header .vn-bell{width:40px;height:40px;min-width:40px;min-height:40px}body>header .connection{padding:6px;gap:3px;font-size:10px}}
+    @media(max-width:340px){body>header{padding-inline:10px}body>header .brand>img{width:36px!important;height:36px!important}body>header .brand small{font-size:6px}body>header .vn-actions{gap:5px}}
+    @media print{body>header .vn-bell{display:none!important}body>header{position:static}}
+    #vn-dialog[open]{display:flex;flex-direction:column;overflow:hidden;max-height:86dvh}
+    #vn-dialog .vn-head{padding:12px 16px;flex:none}#vn-dialog h2{font-size:18px}#vn-dialog .vn-close{width:36px;min-height:36px;height:36px;padding:0;line-height:1}
+    #vn-dialog .vn-body{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:10px 12px;gap:8px}
+    #vn-dialog .vn-toolbar{display:flex;flex-wrap:nowrap;gap:5px;flex:none}
+    #vn-dialog .vn-toolbar button{flex:1 1 0;min-width:0;width:auto;min-height:36px;padding:5px 6px;font-size:11px;line-height:1.2;white-space:normal}
+    #vn-dialog .vn-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+    #vn-dialog .vn-mark-all{border:0;background:transparent;color:#563583;text-decoration:underline;font-size:11px;min-height:36px;padding:4px 0;width:auto;flex:none}
+    #vn-dialog .vn-mark-all:disabled{opacity:.45}
+    #vn-dialog .vn-list{overflow-y:auto;overscroll-behavior:contain;min-height:0;display:flex;flex-direction:column;gap:6px;padding:1px 2px 4px}
+    #vn-dialog .vn-row{flex:none;grid-template-columns:30px minmax(0,1fr) 11px;gap:8px;padding:9px 10px;border-radius:10px;line-height:1.28;min-height:0;white-space:normal}
+    #vn-dialog .vn-symbol{height:30px;font-size:16px;border-radius:8px}
+    #vn-dialog .vn-labels{gap:2px}#vn-dialog .vn-labels strong{font-size:13px}#vn-dialog .vn-labels small{font-size:11px;line-height:1.3}
+    #vn-dialog .vn-more{flex:none;min-height:36px;padding:6px;font-size:12px}
     `;document.head.append(style);
+    const header=badge.closest('header');
+    if(header&&typeof ResizeObserver==='function'){const measure=()=>document.documentElement.style.setProperty('--vn-header-height',header.offsetHeight+'px');new ResizeObserver(measure).observe(header);measure();}
+
     const actions=make('div','','vn-actions');badge.before(actions);actions.append(badge);
     const bell=make('button','','vn-bell');bell.id='vistoria-notification-bell';bell.type='button';bell.setAttribute('aria-label','Notificações');bell.setAttribute('aria-haspopup','dialog');
-    bell.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>';const count=make('span','','vn-count');count.hidden=true;bell.append(count);actions.append(bell);
-    const dialog=make('dialog');dialog.id='vn-dialog';dialog.setAttribute('aria-labelledby','vn-title');const head=make('div','','vn-head'),title=make('h2','Notificações');title.id='vn-title';const close=make('button','×','vn-close');close.type='button';close.setAttribute('aria-label','Fechar notificações');close.onclick=()=>dialog.close();head.append(title,close);const body=make('div','','vn-body'),toolbar=make('div','','vn-toolbar'),all=make('button','Todas'),unread=make('button','Não lidas'),markAll=make('button','Marcar todas como lidas'),status=make('p','','vn-status'),list=make('div','','vn-list'),more=make('button','Mostrar mais','vn-more');status.setAttribute('role','status');for(const b of [all,unread,markAll,more])b.type='button';toolbar.append(all,unread,markAll);body.append(toolbar,status,list,more);dialog.append(head,body);document.body.append(dialog);
-    let subject='',events=[],pending=new Set(),filter=false,limit=30,loading=false,last=0,message='',epoch=0;
+    bell.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>';const count=make('strong','','vn-count');count.hidden=true;bell.append(count);actions.append(bell);
+    const dialog=make('dialog');dialog.id='vn-dialog';dialog.setAttribute('aria-labelledby','vn-title');const head=make('div','','vn-head'),title=make('h2','Notificações');title.id='vn-title';const close=make('button','×','vn-close');close.type='button';close.setAttribute('aria-label','Fechar notificações');close.onclick=()=>dialog.close();head.append(title,close);const body=make('div','','vn-body'),toolbar=make('div','','vn-toolbar'),all=make('button','Todas'),unread=make('button','Não lidas'),reportsFilter=make('button','Vistorias'),hoursFilter=make('button','Apontamentos'),markAll=make('button','Marcar todas como lidas','vn-mark-all'),status=make('p','','vn-status'),summary=make('div','','vn-summary'),list=make('div','','vn-list'),more=make('button','Mostrar mais','vn-more');status.setAttribute('role','status');for(const b of [all,unread,reportsFilter,hoursFilter,markAll,more])b.type='button';toolbar.append(all,unread,reportsFilter,hoursFilter);summary.append(status,markAll);body.append(toolbar,summary,list,more);dialog.append(head,body);document.body.append(dialog);
+    let subject='',events=[],pending=new Set(),filter='all',limit=30,loading=false,last=0,message='',epoch=0;
     const cacheKey=()=>STORE+':notifications:'+subject;
     function store(){if(subject)try{localStorage.setItem(cacheKey(),JSON.stringify({events,pending:[...pending]}));}catch{}}
     function account(){const next=weeklyOfflineSubject();if(next===subject)return;epoch++;subject=next;events=[];pending=new Set();last=0;message='';if(subject)try{const c=JSON.parse(localStorage.getItem(cacheKey())||'{}');events=Array.isArray(c.events)?c.events:[];pending=new Set(Array.isArray(c.pending)?c.pending:[]);}catch{}paint();}
@@ -2357,14 +2383,14 @@
     const fmtDate=x=>{try{return new Date(x).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});}catch{return '';}};
     function paint(){
       const n=events.filter(isUnread).length;count.textContent=n>99?'99+':String(n);count.hidden=!n;bell.setAttribute('aria-label','Notificações'+(n?' · '+n+' não lidas':''));
-      all.setAttribute('aria-pressed',String(!filter));unread.setAttribute('aria-pressed',String(filter));markAll.disabled=!n;
+      all.setAttribute('aria-pressed',String(filter==='all'));unread.setAttribute('aria-pressed',String(filter==='unread'));reportsFilter.setAttribute('aria-pressed',String(filter==='report'));hoursFilter.setAttribute('aria-pressed',String(filter==='hours'));markAll.disabled=!n;
       status.textContent=message||(!subject?'Conecte sua conta Google na aba Nuvem.':navigator.onLine===false?'Offline · histórico salvo neste aparelho.':loading?'Atualizando histórico…':events.length?events.length+' notificações · '+n+' não lidas':'Nenhuma notificação registrada.');
-      const rows=events.filter(x=>!filter||isUnread(x));list.replaceChildren();
+      const rows=events.filter(x=>filter==='all'||(filter==='unread'?isUnread(x):x.kind===filter));const scroll=list.scrollTop;list.replaceChildren();
       for(const e of rows.slice(0,limit)){
         const row=make('button','','vn-row');row.type='button';row.dataset.unread=String(isUnread(e));
         const sym=make('span',e.kind==='report'?'▤':'◷','vn-symbol');sym.setAttribute('aria-hidden','true');
-        const labels=make('span','','vn-labels'),heading=make('strong',e.kind==='report'?'Nova vistoria':'Apontamento de horas'),detail=make('small',[e.technician,e.unit,e.os?'OS '+e.os:'',e.tag].filter(Boolean).join(' · ')||'Registro da equipe'),when=make('small',fmtDate(e.sent_at||e.event_at)+(e.sent_at?'':' · envio push pendente')+(e.available?'':' · registro indisponível'));labels.append(heading,detail,when);row.append(sym,labels,make('span','›'));row.onclick=()=>void openEvent(e);list.append(row);
-      }if(!rows.length)list.append(make('p',filter?'Nenhuma notificação não lida.':'Nenhuma notificação disponível.','vn-status'));more.hidden=rows.length<=limit;
+        const labels=make('span','','vn-labels'),heading=make('strong',e.kind==='report'?'Nova vistoria':'Apontamento de horas'),detail=make('small',[e.technician,e.unit,e.os?'OS '+e.os:'',e.tag].filter(Boolean).join(' · ')||'Registro da equipe'),when=make('small',fmtDate(e.event_at||e.sent_at)+(e.sent_at?'':' · Aviso no celular pendente')+(e.available?'':' · registro indisponível'));labels.append(heading,detail,when);row.append(sym,labels,make('span','›'));row.onclick=()=>void openEvent(e);list.append(row);
+      }if(!rows.length)list.append(make('p',filter==='unread'?'Nenhuma notificação não lida.':'Nenhuma notificação nesta categoria.','vn-status'));more.hidden=rows.length<=limit;list.scrollTop=scroll;
     }
     async function api(method,ids){
       await ensureGoogleSession();const token=accessToken,generation=sessionGeneration;
@@ -2395,8 +2421,8 @@
         if(epoch===version){mark([e.event_id]);dialog.close();}
       }catch(err){if(epoch===version){message=err.message||'Não foi possível abrir a notificação.';paint();}}
     }
-    bell.onclick=()=>{account();filter=false;limit=30;message='';paint();dialog.showModal();void refresh(true);};
-    all.onclick=()=>{filter=false;limit=30;paint();};unread.onclick=()=>{filter=true;limit=30;paint();};more.onclick=()=>{limit+=30;paint();};markAll.onclick=()=>mark(events.filter(isUnread).map(e=>e.event_id));
+    bell.onclick=()=>{account();filter='all';limit=30;message='';list.scrollTop=0;paint();dialog.showModal();void refresh(true);};
+    const selectFilter=value=>{filter=value;limit=30;list.scrollTop=0;paint();};all.onclick=()=>selectFilter('all');unread.onclick=()=>selectFilter('unread');reportsFilter.onclick=()=>selectFilter('report');hoursFilter.onclick=()=>selectFilter('hours');more.onclick=()=>{limit+=30;paint();};markAll.onclick=()=>mark(events.filter(isUnread).map(e=>e.event_id));
     window.addEventListener('vistoria-weekly-account',()=>{account();void refresh(true);});window.addEventListener('online',()=>void refresh(true));window.addEventListener('offline',paint);
     document.addEventListener('vistoria-google-status',()=>void refresh());document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh(true);});
     navigator.serviceWorker?.addEventListener('message',e=>{if(['VISTORIA_NOTIFICATION_OPEN','VISTORIA_HOURS_NOTIFICATION_OPEN','VISTORIA_RESUME'].includes(e.data?.type))void refresh(true);});
