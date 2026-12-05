@@ -24,7 +24,7 @@
   const sessionWanted=()=>localStorage.getItem(CONNECTED_KEY)==='1';
   const WEEKLY_SUBJECT=STORE+':weekly-subject';
   const weeklyOfflineSubject=()=>{try{return sessionWanted()?localStorage.getItem(WEEKLY_SUBJECT)||'':'';}catch{return '';}};
-  function rememberWeeklySubject(subject){try{if(typeof subject==='string'&&subject)localStorage.setItem(WEEKLY_SUBJECT,subject);else localStorage.removeItem(WEEKLY_SUBJECT);}catch{}window.dispatchEvent(new Event('vistoria-weekly-account'));}
+  function rememberWeeklySubject(subject){let changed=false;try{const next=typeof subject==='string'?subject:'',old=localStorage.getItem(WEEKLY_SUBJECT)||'';changed=old!==next;if(next)localStorage.setItem(WEEKLY_SUBJECT,next);else localStorage.removeItem(WEEKLY_SUBJECT);}catch{}if(changed)window.dispatchEvent(new Event('vistoria-weekly-account'));}
   let persistentSessionConfirmed=false;
   function sessionIndicator(active){persistentSessionConfirmed=Boolean(active);const b=$('gdrive-persistent');if(b){b.disabled=active;b.textContent=active?'Conexão automática ativa':'Manter conectado';}}
   const PHOTOS_KEY=STORE+':photoSynced';
