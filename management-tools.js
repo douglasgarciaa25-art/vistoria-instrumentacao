@@ -1,13 +1,19 @@
 (()=>{'use strict';
 const el=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e};
 const home=document.getElementById('view-home');if(!home)return;
-const panel=el('section');panel.className='card';panel.append(el('h2','Indicadores de manutenção'));
+// Decorative icons only: counts, filtering and CSV continue to use the existing data.
+const indicatorIconPaths={chart:'<path d="M3 3v18h18M7 17v-5h3v5M12 17V8h3v9M17 17V4h3v13"/>',area:'<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',total:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 13h8M8 17h5"/>',pending:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>',progress:'<path d="M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 13-3l2 2M4 17l2 2a8 8 0 0 0 13-3"/>',done:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',critical:'<path d="m10.3 4-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0ZM12 9v4m0 4h.01"/>',download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>'};
+function indicatorIcon(kind){
+ const node=document.createElement('span');node.className='indicator-icon';node.setAttribute('aria-hidden','true');
+ node.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">'+indicatorIconPaths[kind]+'</svg>';return node;
+}
+const panel=el('section');panel.className='card';const heading=el('h2');heading.className='indicator-heading';heading.append(indicatorIcon('chart'),el('span','Indicadores de manutenção'));panel.append(heading);
 panel.classList.add('maintenance-indicators');
 panel.append(el('p','Pontos registrados neste aparelho, incluindo vistorias recebidas pela sincronização.'));
-const holder=el('label','Área da vistoria');holder.className='indicator-area';
+const holder=el('label');holder.className='indicator-area';const areaLabel=el('span');areaLabel.className='indicator-area-label';areaLabel.append(indicatorIcon('area'),el('span','Área da vistoria'));holder.append(areaLabel);
 const filter=el('select');filter.setAttribute('aria-label','Área dos indicadores');holder.append(filter);panel.append(holder);
 const summary=el('div');summary.className='indicator-grid home-indicator-summary';summary.setAttribute('aria-live','polite');panel.append(summary);
-const csv=el('button','Exportar indicadores para Excel (CSV)');csv.type='button';panel.append(csv);
+const csv=el('button');csv.type='button';csv.className='indicator-export';csv.append(indicatorIcon('download'),el('span','Exportar indicadores para Excel (CSV)'));panel.append(csv);
 const anchor=home.querySelector('.home-metrics-disclosure')||home.querySelector('.metrics');anchor.after(panel);
 function indicatorRows(){return window.VistoriaAllReportRows().map(({r:p,doc})=>({p,m:doc.meta,area:vistoriaReportArea(doc)}))}
 function indicatorFilter(data,area){
@@ -29,7 +35,7 @@ function update(){
  const {total,done,rate}=homeIndicatorStats(data);
  const ring=el('div');ring.className='home-conclusion-ring';ring.style.setProperty('--completion',(rate??0)+'%');ring.setAttribute('role','img');ring.setAttribute('aria-label',rate===null?'Sem pontos registrados':'Conclusão: '+rate+'%');const inner=el('div');inner.append(el('strong',rate===null?'—':rate+'%'),el('small','Conclusão'));ring.append(inner);summary.append(ring);
  for(const [label,count,tone] of [['Total de pontos',data.length,'total'],['Pendentes',data.filter(x=>x.p.status==='Pendente').length,'pending'],['Em acompanhamento',data.filter(x=>x.p.status==='Em acompanhamento').length,'progress'],['Finalizados',done,'done'],['Alta ou crítica em aberto',data.filter(x=>!['Corrigido','Sem pendência'].includes(x.p.status)&&/alta|crítica/i.test(x.p.priority)).length,'critical']]){
-  const card=el('div');card.className='indicator-stat';card.dataset.tone=tone;card.append(el('span',label),el('strong',String(count)));summary.append(card);
+  const card=el('div');card.className='indicator-stat';card.dataset.tone=tone;const caption=el('span',label);caption.className='indicator-caption';card.append(indicatorIcon(tone),caption,el('strong',String(count)));summary.append(card);
  }
  const completion=el('div');completion.className='indicator-completion';completion.append(el('span','Índice de conclusão'),el('strong',data.length?(100*done/data.length).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':'—'));
  const meter=el('progress');meter.max=Math.max(1,data.length);meter.value=done;meter.setAttribute('aria-label','Índice de conclusão');completion.append(meter);completion.classList.add('home-sr-only');summary.append(completion);
