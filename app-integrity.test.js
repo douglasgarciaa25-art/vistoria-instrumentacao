@@ -703,3 +703,46 @@ test('rascunhos sem pontos são separados sem retirar registros compartilhados o
  assert.match(source,/Descartar rascunho/);
  assert.match(readFileSync('google-drive-sync.js','utf8'),/card\.dataset\.localDraft==='true'/);
 });
+
+
+test('início retoma somente uma vistoria com rascunho real, inclusive fotos ou ponto em edição',()=>{
+ const src=readFileSync('layout.js','utf8');
+ const eligible=new Function(src.slice(src.indexOf(' function homeDraftEligible('),src.indexOf(' function updateHomeDraft('))+';return homeDraftEligible;')();
+ assert.equal(eligible(null),false);
+ assert.equal(eligible({meta:{number:'RV-2026-ABC'},records:[],pending:{fields:{}}}),false);
+ assert.equal(eligible({meta:{finalizedAt:'2026-12-04'},records:[],pending:{fields:{tag:'A'}}}),false);
+ assert.equal(eligible({meta:{workOrder:'000123'},records:[],pending:{fields:{}}}),true);
+ assert.equal(eligible({meta:{},records:[{}],pending:{editing:0,fields:{}}}),true);
+ assert.equal(eligible({meta:{},records:[{}],pending:{editing:null,fields:{},photos:[{}]}}),true);
+ assert.equal(eligible({meta:{},records:[{}],pending:{editing:null,fields:{},photos:[]}}),false);
+ assert.match(src,/id="continueReport" class="home-continue" hidden/);
+ assert.match(src,/24\*60\*60\*1000/);
+ assert.match(src,/quickHours'\)\.onclick=\(\)=>show\('weekly',true\)/);
+});
+test('conclusão por área usa pontos e mantém áreas novas sem percentual inventado',()=>{
+ const src=readFileSync('history.js','utf8');
+ const calc=new Function('vistoriaAreaKey','vistoriaReportArea','vistoriaLocalDraft','vistoriaPointClosed',src.slice(src.indexOf('function vistoriaAreaCompletion('),src.indexOf('function vistoriaGroupRows('))+';return {stats:vistoriaAreaCompletion,html:vistoriaAreaCompletionHtml};')(x=>String(x||'').toLowerCase(),d=>d.meta.reportArea,r=>!r.document.records.length,p=>['Corrigido','Sem pendência'].includes(p.status));
+ const row=(a,...states)=>({document:{meta:{reportArea:a},records:states.map(status=>({status}))}});
+ const data=[row('BV','Corrigido','Pendente'),row('BV','Sem pendência'),row('DW','Em acompanhamento'),row('NOVA')];
+ const before=JSON.stringify(data);
+ assert.deepEqual(calc.stats(data,'bv'),{total:3,done:2,rate:67});
+ assert.deepEqual(calc.stats(data,'dw'),{total:1,done:0,rate:0});
+ assert.deepEqual(calc.stats(data,'nova'),{total:0,done:0,rate:null});
+ assert.match(calc.html(data,'bv'),/max="3" value="2"/);
+ assert.doesNotMatch(calc.html(data,'nova'),/<progress/);
+ assert.equal(JSON.stringify(data),before);
+});
+test('gráfico geral pondera todos os pontos e não médias de áreas',()=>{
+ const src=readFileSync('management-tools.js','utf8');
+ const stats=new Function(src.slice(src.indexOf('function homeIndicatorStats('),src.indexOf('function update()'))+';return homeIndicatorStats;')();
+ assert.deepEqual(stats([]),{total:0,done:0,rate:null});
+ assert.deepEqual(stats(['Corrigido','Sem pendência','Pendente','Em acompanhamento','Outro'].map(status=>({p:{status}}))),{total:5,done:2,rate:40});
+ assert.match(src,/ring\.setAttribute\('aria-label'/);
+});
+test('filtros rápidos usam situação existente sem modificar registros',()=>{
+ const src=readFileSync('layout.js','utf8'),css=readFileSync('layout.css','utf8');
+ assert.match(src,/vistoriaSetSituation\(value,\$\('filterStatus'\)\)/);
+ assert.match(src,/modeControl\.onclick=.*home-compact-mode/);
+ assert.match(src,/vistoriaAreaOpen\.set\(key,false\)/);
+ assert.match(css,/\.home-quick-filters button\[aria-pressed="true"\]/);
+});
