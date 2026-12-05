@@ -795,3 +795,24 @@ test('filtrar situação mantém seleção e exportador original da central de r
  assert.match(source,/reportInlineReady=true;setReportTab\('points'\)/);
  assert.doesNotThrow(()=>new vm.Script(source));
 });
+
+
+test('nuvem distingue confirmação recente, pendências e ausência de diagnóstico sem alterar membros',()=>{
+ const source=readFileSync('google-drive-sync.js','utf8');
+ const present=new Function(source.slice(source.indexOf('  function cloudTeamPresentation('),source.indexOf('  function paintCloudActivity('))+';return cloudTeamPresentation;')();
+ const members=[{name:'A',state:'confirmed'},{name:'B',state:'stale'},{name:'C',state:'pending'},{name:'D',state:'invited'},{name:'E',state:'unconfirmed'},{name:'F',state:'unknown'}];
+ const original=JSON.stringify(members),result=present(members);
+ assert.equal(result.counts.confirmed,1);assert.equal(result.counts.pending,1);assert.equal(result.counts.stale,1);assert.equal(result.counts.invited,1);assert.equal(result.counts.unconfirmed,2);assert.equal(result.ordered[0].state,'pending');assert.equal(JSON.stringify(members),original);
+ assert.equal(present([]).counts.confirmed,0);
+});
+test('abas da nuvem mantêm controles originais e atividade deriva do histórico real',()=>{
+ const source=readFileSync('google-drive-sync.js','utf8'),css=readFileSync('layout.css','utf8');
+ assert.doesNotThrow(()=>new vm.Script(source));
+ assert.match(source,/validToken\(\)\?readSyncJournal\(\)\.slice\(0,3\):\[\]/);
+ assert.match(source,/attention\.hidden=!alert\|\|!online\|\|!connected/);
+ assert.match(source,/root\.dataset\.cloudTab=tab/);
+ assert.match(source,/captureCloudReportDisclosures\(target\)/);
+ assert.match(source,/frontTeamOutcome\?\.team/);
+ assert.match(css,/data-cloud-tab="tools"/);
+ assert.match(css,/data-cloud-tab="reports"/);
+});
