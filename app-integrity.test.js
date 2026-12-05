@@ -772,3 +772,26 @@ test('checklist compacto é exclusivo de instrumentos não relacionados a balan�
  assert.match(source,/row\?\.scrollIntoView/);
  assert.match(source,/data-routine-compact="true"\]>\.quick-save-row\{position:sticky/);
 });
+
+
+test('central de relatório agrupa pela área geral e preserva pontos de áreas novas ou sem cadastro',()=>{
+ const source=readFileSync('workflow.js','utf8');
+ const group=new Function(source.slice(source.indexOf(' function reportAreaGroups('),source.indexOf(' function setReportTab('))+';return reportAreaGroups;')();
+ const rows=[{key:'a',r:{area:'Flotação'},doc:{meta:{reportArea:'BV'}}},{key:'b',r:{area:'DW'},doc:{meta:{}}},{key:'c',r:{},doc:{meta:{}}},{key:'d',r:{area:'Nova área'},doc:{meta:{}}}];
+ const original=JSON.stringify(rows);
+ const groups=new Map(group(rows));
+ assert.equal(groups.get('BV')[0].key,'a');assert.equal(groups.get('DW')[0].key,'b');assert.equal(groups.get('Sem área')[0].key,'c');assert.equal(groups.get('Nova área')[0].key,'d');assert.equal(JSON.stringify(rows),original);
+});
+test('filtrar situação mantém seleção e exportador original da central de relatórios',()=>{
+ const source=readFileSync('workflow.js','utf8');
+ const selectedPoints=new Set(['a','b']);
+ let filtered=0;
+ const ctx={initialSelectionPending:true,selectedPoints,filterReport:()=>filtered++};
+ vm.runInNewContext(source.slice(source.indexOf(' function applyScopeOrStatus('),source.indexOf(" $('reportStatusFilter').onchange=applyScopeOrStatus"))+';applyScopeOrStatus();',ctx);
+ assert.equal(filtered,1);assert.equal(selectedPoints.size,2);assert.equal(ctx.initialSelectionPending,false);
+ assert.match(source,/const available=new Set\(rows\.map\(row=>row\.key\)\)/);
+ assert.match(source,/exportReportDocuments\(snapshots,\[\],\{preview:true\}\)/);
+ assert.match(source,/toolsPanel\.append\(exec,extras\)/);
+ assert.match(source,/reportInlineReady=true;setReportTab\('points'\)/);
+ assert.doesNotThrow(()=>new vm.Script(source));
+});
