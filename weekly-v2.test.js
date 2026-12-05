@@ -556,13 +556,13 @@ test('remanejamento não confirmado bloqueia salvar, excluir, não executar e ab
  const ui=readFileSync('weekly-v2-ui.js','utf8');
  const pending=ui.slice(ui.indexOf(' function wdDayPending()'),ui.indexOf(' function weeklyVistoriaDraft()'));
  const nodes={wdMoveDayFields:{hidden:false},wdMoveEditor:{hidden:false},wdMoveDay:{value:'QUINTA'},wdResult:{textContent:''}};
- const context=vm.createContext({$:id=>nodes[id],directNew:false,directSelected:{day:'TERÇA'}});
+ let local=[];const context=vm.createContext({$:id=>nodes[id],directNew:false,directSelected:{day:'TERÇA'},wdGroup:()=>({unit:'BV'}),localForRow:()=>local});
  vm.runInContext(pending,context);
  assert.equal(context.wdDayPending(),true);
  assert.equal(context.wdRequireConfirmedDay(),false);
  assert.match(nodes.wdResult.textContent,/Nenhuma hora foi lançada/);
  nodes.wdMoveEditor.hidden=true;assert.equal(context.wdDayPending(),false);nodes.wdMoveEditor.hidden=false;assert.equal(context.wdDayPending(),true);
- context.directSelected.day='QUINTA';assert.equal(context.wdRequireConfirmedDay(),true);
+ context.directSelected.day='QUINTA';assert.equal(context.wdRequireConfirmedDay(),true);local=[{state:'pending'}];assert.equal(context.wdRequireConfirmedDay(),false);assert.match(nodes.wdResult.textContent,/alteração local pendente/);local=[];
  context.directNew=true;nodes.wdMoveDay.value='SEXTA';assert.equal(context.wdDayPending(),false);
  assert.match(ui,/function submitDirect\(reset=false\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
  assert.match(ui,/function submitNotExecuted\(\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
