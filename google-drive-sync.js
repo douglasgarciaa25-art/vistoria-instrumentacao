@@ -2264,7 +2264,7 @@
     const r=await fetch('/api/weekly-v2?week='+encodeURIComponent(week),{method,cache:'no-store',signal:AbortSignal.timeout(120000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,week})}:{})});
     const d=await r.json().catch(()=>({error:'Serviço de apontamento indisponível.'}));
     if(token!==accessToken||generation!==sessionGeneration)throw Object.assign(Error('Conta alterada. Atualize a semana.'),{status:403});
-    if(!r.ok||d.error){if(r.status===401||r.status===403)rememberWeeklySubject('');throw Object.assign(Error(d.error||'Falha no apontamento.'),{status:r.status});}
+    if(!r.ok||d.error){if(r.status===401||r.status===403&&/conta Google aprovada|conta do apontamento local/i.test(String(d.error||'')))rememberWeeklySubject('');throw Object.assign(Error(d.error||'Falha no apontamento.'),{status:r.status});}
     if(method==='GET'&&d.member?.subject){rememberWeeklySubject(d.member.subject);try{await window.VistoriaWeeklyOffline?.saveSnapshot(d.member.subject,week,d);}catch{/* A falha do cache nunca impede o fluxo online. */}}
     return d;
   }
