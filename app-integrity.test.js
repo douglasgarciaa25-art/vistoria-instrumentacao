@@ -741,10 +741,12 @@ test('gráfico geral pondera todos os pontos e não médias de áreas',()=>{
 });
 test('filtros rápidos usam situação existente sem modificar registros',()=>{
  const src=readFileSync('layout.js','utf8'),css=readFileSync('layout.css','utf8');
- assert.match(src,/vistoriaSetSituation\(value,\$\('filterStatus'\)\)/);
+ assert.match(src,/vistoriaSetSituation\(situation\.value,situation\)/);
+ assert.match(src,/situation\.dataset\.vistoriaSituation='1'/);
+ assert.match(src,/situation\.value=current/);
  assert.match(src,/modeControl\.onclick=.*home-compact-mode/);
  assert.match(src,/vistoriaAreaOpen\.set\(key,false\)/);
- assert.match(css,/\.home-quick-filters button\[aria-pressed="true"\]/);
+ assert.match(src,/\.home-situation-picker select/);
 });
 
 
