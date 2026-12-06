@@ -695,3 +695,18 @@ test('offline preserva fluxo de horas, não execução e remanejamento com confi
  assert.match(ui,/await O\.enqueue\(subject,w,b,row/);assert.match(ui,/sendOrQueue\(\{action:'direct-not-executed'/);assert.match(ui,/sendOrQueue\(\{action:'direct-move-day'/);assert.match(ui,/sendOrQueue\(b,target\)/);assert.match(ui,/loadWeeklySnapshot\(current\)/);
  assert.match(off,/rebaseDirectSubmission/);assert.match(off,/offline_subject:subject/);assert.match(sw,/vistoria-weekly-offline/);assert.match(api,/offline_subject!==member\.google_subject/);
 });
+
+
+test('renomeação de técnico altera somente os cabeçalhos, sem tocar em HH',async()=>{
+ const header=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executada','Teste A','','','Teste B','','','Total','Teste A','Teste B','Dias'];
+ const job={id:rosterTestId,unit:'BV',planned:true,operation:'rename',old_name:'Teste A',new_name:'Nome Novo',expected_techs:['Teste A','Teste B']};const writes=[],states=[];
+ const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:[{properties:{sheetId:0,title:'Programadas Instrumentação BV',gridProperties:{columnCount:16,rowCount:4}}}]}}),mcp__Google_Drive__get_spreadsheet_range:async({range})=>{assert.equal(range,'A2:P2');return {result:{values:[header.slice()]}};},mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes.push(...requests);for(const r of requests){assert.equal(r.updateCells.start.rowIndex,1);assert.equal(r.updateCells.fields,'userEnteredValue');}header[6]='Nome Novo';header[13]='Nome Novo';}};
+ const db=async(path,opts)=>path.startsWith('vistoria_weekly_roster_jobs?state=')?[job]:path.startsWith('vistoria_weekly_direct_jobs?')?[]:opts?.method==='PATCH'?(states.push(JSON.parse(opts.body).state),[{id:job.id}]):assert.fail(path);
+ const result=await syncWeeklyRoster(tools,async()=>{},db,rosterTestId);assert.equal(result.rosterSynced,1);assert.deepEqual(states,['synced']);assert.deepEqual(writes.map(r=>r.updateCells.start.columnIndex),[6,13]);
+});
+test('retirada segura bloqueia profissional com horas sem escrever na planilha',async()=>{
+ const f=rosterFixture();f.job.operation='remove-empty';const read=f.tools.mcp__Google_Drive__get_spreadsheet_range;
+ f.tools.mcp__Google_Drive__get_spreadsheet_range=async args=>args.range==='A3:M4'?{result:{values:[['1','Teste','SEGUNDA','TAG',1,'SIM','07:00','08:00','01:00','','','00:00','01:00']]}}:read(args);
+ f.tools.mcp__Google_Drive__get_spreadsheet_cells=async()=>({result:{sheets:[{properties:{sheetId:0},data:[{startColumn:6,rowData:[{values:[{formattedValue:'07:00',userEnteredValue:{numberValue:7/24}},{formattedValue:'08:00',userEnteredValue:{numberValue:8/24}}]}]},{startColumn:5,rowData:[{values:[{formattedValue:'SIM',userEnteredValue:{stringValue:'SIM'}}]}]}]}]}});
+ const result=await syncWeeklyRoster(f.tools,f.refresh,f.db,rosterTestId);assert.equal(result.rosterConflicts.length,1);assert.equal(f.writes.length,0);assert.match(result.rosterConflicts[0].reason,/possui horas/);
+});
