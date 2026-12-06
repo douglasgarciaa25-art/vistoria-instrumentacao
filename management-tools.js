@@ -26,9 +26,18 @@ function rows(){return indicatorFilter(indicatorRows(),filter.value)}
 function homeIndicatorStats(data){const total=data.length,done=data.filter(x=>['Corrigido','Sem pendência'].includes(x.p.status)).length;return {total,done,rate:total?Math.round(100*done/total):null};}
 // A evolução usa somente medições efetivamente registradas neste aparelho; não reconstrói o passado.
 function indicatorTrendSeries(saved,day,rate){
- const valid=Array.isArray(saved)?saved.filter(v=>v&&typeof v.day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v.day)&&v.day<=day&&Number.isInteger(v.rate)&&v.rate>=0&&v.rate<=100):[];
+ const valid=Array.isArray(saved)?saved.filter(v=>v&&typeof v.day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v.day)&&v.day<day&&Number.isInteger(v.rate)&&v.rate>=0&&v.rate<=100):[];
  const byDay=new Map(valid.map(v=>[v.day,v.rate]));if(Number.isInteger(rate)&&rate>=0&&rate<=100)byDay.set(day,rate);
  return [...byDay].sort(([a],[b])=>a.localeCompare(b)).slice(-7).map(([day,rate])=>({day,rate}));
+}
+// Preserve verified historical revisions, but never display a stale team
+// observation as today's device value. Mark a different population explicitly.
+function indicatorCurrentSeries(days,scope,day,stats){
+ const historical=(Array.isArray(days)?days:[]).filter(d=>d&&/^\d{4}-\d{2}-\d{2}$/.test(d.day)&&d.day<day).map(d=>({day:d.day,rate:d.scopes?.find(s=>s.scope===scope)?.rate??null,missing:d.missing}));
+ const cloudDay=(days||[]).find(d=>d?.day===day),cloud=cloudDay?.scopes?.find(s=>s.scope===scope);
+ const confirmed=!!cloudDay&&!cloudDay.missing&&!!cloud&&cloud.total===stats.total&&cloud.done===stats.done&&cloud.rate===stats.rate;
+ const current={day,rate:stats.rate,local:!confirmed,missing:0};
+ return {source:[...historical,current].sort((a,b)=>a.day.localeCompare(b.day)).slice(-7),confirmed,cloud:cloudDay&&!cloudDay.missing&&Number.isInteger(cloud?.total)&&Number.isInteger(cloud?.done)?cloud:null};
 }
 function indicatorRecentRows(saved,area){
  return (saved||[]).filter(row=>row?.document?.records?.length&&(!area||vistoriaAreaKey(vistoriaReportArea(row.document))===area)).slice().sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||''))).slice(0,3);
@@ -64,25 +73,33 @@ function appendTrendStatus(){
  else if(!window.VistoriaGoogleDrive?.canReadIndicatorTrend?.())trendBody.append(el('p','Aguardando conexão com o Google.'));
 }
 function updateTrend(data){
- const rate=homeIndicatorStats(data).rate;let saved={};const key='vistoria-indicator-trend-v1';
+ const stats=homeIndicatorStats(data),rate=stats.rate;let saved={};const key='vistoria-indicator-trend-v1';
  try{const raw=JSON.parse(localStorage.getItem(key)||'{}');if(raw&&typeof raw==='object'&&!Array.isArray(raw))saved=raw;}catch{}
  const scope='area:'+filter.value,localSeries=indicatorTrendSeries(saved[scope],today(),rate);
  try{saved[scope]=localSeries;const keys=Object.keys(saved);for(const k of keys.slice(0,Math.max(0,keys.length-80)))delete saved[k];localStorage.setItem(key,JSON.stringify(saved));}catch{}
  refreshSharedTrend();
  const shared=!!sharedTrend&&window.VistoriaGoogleDrive?.canReadIndicatorTrend?.();
  const scopeKey=filter.value?'area:'+filter.value:'all';
- const source=shared?sharedTrend.days.map(d=>({day:d.day,rate:d.scopes?.find(s=>s.scope===scopeKey)?.rate??null,missing:d.missing})):localSeries;
+ const comparison=shared?indicatorCurrentSeries(sharedTrend.days,scopeKey,today(),stats):null;
+ const source=shared?comparison.source:localSeries;
  const series=source.filter(v=>Number.isInteger(v.rate)&&v.rate>=0&&v.rate<=100);
  trendBody.replaceChildren();
  if(!series.length){trendBody.append(el('p',shared?'Sem medições completas nesta área no período.':'Sem pontos registrados nesta área.'));appendTrendStatus();return;}
- const label=el('strong',series[series.length-1].rate+'%');label.className='indicator-trend-current';trendBody.append(label);
+ const label=el('strong',rate===null?'—':rate+'%');label.className='indicator-trend-current';trendBody.append(label);
  const ns='http://www.w3.org/2000/svg';const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 320 115');svg.setAttribute('role','img');svg.setAttribute('aria-label','Evolução da conclusão: '+series.map(v=>v.day+' '+v.rate+'%').join(', '));
  const add=(tag,attrs,label)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(label)n.textContent=label;svg.append(n);return n;};
  const dayNum=d=>Date.parse(d+'T12:00:00Z');const first=dayNum(source[0].day),last=dayNum(source[source.length-1].day);const x=i=>last>first?30+282*(dayNum(series[i].day)-first)/(last-first):171,y=v=>94-v*.8;
  for(const value of [0,50,100]){add('line',{x1:30,x2:312,y1:y(value),y2:y(value),stroke:'#e3e1e9'});add('text',{x:0,y:y(value)+3,fill:'#746c80','font-size':9},value+'%');}
- const pts=series.map((v,i)=>x(i)+','+y(v.rate));if(series.length>1&&!source.some(v=>v.rate===null)){add('polygon',{points:x(0)+',94 '+pts.join(' ')+' '+x(series.length-1)+',94',fill:'#dff2e5'});add('polyline',{points:pts.join(' '),fill:'none',stroke:'#168548','stroke-width':2.5,'stroke-linejoin':'round'});}
- series.forEach((v,i)=>{add('circle',{cx:x(i),cy:y(v.rate),r:3,fill:'#fff',stroke:'#168548','stroke-width':2});add('text',{x:x(i),y:109,'text-anchor':i===0?'start':i===series.length-1?'end':'middle',fill:'#62596e','font-size':9},v.day.slice(8,10)+'/'+v.day.slice(5,7));});
- trendBody.append(svg,el('p',shared?'Histórico das vistorias atualmente ativas da equipe · revisões reais.':'Medições deste aparelho · histórico da equipe ainda não confirmado.'));
+ const pts=series.map((v,i)=>x(i)+','+y(v.rate));let segment=[];
+ const drawSegment=()=>{if(segment.length>1){const points=segment.map(i=>pts[i]);add('polygon',{points:x(segment[0])+',94 '+points.join(' ')+' '+x(segment[segment.length-1])+',94',fill:'#dff2e5'});add('polyline',{points:points.join(' '),fill:'none',stroke:'#168548','stroke-width':2.5,'stroke-linejoin':'round'});}segment=[];};
+ for(const v of source){if(v.rate===null||v.local){drawSegment();continue;}const i=series.indexOf(v);if(i>=0)segment.push(i);else drawSegment();}drawSegment();
+ series.forEach((v,i)=>{add('circle',{cx:x(i),cy:y(v.rate),r:3,fill:'#fff',stroke:v.local?'#946200':'#168548','stroke-width':2});add('text',{x:x(i),y:109,'text-anchor':i===0?'start':i===series.length-1?'end':'middle',fill:'#62596e','font-size':9},v.day.slice(8,10)+'/'+v.day.slice(5,7));});
+ trendBody.append(svg,el('p',shared?'Histórico das vistorias atualmente ativas da equipe · revisões reais dos dias anteriores.':'Medições deste aparelho · histórico da equipe ainda não confirmado.'));
+ if(shared&&comparison&&!comparison.confirmed){
+  const cloud=comparison.cloud;
+  trendBody.append(el('p','Hoje: '+stats.done+'/'+stats.total+' pontos finalizados neste aparelho'+(cloud?' · nuvem: '+cloud.done+'/'+cloud.total+' ('+(cloud.rate??'—')+'%)':' · medição da nuvem ainda não confirmada')+'. O ponto de hoje fica separado até a conferência da sincronização.'));
+ }
+
  if(shared&&source.some(v=>v.missing))trendBody.append(el('p','Dias com revisões indisponíveis não têm percentual calculado.'));
  appendTrendStatus();
 }
