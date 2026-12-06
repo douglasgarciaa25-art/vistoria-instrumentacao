@@ -204,7 +204,11 @@ export async function drainLeaderNotices({db=teamDb,read=readPrivateReport,send=
 }
 export async function leaderHistory(subject,{db=teamDb}={}){
  const rows=await rowsAll(db,'vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&select=event_id,kind,unit,event_day,event_at,report_id,payload,read_at,sent_at,acknowledged_at&order=event_at.desc,event_id.asc');
- return rows.map(r=>({...r,available:true,os:r.payload?.os||'',tag:r.payload?.tag||'',week:r.payload?.week||null}));
+ // Historical entries are retained, but profile-only content is visible only
+ // while the recipient is still approved and authorized for that area/category.
+ let current=null;
+ if(rows.some(r=>r.payload?.professional_profile===true))current=(await db('vistoria_members?google_subject=eq.'+enc(subject)+'&status=eq.approved&select=google_subject,status,professional_profile'))?.[0]||null;
+ return rows.filter(r=>r.payload?.professional_profile!==true||eligibleProfile(current,r.kind==='leader_daily'?'daily':'critical',r.unit)).map(r=>({...r,available:true,os:r.payload?.os||'',tag:r.payload?.tag||'',week:r.payload?.week||null}));
 }
 export async function markLeaderRead(subject,ids,{db=teamDb}={}){
  for(let i=0;i<ids.length;i+=100)await db('vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&event_id=in.('+ids.slice(i,i+100).map(enc).join(',')+')&read_at=is.null',{method:'PATCH',body:JSON.stringify({read_at:new Date().toISOString()})});
