@@ -62,3 +62,47 @@ export function radarSimilarGroups(plan,counts,day){
  }
  return {available:true,groups:[...groups.values()].filter(g=>g.count>=3&&g.orders.size>=3&&g.days.size>=2).map(g=>({area:g.area,tag:g.tag,count:g.count,orders:g.orders.size})).sort((a,b)=>b.count-a.count||a.tag.localeCompare(b.tag,'pt-BR'))};
 }
+
+// Dates are calendar days in the site's local timezone. A report date is
+// explicitly labeled as a reference date, never a verified opening timestamp.
+function calendarDay(value){
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
+ const n=Date.parse(value+'T12:00:00Z');
+ return Number.isFinite(n)&&new Date(n).toISOString().slice(0,10)===value?n:null;
+}
+const PRIORITIES=['crítica','alta','média','baixa'];
+export function radarOpenPoints(doc){
+ if(!Array.isArray(doc?.records))throw Error('Revisão sem pontos');
+ return doc.records.filter(p=>['pendente','em acompanhamento'].includes(key(p?.status))).map(p=>({
+  priority:PRIORITIES.includes(key(p.priority))?key(p.priority):'indefinida',
+  area:text(p.area)||text(doc.meta?.reportArea)||'Área não identificada',
+  tag:text(p.tag),os:text(p.pointWorkOrder)||text(doc.meta?.workOrder),
+  deadline:calendarDay(p.deadline)!==null?p.deadline:null,
+  reportDate:calendarDay(doc.meta?.date)!==null?doc.meta.date:null,
+  pointId:text(p.pointId)
+ }));
+}
+export function radarPriorities(plan,counts,day){
+ const now=calendarDay(day);
+ const priority={crítica:0,alta:0,média:0,baixa:0,indefinida:0};
+ const deadlines={overdue:0,today:0,next7:0,later:0,undefined:0};
+ const age={sameDay:0,days1to7:0,days8to15:0,days16to30:0,over30:0,unknown:0};
+ const rows=[];let missing=0;
+ if(now===null)return {available:false};
+ for(const id of plan.entries){
+  const points=id&&counts.get(id)?.openPoints;
+  if(!Array.isArray(points)){missing++;continue;}
+  for(const p of points){
+   const level=Object.hasOwn(priority,p.priority)?p.priority:'indefinida';priority[level]++;
+   const due=calendarDay(p.deadline),start=calendarDay(p.reportDate);
+   const remaining=due===null?null:(due-now)/86400000;
+   const elapsed=start===null?null:(now-start)/86400000;
+   const dueBucket=remaining===null?'undefined':remaining<0?'overdue':remaining===0?'today':remaining<=7?'next7':'later';deadlines[dueBucket]++;
+   const ageBucket=elapsed===null||elapsed<0?'unknown':elapsed===0?'sameDay':elapsed<=7?'days1to7':elapsed<=15?'days8to15':elapsed<=30?'days16to30':'over30';age[ageBucket]++;
+   if(level==='crítica'||['overdue','today','next7'].includes(dueBucket))rows.push({area:p.area,tag:p.tag,os:p.os,priority:level,deadline:p.deadline,remaining,report_age:elapsed!==null&&elapsed>=0?elapsed:null});
+  }
+ }
+ const rank=p=>{const i=PRIORITIES.indexOf(p);return i<0?4:i;};
+ rows.sort((a,b)=>rank(a.priority)-rank(b.priority)||(a.remaining??Infinity)-(b.remaining??Infinity)||(b.report_age??-1)-(a.report_age??-1)||a.area.localeCompare(b.area,'pt-BR'));
+ return {available:true,complete:missing===0,missing,priority,deadlines,age,attention_total:rows.length,attention:rows.slice(0,50)};
+}
