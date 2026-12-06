@@ -162,9 +162,21 @@ export async function drainLeaderNotices({db=teamDb,read=readPrivateReport,send=
  return {created,sent,complete,scanned:documents.length};
 }
 export async function leaderHistory(subject,{db=teamDb}={}){
- const rows=await rowsAll(db,'vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&select=event_id,kind,unit,event_day,event_at,report_id,payload,read_at,sent_at&order=event_at.desc,event_id.asc');
+ const rows=await rowsAll(db,'vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&select=event_id,kind,unit,event_day,event_at,report_id,payload,read_at,sent_at,acknowledged_at&order=event_at.desc,event_id.asc');
  return rows.map(r=>({...r,available:true,os:r.payload?.os||'',tag:r.payload?.tag||'',week:r.payload?.week||null}));
 }
 export async function markLeaderRead(subject,ids,{db=teamDb}={}){
  for(let i=0;i<ids.length;i+=100)await db('vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&event_id=in.('+ids.slice(i,i+100).map(enc).join(',')+')&read_at=is.null',{method:'PATCH',body:JSON.stringify({read_at:new Date().toISOString()})});
+}
+
+ // Acknowledgment is not ordinary reading and never closes the technical issue.
+export async function acknowledgeLeaderNotice(subject,id,{db=teamDb,now=new Date()}={}){
+ if(typeof subject!=='string'||!subject||typeof id!=='string'||!/^leader:[0-9a-f]{64}$/.test(id))return null;
+ const scope='vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&event_id=eq.'+enc(id)+'&kind=eq.leader_critical';
+ const rows=await db(scope+'&select=event_id,recipient_subject,kind,unit,acknowledged_at');
+ const event=rows?.[0];if(rows?.length!==1||event.recipient_subject!==subject||event.kind!=='leader_critical'||!await stillAuthorized(db,event))return null;
+ if(event.acknowledged_at)return event.acknowledged_at;
+ const changed=await db(scope+'&acknowledged_at=is.null&select=acknowledged_at',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({acknowledged_at:now.toISOString()})});
+ if(changed?.[0]?.acknowledged_at)return changed[0].acknowledged_at;
+ return (await db(scope+'&select=acknowledged_at'))?.[0]?.acknowledged_at||null;
 }
