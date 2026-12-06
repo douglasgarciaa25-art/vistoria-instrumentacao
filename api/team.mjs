@@ -1,3 +1,4 @@
+import {normalizeProfile} from '../professional-profile-core.mjs';
 import {googleIdentity,memberFor,teamDb} from '../team-auth.mjs';
 export function summarizeSyncDevices(devices,now=Date.now(),includeCounts=false){
  const times=devices.map(d=>Date.parse(d.checked_at)).filter(Number.isFinite);
@@ -77,6 +78,18 @@ export default async function handler(req,res){
  }
  if(req.method==='GET'&&req.query?.list!=='1')return reply(200,{member});
  if(member?.status!=='approved'||member.role!=='admin')return reply(403,{error:'Acesso administrativo necessário.'});
+ if(req.method==='POST'&&req.body?.action==='set-professional-profile'){
+  const b=req.body;let profile;
+  try{profile=normalizeProfile(b.profile);if(profile.job!=='coordination'&&(profile.all_areas||!profile.areas.length))throw Error('Selecione as áreas de atuação.');}catch(e){return reply(400,{error:e.message});}
+  const subject=typeof b.subject==='string'?b.subject:'',email=typeof b.email==='string'?b.email.trim().toLowerCase():'';
+  if(Boolean(subject)===Boolean(email))return reply(400,{error:'Selecione um usuário.'});
+  let scope;
+  if(subject){if(!/^[A-Za-z0-9._-]{8,100}$/.test(subject))return reply(400,{error:'Usuário inválido.'});scope='vistoria_members?google_subject=eq.'+encodeURIComponent(subject)+'&status=eq.approved';}
+  else{if(email.length>254||! /^[a-z0-9._+%-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email))return reply(400,{error:'E-mail inválido.'});scope='vistoria_user_invites?email=eq.'+encodeURIComponent(email)+'&claimed_at=is.null&revoked_at=is.null';}
+  const updated=await teamDb(scope,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({professional_profile:profile})});
+  if(updated?.length!==1)return reply(409,{error:'Cadastro alterado. Atualize a lista.'});
+  return reply(200,{ok:true,profile});
+ }
  if(req.method==='POST'&&req.body?.action==='set-team-leader'){
   const b=req.body,area=String(b.area||''),subject=String(b.leader_subject||'');
   if(!['ALL','BV','DW'].includes(area)||subject&&!/^[A-Za-z0-9._-]{8,100}$/.test(subject)||['pending_enabled','daily_enabled','critical_enabled'].some(k=>typeof b[k]!=='boolean'))return reply(400,{error:'Configuração inválida.'});
@@ -85,7 +98,7 @@ export default async function handler(req,res){
   return reply(200,{ok:true});
  }
  if(req.method==='GET'){
-  const [members,invites]=await Promise.all([teamDb('vistoria_members?select=google_subject,email,role,status,technician_name,requested_at&order=requested_at.desc'),teamDb('vistoria_user_invites?claimed_at=is.null&revoked_at=is.null&select=email,technician_name,created_at&order=created_at.desc')]);
+  const [members,invites]=await Promise.all([teamDb('vistoria_members?select=google_subject,email,role,status,technician_name,requested_at,professional_profile&order=requested_at.desc'),teamDb('vistoria_user_invites?claimed_at=is.null&revoked_at=is.null&select=email,technician_name,created_at,professional_profile&order=created_at.desc')]);
   let leaders=[],leaders_available=true;try{leaders=await teamDb('vistoria_team_leaders?select=area,leader_subject,pending_enabled,daily_enabled,critical_enabled,updated_at&order=area.asc');}catch{leaders_available=false;}
   return reply(200,{members,invites,leaders,leaders_available});
  }
