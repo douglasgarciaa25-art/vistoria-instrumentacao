@@ -142,3 +142,26 @@ test('critical lifecycle deduplicates by permanent point and stage, and only clo
  assert.equal(elapsedAdmMinutes('2026-12-04T20:00:00Z',new Date('2026-12-07T10:00:00Z')),60);
  assert.equal(elapsedAdmMinutes('2026-12-05T12:00:00Z',new Date('2026-12-07T11:30:00Z')),120);
 });
+
+
+test('guia iOS distingue Safari, app instalado, iPad em modo desktop e Android',()=>{
+ const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');
+ const start=ui.indexOf('    const appleMobile=()=>'),end=ui.indexOf('    async function pushRequest(',start);
+ assert.ok(start>=0&&end>start);
+ const source=ui.slice(start,end)+'\n;({appleMobile,appleInstalled,appleNeedsInstall,pushSupported,appleInstallText})';
+ const cases=[
+  [{userAgent:'iPhone',standalone:false},false,true,false],
+  [{userAgent:'iPhone',standalone:true},false,false,true],
+  [{userAgent:'iPhone'},true,false,true],
+  [{userAgent:'Macintosh',platform:'MacIntel',maxTouchPoints:5},false,true,false],
+  [{userAgent:'Android'},false,false,true],
+  [{userAgent:'Macintosh',platform:'MacIntel',maxTouchPoints:0},false,false,true]
+ ];
+ for(const [device,standalone,needsInstall,supported] of cases){
+  const ctx={navigator:{...device,serviceWorker:{}},window:{Notification:{},PushManager:{}},matchMedia:()=>({matches:standalone})};
+  const result=vm.runInNewContext(source,ctx);
+  assert.equal(result.appleNeedsInstall(),needsInstall);assert.equal(result.pushSupported(),supported);
+  assert.match(result.appleInstallText,/16\\.4/);assert.match(result.appleInstallText,/Adicionar à Tela de Início/);
+ }
+ const pwa=readFileSync(new URL('./pwa.js',import.meta.url),'utf8');assert.match(pwa,/Como instalar no iPhone\\/iPad/);assert.match(pwa,/Abrir como App da Web/);
+});
