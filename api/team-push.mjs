@@ -1,9 +1,14 @@
 import {approvedMember,teamDb} from '../team-auth.mjs';
+import {drainLeaderNotices,leaderHistory,markLeaderRead} from '../leader-notices-server.mjs';
 import {config,validateSubscription,endpointHash,sendNotification,drainPush,drainHoursPush} from '../vistoria-push-server.mjs';
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  const reply=(s,data)=>res.status(s).json(data);
  try{
+  if(req.query?.leader==='1'){
+   if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)return reply(403,{error:'Acesso não aprovado'});
+   return reply(200,await drainLeaderNotices());
+  }
   if(req.query?.retry==='1'){
    if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)return reply(403,{error:'Acesso não aprovado'});
    const [reports,hours]=await Promise.allSettled([drainPush(),drainHoursPush()]);
@@ -20,12 +25,12 @@ export default async function handler(req,res){
      if(!Array.isArray(page))throw Error('Histórico inválido');
      rows.push(...page);if(page.length<500)break;
     }
-    return reply(200,{subject:p_subject,events:rows});
+    const leadership=await leaderHistory(p_subject);return reply(200,{subject:p_subject,events:[...rows,...leadership].sort((a,b)=>String(b.event_at||'').localeCompare(String(a.event_at||''))||String(a.event_id).localeCompare(String(b.event_id)))});
    }
    if(req.method==='POST'){
     const ids=req.body?.ids;
-    if(!Array.isArray(ids)||ids.length<1||ids.length>500||ids.some(id=>typeof id!=='string'||!/^(report|hours):[A-Za-z0-9_-]{1,100}$/.test(id)))return reply(400,{error:'Notificações inválidas'});
-    await teamDb('rpc/vistoria_mark_notifications_read',{method:'POST',body:JSON.stringify({p_subject,p_ids:[...new Set(ids)]})});
+    if(!Array.isArray(ids)||ids.length<1||ids.length>500||ids.some(id=>typeof id!=='string'||!/^(?:(report|hours):[A-Za-z0-9_-]{1,100}|leader:[0-9a-f]{64})$/.test(id)))return reply(400,{error:'Notificações inválidas'});
+    const unique=[...new Set(ids)],standard=unique.filter(id=>!id.startsWith('leader:')),leadership=unique.filter(id=>id.startsWith('leader:'));if(standard.length)await teamDb('rpc/vistoria_mark_notifications_read',{method:'POST',body:JSON.stringify({p_subject,p_ids:standard})});if(leadership.length)await markLeaderRead(p_subject,leadership);
     return reply(200,{ok:true,subject:p_subject});
    }
    return reply(405,{error:'Método inválido'});
