@@ -233,7 +233,7 @@ export default async function handler(req,res){
  // Apenas a criação confirmada dispara o outbox; falhas de push não desfazem o registro.
  if(!importingTrash&&!old&&revision===1){try{await drainPush(id);}catch{}}
  // Não condicionar o salvamento da vistoria ao sucesso de uma notificação.
- if(!importingTrash&&doc.records.some(p=>p?.priority==='Crítica'&&!['Corrigido','Sem pendência'].includes(p.status))){try{await notifyLeaderCriticalReport(id,doc);}catch{}}
+ if(!importingTrash&&doc.records.some(p=>p?.priority==='Crítica'||p?.status==='Corrigido')){try{await notifyLeaderCriticalReport(id,doc,{revision});}catch{}}
  return reply(200,{revision,...(deltaReceipt?{hash:deltaReceipt}:{}),content_sha256:createHash('sha256').update(JSON.stringify(doc),'utf8').digest('hex')});
  }catch{return reply(503,{error:'Não foi possível concluir a operação da equipe'});}
 }
