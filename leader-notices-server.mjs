@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {evaluateSmartNotices} from './smart-notifications-core.mjs';
 import {teamDb} from './team-auth.mjs';
 import {readPrivateReport} from './team-drive.mjs';
-import {config,sendNotification,admDateTime,admInHours} from './vistoria-push-server.mjs';
+import {config,sendNotification,admDateTime,admInHours,admWorkday} from './vistoria-push-server.mjs';
 import './weekly-v2-core.js';
 const C=globalThis.VistoriaWeeklyCore;
 const UNITS=['BV','DW'], enc=encodeURIComponent;
@@ -83,7 +83,19 @@ export function profileCriticalTargets(doc,members,orders){
 }
 const permanentPointId=p=>typeof p?.pointId==='string'&&/^[A-Za-z0-9:_-]{8,160}$/.test(p.pointId)?p.pointId:null;
 export function documentedResolution(p){
- return !!permanentPointId(p)&&p.status==='Corrigido'&&/^\d{4}-\d{2}-\d{2}$/.test(String(p.completionDate||''))&&Number.isFinite(Date.parse(p.completionDate))&&!!String(p.completionWork||'').trim()&&!!String(p.completionBy||'').trim();
+ const date=String(p?.completionDate||'');
+ const evidence=(p?.photos||[]).some(photo=>typeof photo?.src==='string'&&/^data:image\/(jpeg|png|webp);base64,/i.test(photo.src)&&/\b(ap[oó]s|depois|corre[cç][aã]o conclu[ií]da)\b/i.test(String(photo.caption||'')));
+ return !!permanentPointId(p)&&p.status==='Corrigido'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date&&!!String(p.completionWork||'').trim()&&!!String(p.completionBy||'').trim()&&evidence;
+}
+export function elapsedAdmMinutes(first,now){
+ const start=new Date(first),end=new Date(now);if(!Number.isFinite(+start)||!Number.isFinite(+end)||end<start)return 0;
+ const a=admDateTime(start),b=admDateTime(end);let day=a.date,total=0;
+ for(let i=0;i<370&&day<=b.date;i++){
+  if(admWorkday(day))total+=Math.max(0,Math.min(1050,day===b.date?b.minutes:1050)-Math.max(390,day===a.date?a.minutes:390));
+  if(total>=120)return total;
+  const next=new Date(day+'T12:00:00Z');next.setUTCDate(next.getUTCDate()+1);day=next.toISOString().slice(0,10);
+ }
+ return total;
 }
 export function criticalIncidentKey(subject,id,unit,pointId,escalation=false){return hash([subject,id,norm(unit),pointId,escalation?'escalated':'initial']);}
 async function registerIncident(db,event,revision){
@@ -174,6 +186,19 @@ export async function notifyLeaderCriticalReport(id,doc,{db=teamDb,send=sendNoti
    if(registered===event.event_id)created++;
    event.event_id=registered;event.currentRevision=revision;
    if(admInHours(now))sent+=await deliverEvent(event,{db,send,vapid,now});
+   // One escalation per unresolved cycle, after two hours of the ADM workday.
+   // Delivery is evaluated at the next verified report save or existing scheduled scan.
+   const target=professionalMembers.find(m=>m.google_subject===subject);
+   if(admInHours(now)&&['leader','coordination'].includes(target?.professional_profile?.job)){
+    const existing=await db('vistoria_leader_notices?event_id=eq.'+enc(registered)+'&resolved_at=is.null&select=event_at');
+    if(existing?.length===1&&elapsedAdmMinutes(existing[0].event_at,now)>=120){
+     const escalationKey=criticalIncidentKey(subject,id,unit,pointId,true);
+     const escalated={...event,event_id:'leader:'+hash([escalationKey,revision]),incident_key:escalationKey,event_at:now.toISOString(),payload:{...event.payload,escalated:true}};
+     const eid=await registerIncident(db,escalated,revision);
+     if(eid){escalated.event_id=eid;sent+=await deliverEvent(escalated,{db,send,vapid,now});}
+    }
+   }
+
   }
  }
 
