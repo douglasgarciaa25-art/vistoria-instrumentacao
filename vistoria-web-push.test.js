@@ -161,7 +161,7 @@ test('guia iOS distingue Safari, app instalado, iPad em modo desktop e Android',
   const ctx={navigator:{...device,serviceWorker:{}},window:{Notification:{},PushManager:{}},matchMedia:()=>({matches:standalone})};
   const result=vm.runInNewContext(source,ctx);
   assert.equal(result.appleNeedsInstall(),needsInstall);assert.equal(result.pushSupported(),supported);
-  assert.match(result.appleInstallText,/16\\.4/);assert.match(result.appleInstallText,/Adicionar à Tela de Início/);
+  assert.match(result.appleInstallText,/16\.4/);assert.match(result.appleInstallText,/Adicionar à Tela de Início/);
  }
- const pwa=readFileSync(new URL('./pwa.js',import.meta.url),'utf8');assert.match(pwa,/Como instalar no iPhone\\/iPad/);assert.match(pwa,/Abrir como App da Web/);
+ const pwa=readFileSync(new URL('./pwa.js',import.meta.url),'utf8');assert.match(pwa,/Como instalar no iPhone\/iPad/);assert.match(pwa,/Abrir como App da Web/);
 });
