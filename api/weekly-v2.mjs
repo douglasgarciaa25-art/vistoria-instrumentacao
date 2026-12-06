@@ -106,7 +106,8 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    if(req.method==='POST'&&req.body?.action==='roster-change'){
     if(!admin)return reply(403,{error:'Gerenciamento de nomes reservado ao administrador.'});
     const b=req.body,unit=b.unit,planned=b.planned,operation=b.operation,old_name=clean(b.old_name,120),new_name=clean(b.new_name,80);
-    if(!uuid(String(b.id||''))||!['BV','DW'].includes(unit)||typeof planned!=='boolean'||!['add','remove','replace'].includes(operation))return reply(400,{error:'Solicitação de equipe inválida.'});
+    if(!uuid(String(b.id||''))||!['BV','DW'].includes(unit)||typeof planned!=='boolean'||!['add','remove','replace','remove-empty','rename'].includes(operation))return reply(400,{error:'Solicitação de equipe inválida.'});
+    if(['remove-empty','rename'].includes(operation)&&week!==currentProgrammingWeek())return reply(409,{error:'Atualize a semana vigente antes de alterar a equipe.'});
     const previous=(await db('vistoria_weekly_roster_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(previous)return reply(200,{ok:true,state:previous.state});
     const p=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
     if(p?.source_id!=='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk')return reply(503,{error:'Planilha correta indisponível.'});
@@ -114,10 +115,10 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
     if(!g||JSON.stringify(names)!==JSON.stringify(b.expected_techs))return reply(409,{error:'Equipe mudou. Atualize a tela.'});
     if(operation!=='add'&&!active.includes(old_name))return reply(400,{error:'Selecione um técnico ativo.'});
     const key=x=>normalized(x).replace(/[^a-z0-9]/g,'');
-    if(operation!=='remove'&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(new_name)||names.some(x=>key(x.replace(/^\[INATIVO\] /,''))===key(new_name))))return reply(400,{error:'Nome inválido ou já existe na equipe/histórico.'});
-    if(operation!=='remove'&&names.length>=40)return reply(409,{error:'Limite de colunas atingido.'});
+    if(!['remove','remove-empty'].includes(operation)&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(new_name)||names.some(x=>(operation!=='rename'||x!==old_name)&&key(x.replace(/^\[INATIVO\] /,''))===key(new_name))))return reply(400,{error:'Nome inválido ou já existe na equipe/histórico.'});
+    if(['add','replace'].includes(operation)&&names.length>=40)return reply(409,{error:'Limite de colunas atingido.'});
     let targets;try{targets=pairedRosterTargets(p.groups,unit,planned,operation,old_name,new_name);}catch(e){return reply(409,{error:e.message});}
-    try{await db('vistoria_weekly_roster_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,planned,week,operation,old_name:operation==='add'?'':old_name,new_name:operation==='remove'?'':new_name,expected_techs:targets,actor:member.google_subject})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Há uma alteração de equipe ou apontamento em andamento. Confira os envios.'});throw e;}
+    try{await db('vistoria_weekly_roster_jobs',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({id:b.id,unit,planned,week,operation,old_name:operation==='add'?'':old_name,new_name:['remove','remove-empty'].includes(operation)?'':new_name,expected_techs:targets,actor:member.google_subject})});}catch(e){if(/Falha no banco da equipe: (400|409)/.test(String(e.message)))return reply(409,{error:'Há uma alteração de equipe ou apontamento em andamento. Confira os envios.'});throw e;}
     const result=await rosterSync(b.id,{db});
     return reply(200,{ok:true,state:result.state});
    }
