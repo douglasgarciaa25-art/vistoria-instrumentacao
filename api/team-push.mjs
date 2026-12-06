@@ -1,4 +1,4 @@
-import {currentSmartHours} from '../smart-current-server.mjs';
+import {currentSmartHours,currentProfileOperations} from '../smart-current-server.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import {drainLeaderNotices,leaderHistory,markLeaderRead,acknowledgeLeaderNotice} from '../leader-notices-server.mjs';
 import {config,validateSubscription,endpointHash,sendNotification,drainPush,drainHoursPush} from '../vistoria-push-server.mjs';
@@ -38,6 +38,10 @@ export default async function handler(req,res){
     catch(e){failed++;if([404,410].includes(e?.statusCode))try{await teamDb(endpoint,{method:'DELETE'});}catch{}}
    }
    return reply(200,{accepted,limited,failed,subject});
+  }
+  if(req.query?.profileOps==='1'){
+   if(req.method!=='GET')return reply(405,{error:'Método inválido'});
+   return reply(200,{subject:m.google_subject,...await currentProfileOperations(m.google_subject)});
   }
   if(req.query?.smart==='1'){
    if(req.method!=='GET')return reply(405,{error:'Método inválido'});
