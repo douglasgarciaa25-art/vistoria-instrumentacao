@@ -114,3 +114,15 @@ test('critical acknowledgment is explicit, owner-scoped and idempotent',async()=
  assert.equal(writes,1);
  authorized=false;assert.equal(await acknowledgeLeaderNotice(subject,id,{db,now}),null);assert.equal(writes,1);
 });
+
+test('professional critical targets support multiple same-area roles, coordination and future areas',async()=>{
+ const {profileCriticalTargets}=await import('./leader-notices-server.mjs');
+ const member=(google_subject,job,areas,notices={})=>({google_subject,status:'approved',professional_profile:{job,areas,notices}});
+ const members=[member('eng','engineering',['BV']),member('insp','inspector',['BV']),member('lead','leader',['BV']),member('coord','coordination',[]),member('other','engineering',['DW']),member('optout','engineering',['BV'],{critical:false}),member('tech','technician',['BV'],{critical:true}),{...member('blocked','coordination',[]),status:'blocked'}];
+ const doc={meta:{reportArea:'BV'},records:[{area:'BV',priority:'Crítica',status:'Pendente'},{area:'BV',priority:'Crítica',status:'Corrigido'},{area:'BV',priority:'Crítica',status:'A definir'}]};
+ assert.deepEqual(profileCriticalTargets(doc,members).map(x=>x.subject).sort(),['coord','eng','insp','lead']);
+ assert.ok(profileCriticalTargets(doc,members).every(x=>x.points.length===1));
+ const next={meta:{reportArea:'Área Nova'},records:[{priority:'Crítica',status:'Em acompanhamento'}]};
+ assert.deepEqual(profileCriticalTargets(next,members).map(x=>x.subject),['coord']);
+ assert.deepEqual(profileCriticalTargets({meta:{reportArea:'BV'},records:[{area:'DW',priority:'Crítica',status:'Pendente'}]},members),[]);
+});
