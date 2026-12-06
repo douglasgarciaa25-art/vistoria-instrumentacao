@@ -43,7 +43,8 @@ export function radarSimilarPoints(doc){
  const day=text(doc.meta?.date);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day+'T12:00:00Z'))||new Date(Date.parse(day+'T12:00:00Z')).toISOString().slice(0,10)!==day)return [];
  return doc.records.flatMap(p=>{
-  const pointId=text(p?.pointId),area=text(p?.area)||text(doc?.meta?.reportArea),tag=text(p?.tag),problem=text(p?.problem),os=text(p?.pointWorkOrder)||text(doc?.meta?.workOrder);
+  const exact=v=>typeof v==='string'&&v.length<=4000?v.trim().normalize('NFC').replace(/\s+/g,' '):'';
+  const pointId=exact(p?.pointId),area=exact(p?.area)||exact(doc?.meta?.reportArea),tag=exact(p?.tag),problem=exact(p?.problem),os=exact(p?.pointWorkOrder)||exact(doc?.meta?.workOrder);
   if(!/^[a-zA-Z0-9:_-]{8,160}$/.test(pointId)||!area||!tag||!problem||!os||key(p?.status)==='sem pendência')return [];
   return [{pointId,area,tag,problem,os,day}];
  });
@@ -55,9 +56,9 @@ export function radarSimilarGroups(plan,counts,day){
  for(const id of new Set(plan.entries))for(const p of counts.get(id).similar){
   const at=Date.parse(p.day+'T12:00:00Z');if(!Number.isFinite(at)||at>cutoff||cutoff-at>29*86400000)continue;
   const pid=p.pointId;if(seen.has(pid))continue;seen.add(pid);
-  const k=JSON.stringify([key(p.area),key(p.tag),key(p.problem)]);
+  const k=JSON.stringify([p.area.toLocaleLowerCase('pt-BR'),p.tag.toLocaleLowerCase('pt-BR'),p.problem.toLocaleLowerCase('pt-BR')]);
   if(!groups.has(k))groups.set(k,{area:p.area,tag:p.tag,orders:new Set(),days:new Set(),count:0});
-  const g=groups.get(k);g.orders.add(key(p.os));g.days.add(p.day);g.count++;
+  const g=groups.get(k);g.orders.add(p.os.toLocaleLowerCase('pt-BR'));g.days.add(p.day);g.count++;
  }
  return {available:true,groups:[...groups.values()].filter(g=>g.count>=3&&g.orders.size>=3&&g.days.size>=2).map(g=>({area:g.area,tag:g.tag,count:g.count,orders:g.orders.size})).sort((a,b)=>b.count-a.count||a.tag.localeCompare(b.tag,'pt-BR'))};
 }
