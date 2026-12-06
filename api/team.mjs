@@ -98,6 +98,17 @@ export default async function handler(req,res){
   if(['invited','revoked'].includes(result))return reply(200,{ok:true});
   return reply(result==='forbidden'?403:result==='invalid'?400:409,{error:({registered:'Usuário já cadastrado. Utilize a lista de usuários para administrar seu acesso.',exists:'E-mail já autorizado previamente.',missing:'Autorização não encontrada ou já utilizada.',forbidden:'Acesso administrativo necessário.'})[result]||'Não foi possível alterar a autorização.'});
  }
+ if(req.method==='POST'&&req.body?.action==='rename-invite'){
+ const email=String(req.body.email||'').trim().toLowerCase();
+ const name=String(req.body.name||'').normalize('NFC').trim().replace(/\s+/g,' ');
+ if(email.length>254||!/^[a-z0-9._+%-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)||name.length<3||name.length>100||/[\x00-\x1f<>]/.test(name))return reply(400,{error:'Informe e-mail e nome válidos.'});
+ const key=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const [members,invites]=await Promise.all([teamDb('vistoria_members?status=eq.approved&select=technician_name'),teamDb('vistoria_user_invites?claimed_at=is.null&revoked_at=is.null&select=email,technician_name')]);
+ if(members.some(v=>key(v.technician_name)===key(name))||invites.some(v=>v.email!==email&&key(v.technician_name)===key(name)))return reply(409,{error:'Nome já vinculado a outro cadastro.'});
+ const updated=await teamDb('vistoria_user_invites?email=eq.'+encodeURIComponent(email)+'&claimed_at=is.null&revoked_at=is.null',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({technician_name:name})});
+ if(!updated.length)return reply(409,{error:'Autorização já utilizada, revogada ou alterada. Atualize a lista.'});
+ return reply(200,{ok:true});
+ }
  if(req.method==='POST'&&req.body?.action==='set-name'){
  const subject=String(req.body.subject||'');
  const name=String(req.body.name||'').normalize('NFC').trim().replace(/\s+/g,' ');
