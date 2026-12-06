@@ -2232,7 +2232,11 @@
     const noticeButton=document.createElement('button');noticeButton.type='button';noticeButton.className='secondary';
     const testNotice=document.createElement('button');testNotice.type='button';testNotice.className='secondary';testNotice.textContent='Testar notificação';
     const noticeState=document.createElement('p');noticeState.className='muted';noticeState.setAttribute('role','status');
-    const pushSupported=()=>('Notification' in window)&&('serviceWorker' in navigator)&&('PushManager' in window);
+    const appleMobile=()=>/iPad|iPhone|iPod/i.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+    const appleInstalled=()=>navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+    const appleNeedsInstall=()=>appleMobile()&&!appleInstalled();
+    const appleInstallText='No iPhone/iPad (iOS 16.4 ou superior), abra no Safari, toque em Compartilhar → Adicionar à Tela de Início, ative Abrir como App da Web se aparecer e abra pelo novo ícone. Depois entre na equipe e ative as notificações.';
+    const pushSupported=()=>!appleNeedsInstall()&&('Notification' in window)&&('serviceWorker' in navigator)&&('PushManager' in window);
     async function pushRequest(method='GET',body=null){
       assertReady();const r=await fetch('/api/team-push',{method,cache:'no-store',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
       const data=await r.json();if(!r.ok)throw Error(data.error||'Notificações indisponíveis');return data;
@@ -2259,8 +2263,8 @@
     async function refreshNoticeState(force=false){
       if(noticeBusy)return;
       const token=accessToken;
-      if(!pushSupported()){++noticeCheck;noticeButtonState(false,'Este aparelho não oferece notificações em segundo plano.');return;}
-      if(Notification.permission!=='granted'){++noticeCheck;noticeButtonState(false,Notification.permission==='denied'?'Notificações bloqueadas nas configurações do aparelho.':'Notificações ainda não autorizadas neste aparelho.');return;}
+      if(!pushSupported()){++noticeCheck;noticeButtonState(false,appleNeedsInstall()?appleInstallText:appleMobile()?'Web Push indisponível neste iPhone/iPad. Verifique se o iOS/iPadOS é 16.4 ou superior e abra pelo ícone instalado.':'Este aparelho não oferece notificações em segundo plano.');return;}
+      if(Notification.permission!=='granted'){++noticeCheck;noticeButtonState(false,Notification.permission==='denied'?(typeof appleMobile==='function'&&appleMobile()?'Abra Ajustes → Notificações → Vistoria Técnica e permita os alertas.':'Notificações bloqueadas nas configurações do aparelho.'):'Notificações ainda não autorizadas neste aparelho.');return;}
       if(!validToken()||!navigator.onLine){++noticeCheck;noticeButtonState(false,'Conecte-se à equipe para confirmar as notificações deste aparelho.');return;}
       if(!force&&token===lastNoticeToken&&Date.now()-lastNoticeCheck<30000)return;
       lastNoticeToken=token;lastNoticeCheck=Date.now();const check=++noticeCheck;
@@ -2320,7 +2324,14 @@
     }
     noticeActions.append(noticeButton,testNotice);
     const noticeDetails=document.createElement('details');noticeDetails.className='cloud-disclosure cloud-notice-details';
-    const noticeTitle=document.createElement('summary');noticeTitle.textContent='Notificações';noticeDetails.append(noticeTitle,noticeActions,noticeState);
+    const noticeTitle=document.createElement('summary');noticeTitle.textContent='Notificações';noticeDetails.append(noticeTitle);
+    if(appleMobile()){
+      const iosHelp=document.createElement('div');iosHelp.className='muted';iosHelp.setAttribute('role','note');
+      const heading=document.createElement('strong');heading.textContent=appleNeedsInstall()?'Ative os alertas no iPhone/iPad':'Notificações no iPhone/iPad';
+      const instructions=document.createElement('p');instructions.textContent=appleNeedsInstall()?appleInstallText:'Toque em Ativar notificações em segundo plano, permita os alertas e use Testar notificação. Se necessário, confira Ajustes → Notificações e o modo Foco. O recebimento depende de conexão e permissões do iOS.';
+      iosHelp.append(heading,instructions);noticeDetails.append(iosHelp);if(appleNeedsInstall())noticeDetails.open=true;
+    }
+    noticeDetails.append(noticeActions,noticeState);
     team.append(noticeDetails);
     $('gdrive-team-refresh').onclick=async()=>{await syncTeam();await showTeam();};
     $('gdrive-team-local-sync').onclick=async()=>{const button=$('gdrive-team-local-sync'),status=$('gdrive-team-sync-result');if(teamRunning||historyBusy||busy)return notify('Aguarde a operação atual.');if(!validToken())return notify('Conecte sua conta Google antes de sincronizar com a equipe.');if(!navigator.onLine)return notify('Sem internet. As vistorias locais permanecem salvas.');if(!confirm('Enviar as vistorias locais ainda não compartilhadas para a equipe aprovada? As vistorias abertas serão preservadas e poderão ser enviadas após fechar a edição.'))return;button.disabled=true;try{await persistCurrent();const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Sua conta precisa estar aprovada na equipe.');localStorage.setItem('vistoria-team-auto:'+member.google_subject,'1');status.textContent='Sincronizando vistorias locais com a equipe…';await syncTeam();await showTeam();}catch(e){status.textContent='Não foi possível sincronizar: '+e.message;}finally{button.disabled=false;}};
