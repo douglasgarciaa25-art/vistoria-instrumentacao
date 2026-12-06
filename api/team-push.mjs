@@ -1,6 +1,6 @@
 import {currentSmartHours} from '../smart-current-server.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
-import {drainLeaderNotices,leaderHistory,markLeaderRead} from '../leader-notices-server.mjs';
+import {drainLeaderNotices,leaderHistory,markLeaderRead,acknowledgeLeaderNotice} from '../leader-notices-server.mjs';
 import {config,validateSubscription,endpointHash,sendNotification,drainPush,drainHoursPush} from '../vistoria-push-server.mjs';
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
@@ -21,6 +21,14 @@ export default async function handler(req,res){
    if(req.method!=='GET')return reply(405,{error:'Método inválido'});
    const data=await currentSmartHours(m.google_subject);
    return reply(200,{subject:m.google_subject,...data});
+  }
+  if(req.query?.acknowledge==='1'){
+   if(req.method!=='POST')return reply(405,{error:'Método inválido'});
+   const id=req.body?.id;
+   if(typeof id!=='string'||!/^leader:[0-9a-f]{64}$/.test(id))return reply(400,{error:'Notificação inválida'});
+   const acknowledged_at=await acknowledgeLeaderNotice(m.google_subject,id);
+   if(!acknowledged_at)return reply(403,{error:'Notificação indisponível para confirmação'});
+   return reply(200,{subject:m.google_subject,event_id:id,acknowledged_at});
   }
   // Authenticated notification history, independent of push permission.
   if(req.query?.history==='1'){
