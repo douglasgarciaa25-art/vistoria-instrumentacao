@@ -635,7 +635,7 @@
    const data=await api('GET');if(!stillVisible()||!data.direct)return;
    const changed=cacheUsed||snapshotKey(direct)!==snapshotKey(data.direct);
    cacheUsed=false;cacheStamp='';direct=data.direct;member=data.member||member;
-   if(changed){renderDirect();if($('wdManagerHistory').open)void loadArchiveList();}
+   if(changed){renderDirect();if($('wdManagerHistory').open)void loadArchiveList();}else wdReportRefresh();
    status('wvStatus',updatedLabel(direct));
    const j=(direct.jobs||[]).find(x=>x.id===lastSubmittedId);
    if(j&&j.state!=='pending') {const f=$('wdFeedback');if(f.dataset.state==='pending'){f.hidden=false;f.dataset.state=j.state;f.textContent=j.state==='synced'?'Horas sincronizadas com a planilha.':'Conflito de sincronização. Confira a aba Envios.';}}
