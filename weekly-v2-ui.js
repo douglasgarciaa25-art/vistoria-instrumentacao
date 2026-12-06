@@ -431,6 +431,7 @@
  const rowInspectionKey=os=>String(os??'').trim().normalize('NFC').toLocaleLowerCase('pt-BR');
 
  // Acompanhamento informativo: nunca altera horas, situação da OS ou sincronização.
+ let wdReportManagerTech="",wdReportManagerScope="";
  let wdReportBatch={key:'',state:'idle',at:0,remote:new Map()},wdReportSequence=0;
  function wdReportOrders(groups,tech,selectedWeek){
   const out=new Map();
@@ -477,12 +478,20 @@
   form.hidden=!active;manager.hidden=!member?.admin||!ctx;
   const put=(el,markup)=>{if(el.dataset.markup!==markup){el.innerHTML=markup;el.dataset.markup=markup;}};
   if(!ctx||wdReportBatch.key!==ctx.key||wdReportBatch.state!=='ready'){
+   document.dispatchEvent(new CustomEvent('vistoria-followup-current',{detail:{subject:offlineSubject(),at:Date.now(),unit:$('wdUnit').value,week:week(),notices:[]}}));
    const msg=!ctx?'Não foi possível confirmar os registros técnicos agora. Nenhuma cobrança será gerada sem dados atualizados.':wdReportBatch.state==='error'?'Consulta de registros indisponível. Nenhuma pendência foi presumida.':'Consultando registros técnicos…';
    if(active)put(form,'<p class="muted">'+msg+'</p>');if(!manager.hidden)put(manager,'<h4>Acompanhamento de registros técnicos</h4><p class="muted">'+msg+'</p>');return;
   }
   const history=typeof historyItems!=='undefined'?historyItems:[];
   if(active){const tech=$('wdTechnician').value;put(form,wdReportMarkup(wdReportSummary(ctx.rows.get(tech)||[],wdReportBatch,history),tech));}
-  if(!manager.hidden)put(manager,'<h4>Acompanhamento de registros técnicos · '+esc($('wdUnit').value)+'</h4><p class="muted">OS distintas por técnico · programadas concluídas e corretivas com horas · semana selecionada.</p>'+ctx.names.map(tech=>wdReportMarkup(wdReportSummary(ctx.rows.get(tech)||[],wdReportBatch,history),tech,true)).join(''));
+  if(!manager.hidden){
+   const scope=JSON.stringify([offlineSubject(),$('wdUnit').value]);if(scope!==wdReportManagerScope){wdReportManagerScope=scope;wdReportManagerTech='';}if(!ctx.names.includes(wdReportManagerTech))wdReportManagerTech='';
+   put(manager,'<h4>Acompanhamento de registros técnicos · '+esc($('wdUnit').value)+'</h4><label>Selecionar técnico da equipe<select id="wdReportManagerTech"><option value="">Todos os técnicos</option>'+ctx.names.map(n=>'<option value="'+esc(n)+'"'+(n===wdReportManagerTech?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><p class="muted">OS distintas por técnico · programadas concluídas e corretivas com horas · semana selecionada.</p>'+ctx.names.filter(n=>!wdReportManagerTech||n===wdReportManagerTech).map(tech=>wdReportMarkup(wdReportSummary(ctx.rows.get(tech)||[],wdReportBatch,history),tech,true)).join(''));
+   $('wdReportManagerTech').onchange=()=>{wdReportManagerTech=$('wdReportManagerTech').value;wdReportPaint(wdReportContext());};
+  }
+  const own=wdGroup()?.own_tech;
+  const notices=ctx.names.filter(n=>member.admin||n===own).flatMap(tech=>{const stats=wdReportSummary(ctx.rows.get(tech)||[],wdReportBatch,history);if(!stats.pending.length)return [];const x=stats.pending[0];return [{technician:tech,unit:$('wdUnit').value,week:week(),os:x.os,tag:x.tag,day:x.day,planned:x.planned,count:stats.pending.length}];});
+  document.dispatchEvent(new CustomEvent('vistoria-followup-current',{detail:{subject:offlineSubject(),at:Date.now(),unit:$('wdUnit').value,week:week(),notices}}));
  }
  function wdReportRefresh(force=false){
   const ctx=wdReportContext();wdReportPaint(ctx);if(!ctx)return;
