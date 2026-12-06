@@ -2485,12 +2485,14 @@
     const dialog=make('dialog');dialog.id='vn-dialog';dialog.setAttribute('aria-labelledby','vn-title');const head=make('div','','vn-head'),title=make('h2','Notificações');title.id='vn-title';const close=make('button','×','vn-close');close.type='button';close.setAttribute('aria-label','Fechar notificações');close.onclick=()=>dialog.close();head.append(title,close);const body=make('div','','vn-body'),toolbar=make('div','','vn-toolbar'),all=make('button','Todas'),unread=make('button','Não lidas'),reportsFilter=make('button','Vistorias'),hoursFilter=make('button','Apontamentos'),leaderFilter=make('button','Liderança'),markAll=make('button','Marcar todas como lidas','vn-mark-all'),status=make('p','','vn-status'),summary=make('div','','vn-summary'),list=make('div','','vn-list'),more=make('button','Mostrar mais','vn-more');status.setAttribute('role','status');for(const b of [all,unread,reportsFilter,hoursFilter,leaderFilter,markAll,more])b.type='button';toolbar.append(all,unread,reportsFilter,hoursFilter,leaderFilter);summary.append(status,markAll);body.append(toolbar,summary,list,more);dialog.append(head,body);document.body.append(dialog);
     let subject='',events=[],pending=new Set(),filter='all',limit=30,loading=false,last=0,message='',epoch=0,techFilter='',noticeAdmin=false,noticeRoster=[];
     let currentFollowup=null,focusedNotice='';
+    let currentSmartHoursView=null,smartRequest=0;
     const isLeaderEvent=e=>['leader_daily','leader_critical'].includes(e?.kind);
     const activeFollowup=make('div','','vn-list');activeFollowup.hidden=true;summary.after(activeFollowup);
+    const smartFollowup=make('div','','vn-list');smartFollowup.hidden=true;activeFollowup.after(smartFollowup);
     const techLabel=make('label','Filtrar técnico','vn-status'),techSelect=make('select');techSelect.setAttribute('aria-label','Filtrar notificações por técnico');techLabel.append(techSelect);techLabel.hidden=true;toolbar.after(techLabel);techSelect.onchange=()=>{techFilter=techSelect.value;limit=30;paint();};
     const cacheKey=()=>STORE+':notifications:'+subject;
     function store(){if(subject)try{localStorage.setItem(cacheKey(),JSON.stringify({events,pending:[...pending]}));}catch{}}
-    function account(){const next=weeklyOfflineSubject();if(next===subject)return;epoch++;subject=next;events=[];pending=new Set();last=0;message='';techFilter='';noticeAdmin=false;noticeRoster=[];currentFollowup=null;focusedNotice='';if(subject)try{const c=JSON.parse(localStorage.getItem(cacheKey())||'{}');events=Array.isArray(c.events)?c.events:[];pending=new Set(Array.isArray(c.pending)?c.pending:[]);}catch{}paint();}
+    function account(){const next=weeklyOfflineSubject();if(next===subject)return;epoch++;subject=next;events=[];pending=new Set();last=0;message='';techFilter='';noticeAdmin=false;noticeRoster=[];currentFollowup=null;focusedNotice='';currentSmartHoursView=null;smartRequest++;if(subject)try{const c=JSON.parse(localStorage.getItem(cacheKey())||'{}');events=Array.isArray(c.events)?c.events:[];pending=new Set(Array.isArray(c.pending)?c.pending:[]);}catch{}paint();}
     const isUnread=n=>!n.read_at&&!pending.has(n.event_id);
     const fmtDate=x=>{try{return new Date(x).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});}catch{return '';}};
     function paint(){
@@ -2498,6 +2500,18 @@
       all.setAttribute('aria-pressed',String(filter==='all'));unread.setAttribute('aria-pressed',String(filter==='unread'));reportsFilter.setAttribute('aria-pressed',String(filter==='report'));hoursFilter.setAttribute('aria-pressed',String(filter==='hours'));leaderFilter.setAttribute('aria-pressed',String(filter==='leader'));markAll.disabled=!n;
       status.textContent=message||(!subject?'Conecte sua conta Google na aba Nuvem.':navigator.onLine===false?'Offline · histórico salvo neste aparelho.':loading?'Atualizando histórico…':events.length?events.length+' notificações · '+n+' não lidas':'Nenhuma notificação registrada.');
       techLabel.hidden=!noticeAdmin;const names=[...new Set([...noticeRoster,...events.map(e=>e.technician)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));if(!names.includes(techFilter))techFilter='';const optKey=JSON.stringify(names);if(techSelect.dataset.names!==optKey){techSelect.replaceChildren(new Option('Todos os técnicos',''),...names.map(n=>new Option(n,n)));techSelect.dataset.names=optKey;}techSelect.value=techFilter;
+      smartFollowup.replaceChildren();
+      const smart=currentSmartHoursView?.subject===subject&&navigator.onLine!==false&&Date.now()-currentSmartHoursView.at<120000&&['all','hours'].includes(filter)?currentSmartHoursView:null;
+      smartFollowup.hidden=!smart||!smart.items.length;
+      if(smart&&!smartFollowup.hidden){
+        smartFollowup.append(make('p','Alertas inteligentes · horas acima do planejado','vn-status'));
+        for(const item of smart.items.filter(x=>!techFilter||x.technician===techFilter)){
+          const row=make('button','','vn-row');row.type='button';const labels=make('span','','vn-labels');
+          const hh=v=>(v/60).toLocaleString('pt-BR',{maximumFractionDigits:2})+' HH';
+          labels.append(make('strong','OS '+item.os+' · '+item.unit),make('small',[item.tag,item.technician].filter(Boolean).join(' · ')),make('small','Planejado: '+hh(item.planned_minutes)+' · Executado: '+hh(item.executed_minutes)),make('small','Conferência atual · abrir apontamento'));
+          row.append(make('span','!','vn-symbol'),labels,make('span','›'));row.onclick=()=>{try{if(weeklyOfflineSubject()!==subject||navigator.onLine===false)throw Error('Atualize os alertas desta conta.');window.VistoriaOpenHoursNotification(item);dialog.close();}catch(err){message=err.message;paint();}};smartFollowup.append(row);
+        }
+      }
       activeFollowup.replaceChildren();const follow=currentFollowup?.subject===subject&&navigator.onLine&&Date.now()-currentFollowup.at<120000?currentFollowup.notices.filter(x=>!techFilter||x.technician===techFilter):[];activeFollowup.hidden=!follow.length; if(follow.length){activeFollowup.append(make('p','Acompanhamento atual · '+currentFollowup.unit,'vn-status'));for(const item of follow){const row=make('button','','vn-row');row.type='button';const sym=make('span','!','vn-symbol'),labels=make('span','','vn-labels');labels.append(make('strong','Registros técnicos pendentes'),make('small',item.technician+' · '+item.count+' OS · '+item.unit),make('small','Abrir primeira OS pendente · lançamento não bloqueado'));row.append(sym,labels,make('span','›'));row.onclick=()=>{try{window.VistoriaOpenHoursNotification(item);dialog.close();}catch(e){message=e.message;paint();}};activeFollowup.append(row);}}
       const rows=events.filter(x=>(!noticeAdmin||!techFilter||x.technician===techFilter)&&(filter==='all'||(filter==='unread'?isUnread(x):filter==='leader'?isLeaderEvent(x):x.kind===filter)));const scroll=list.scrollTop;list.replaceChildren();
       for(const e of rows.slice(0,limit)){
@@ -2541,10 +2555,21 @@
         if(epoch===version){mark([e.event_id]);dialog.close();}
       }catch(err){if(epoch===version){message=err.message||'Não foi possível abrir a notificação.';paint();}}
     }
-    bell.onclick=()=>{account();filter='all';limit=30;message='';list.scrollTop=0;paint();if(!dialog.open)dialog.showModal();void refresh(true);const version=epoch,current=subject;if(current&&navigator.onLine&&validToken())void (async()=>{try{const {member}=await teamRequest();if(epoch!==version||weeklyOfflineSubject()!==current)return;noticeAdmin=member?.role==='admin'&&member?.status==='approved';if(noticeAdmin){const {members=[]}=await teamRequest('GET',null,true);if(epoch!==version||weeklyOfflineSubject()!==current)return;noticeRoster=members.filter(m=>m.status==='approved').map(m=>m.technician_name).filter(Boolean);}paint();}catch{if(epoch===version){noticeAdmin=false;noticeRoster=[];techFilter='';paint();}}})();};
+    async function refreshSmartCurrent(){
+      account();const version=epoch,current=subject,request=++smartRequest;currentSmartHoursView=null;paint();
+      if(!current||navigator.onLine===false||!validToken())return;
+      try{
+        await ensureGoogleSession();const token=accessToken,generation=sessionGeneration;
+        const res=await fetch('/api/team-push?smart=1',{cache:'no-store',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+token}});
+        const data=await res.json();
+        if(request!==smartRequest||version!==epoch||weeklyOfflineSubject()!==current||token!==accessToken||generation!==sessionGeneration)return;
+        if(res.ok&&data.subject===current&&data.available===true&&Array.isArray(data.items))currentSmartHoursView={subject:current,at:Date.now(),items:data.items.filter(x=>x.kind==='excess_hours'&&Number.isFinite(x.planned_minutes)&&Number.isFinite(x.executed_minutes)&&x.executed_minutes>x.planned_minutes)};
+      }catch{}finally{if(request===smartRequest&&version===epoch)paint();}
+    }
+    bell.onclick=()=>{account();filter='all';limit=30;message='';list.scrollTop=0;paint();if(!dialog.open)dialog.showModal();void refresh(true);void refreshSmartCurrent();const version=epoch,current=subject;if(current&&navigator.onLine&&validToken())void (async()=>{try{const {member}=await teamRequest();if(epoch!==version||weeklyOfflineSubject()!==current)return;noticeAdmin=member?.role==='admin'&&member?.status==='approved';if(noticeAdmin){const {members=[]}=await teamRequest('GET',null,true);if(epoch!==version||weeklyOfflineSubject()!==current)return;noticeRoster=members.filter(m=>m.status==='approved').map(m=>m.technician_name).filter(Boolean);}paint();}catch{if(epoch===version){noticeAdmin=false;noticeRoster=[];techFilter='';paint();}}})();};
     const selectFilter=value=>{filter=value;limit=30;list.scrollTop=0;paint();};all.onclick=()=>selectFilter('all');unread.onclick=()=>selectFilter('unread');reportsFilter.onclick=()=>selectFilter('report');hoursFilter.onclick=()=>selectFilter('hours');leaderFilter.onclick=()=>selectFilter('leader');more.onclick=()=>{limit+=30;paint();};markAll.onclick=()=>mark(events.filter(e=>isUnread(e)&&(!noticeAdmin||!techFilter||e.technician===techFilter)).map(e=>e.event_id));
     document.addEventListener('vistoria-followup-current',e=>{account();const d=e.detail;if(d?.subject!==subject||!Array.isArray(d.notices))return;currentFollowup=d; if(dialog.open)paint();});
-    window.addEventListener('vistoria-weekly-account',()=>{account();void refresh(true);});window.addEventListener('online',()=>void refresh(true));window.addEventListener('offline',paint);
+    window.addEventListener('vistoria-weekly-account',()=>{account();void refresh(true);});window.addEventListener('online',()=>void refresh(true));window.addEventListener('offline',()=>{smartRequest++;currentSmartHoursView=null;paint();});
     document.addEventListener('vistoria-google-status',()=>void refresh());document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh(true);});
     function openLeaderNotice(id){if(!/^leader:[0-9a-f]{64}$/.test(String(id||'')))return;bell.click();filter='leader';focusedNotice=id;paint();void refresh(true);}
     navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='VISTORIA_LEADER_NOTIFICATION_OPEN')openLeaderNotice(e.data.noticeId);else if(['VISTORIA_NOTIFICATION_OPEN','VISTORIA_HOURS_NOTIFICATION_OPEN','VISTORIA_RESUME'].includes(e.data?.type))void refresh(true);});
