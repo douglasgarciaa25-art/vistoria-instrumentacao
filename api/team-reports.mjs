@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {drainPush} from '../vistoria-push-server.mjs';
+import {notifyLeaderCriticalReport} from '../leader-notices-server.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import {pointChanges} from '../point-audit-core.mjs';
 import {applyReportDelta,canonicalReport} from '../team-merge.mjs';
@@ -223,6 +224,8 @@ export default async function handler(req,res){
  if(req.body?.action==='upload-finish'){try{await teamDb('vistoria_upload_parts?owner_subject=eq.'+encodeURIComponent(m.google_subject)+'&report_id=eq.'+encodeURIComponent(id)+'&upload_id=eq.'+encodeURIComponent(req.body.upload_id),{method:'DELETE'});}catch{}}
  // Apenas a criação confirmada dispara o outbox; falhas de push não desfazem o registro.
  if(!importingTrash&&!old&&revision===1){try{await drainPush(id);}catch{}}
+ // Não condicionar o salvamento da vistoria ao sucesso de uma notificação.
+ if(!importingTrash&&doc.records.some(p=>p?.priority==='Crítica'&&!['Corrigido','Sem pendência'].includes(p.status))){try{await notifyLeaderCriticalReport(id,doc);}catch{}}
  return reply(200,{revision,...(deltaReceipt?{hash:deltaReceipt}:{}),content_sha256:createHash('sha256').update(JSON.stringify(doc),'utf8').digest('hex')});
  }catch{return reply(503,{error:'Não foi possível concluir a operação da equipe'});}
 }
