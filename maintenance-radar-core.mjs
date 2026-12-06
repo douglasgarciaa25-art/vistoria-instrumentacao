@@ -106,3 +106,38 @@ export function radarPriorities(plan,counts,day){
  rows.sort((a,b)=>rank(a.priority)-rank(b.priority)||(a.remaining??Infinity)-(b.remaining??Infinity)||(b.report_age??-1)-(a.report_age??-1)||a.area.localeCompare(b.area,'pt-BR'));
  return {available:true,complete:missing===0,missing,priority,deadlines,age,attention_total:rows.length,attention:rows.slice(0,50)};
 }
+
+// Reliability overview uses active saved reports, not an equipment registry.
+// No predictive diagnosis or assertion of effective correction is inferred.
+export function radarEquipmentPoints(doc){
+ if(!Array.isArray(doc?.records))throw Error('Revisão sem pontos');
+ return doc.records.map(p=>({
+  area:text(p?.area)||text(doc.meta?.reportArea),tag:text(p?.tag),equipment:text(p?.equipment),
+  os:text(p?.pointWorkOrder)||text(doc.meta?.workOrder),
+  problem:text(p?.problem),status:key(p?.status),priority:key(p?.priority),
+  date:calendarDay(doc.meta?.date)!==null?doc.meta.date:null,
+  completionDate:calendarDay(p?.completionDate)!==null?p.completionDate:null,
+  completionWork:!!text(p?.completionWork),completionBy:!!text(p?.completionBy)
+ }));
+}
+export function radarEquipment(plan,counts,reportIds={}){
+ const groups=new Map();let missing=0,unidentified=0;
+ for(const id of new Set(plan.entries)){
+  const points=id&&counts.get(id)?.equipmentPoints;
+  if(!Array.isArray(points)){missing++;continue;}
+  for(const p of points){
+   if(!p.area||!p.tag){unidentified++;continue;}
+   const identity=JSON.stringify([key(p.area),key(p.tag)]);
+   if(!groups.has(identity))groups.set(identity,{area:p.area,tag:p.tag,equipment:new Set(),orders:new Set(),total:0,open:0,critical:0,corrected:0,documentationReview:0,unknown:0,history:[]});
+   const g=groups.get(identity);g.total++;
+   if(p.equipment)g.equipment.add(p.equipment);if(p.os)g.orders.add(key(p.os));
+   if(['pendente','em acompanhamento'].includes(p.status)){g.open++;if(p.priority==='crítica')g.critical++;}
+   else if(p.status==='corrigido'){g.corrected++;if(!p.completionDate||!p.completionWork||!p.completionBy)g.documentationReview++;}
+   else if(p.status!=='sem pendência')g.unknown++;
+   g.history.push({date:p.date,os:p.os,problem:p.problem,status:p.status,report_id:reportIds[id]||null});
+  }
+ }
+ const rows=[...groups.values()].sort((a,b)=>b.critical-a.critical||b.open-a.open||b.total-a.total||a.tag.localeCompare(b.tag,'pt-BR'));
+ const total=rows.reduce((a,g)=>a+g.total,0);
+ return {complete:missing===0,missing,unidentified,equipment_count:rows.length,critical_equipment:rows.filter(g=>g.critical>0).length,identified_points:total,corrected_points:rows.reduce((a,g)=>a+g.corrected,0),documentation_review:rows.reduce((a,g)=>a+g.documentationReview,0),displayed:Math.min(rows.length,200),equipment:rows.slice(0,200).map(g=>({...g,equipment:[...g.equipment].slice(0,5),orders:g.orders.size,history:g.history.sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,20)}))};
+}
