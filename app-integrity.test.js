@@ -933,3 +933,17 @@ test('sinal de internet permanece no cabeçalho global e reage à conexão e à 
  const js=readFileSync('layout.js','utf8'),css=readFileSync('layout.css','utf8');
  assert.match(js,/id="connectionBadge"/);assert.match(js,/addEventListener\('online',connection\)/);assert.match(js,/addEventListener\('offline',connection\)/);assert.match(js,/addEventListener\('vistoria-weekly-offline',connection\)/);assert.match(css,/body>header \.connection\.offline/);
 });
+
+test('today completion matches actual device counts while prior cloud observations are preserved',()=>{
+ const src=readFileSync('management-tools.js','utf8');
+ const current=new Function(src.slice(src.indexOf('function indicatorCurrentSeries('),src.indexOf('function indicatorRecentRows('))+';return indicatorCurrentSeries;')();
+ const days=[{day:'2026-12-05',missing:0,scopes:[{scope:'all',total:41,done:34,rate:83},{scope:'area:bv',total:23,done:20,rate:87}]},{day:'2026-12-06',missing:0,scopes:[{scope:'all',total:41,done:34,rate:83},{scope:'area:bv',total:23,done:20,rate:87}]}];
+ const before=JSON.stringify(days);
+ const all=current(days,'all','2026-12-06',{total:42,done:34,rate:81});
+ assert.equal(all.confirmed,false);assert.equal(all.source[0].rate,83);assert.equal(all.source.at(-1).rate,81);assert.equal(all.source.at(-1).local,true);
+ const bv=current(days,'area:bv','2026-12-06',{total:24,done:20,rate:83});
+ assert.equal(bv.source.at(-1).rate,83);assert.equal(bv.cloud.rate,87);
+ const match=current(days,'all','2026-12-06',{total:41,done:34,rate:83});assert.equal(match.confirmed,true);assert.equal(match.source.at(-1).local,false);
+ const empty=current(days,'area:bv','2026-12-06',{total:0,done:0,rate:null});assert.equal(empty.source.at(-1).rate,null);
+ assert.equal(JSON.stringify(days),before);
+});
