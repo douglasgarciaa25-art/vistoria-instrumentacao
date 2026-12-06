@@ -1,3 +1,4 @@
+import {currentSmartHours} from '../smart-current-server.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import {drainLeaderNotices,leaderHistory,markLeaderRead} from '../leader-notices-server.mjs';
 import {config,validateSubscription,endpointHash,sendNotification,drainPush,drainHoursPush} from '../vistoria-push-server.mjs';
@@ -16,6 +17,11 @@ export default async function handler(req,res){
    return reply(200,{...(reports.status==='fulfilled'?reports.value:{}),hours:hours.status==='fulfilled'?hours.value:{error:'Fila HH indisponível'}});
   }
   const m=await approvedMember(req);if(!m)return reply(403,{error:'Acesso não aprovado'});
+  if(req.query?.smart==='1'){
+   if(req.method!=='GET')return reply(405,{error:'Método inválido'});
+   const data=await currentSmartHours(m.google_subject);
+   return reply(200,{subject:m.google_subject,...data});
+  }
   // Authenticated notification history, independent of push permission.
   if(req.query?.history==='1'){
    const p_subject=m.google_subject;
