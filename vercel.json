@@ -216,6 +216,10 @@
     {
       "path": "/api/finalized-pdf-index",
       "schedule": "0 11 * * *"
+    },
+    {
+      "path": "/api/team-push?leader=1",
+      "schedule": "0 19 * * 1-5"
     }
   ]
 }
