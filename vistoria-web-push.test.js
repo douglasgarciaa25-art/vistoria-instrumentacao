@@ -126,3 +126,19 @@ test('professional critical targets support multiple same-area roles, coordinati
  assert.deepEqual(profileCriticalTargets(next,members).map(x=>x.subject),['coord']);
  assert.deepEqual(profileCriticalTargets({meta:{reportArea:'BV'},records:[{area:'DW',priority:'Crítica',status:'Pendente'}]},members),[]);
 });
+
+test('critical lifecycle deduplicates by permanent point and stage, and only closes with correction evidence',async()=>{
+ const {criticalIncidentKey,documentedResolution,elapsedAdmMinutes}=await import('./leader-notices-server.mjs');
+ const id='synthetic-point-1',p={pointId:id,status:'Corrigido',completionDate:'2026-12-07',completionWork:'Reparo registrado',completionBy:'Técnico teste',photos:[{caption:'Depois da correção',src:'data:image/png;base64,AA=='}]};
+ assert.equal(documentedResolution(p),true);
+ assert.equal(documentedResolution({...p,photos:[]}),false);
+ assert.equal(documentedResolution({...p,photos:[{caption:'Antes',src:'data:image/png;base64,AA=='}]}),false);
+ assert.equal(documentedResolution({...p,completionDate:'2026-02-31'}),false);
+ assert.equal(documentedResolution({...p,status:'Pendente'}),false);
+ assert.equal(documentedResolution({...p,pointId:undefined}),false);
+ assert.equal(criticalIncidentKey('user','report','BV',id),criticalIncidentKey('user','report','bv',id));
+ assert.notEqual(criticalIncidentKey('user','report','BV',id),criticalIncidentKey('user','report','BV',id,true));
+ assert.notEqual(criticalIncidentKey('user','report','BV',id),criticalIncidentKey('user','report','BV','synthetic-point-2'));
+ assert.equal(elapsedAdmMinutes('2026-12-04T20:00:00Z',new Date('2026-12-07T10:00:00Z')),60);
+ assert.equal(elapsedAdmMinutes('2026-12-05T12:00:00Z',new Date('2026-12-07T11:30:00Z')),120);
+});
