@@ -475,7 +475,8 @@
  function wdReportPaint(ctx){
   const form=$('wdReportFollowup'),manager=$('wdReportManager');if(!form||!manager)return;
   const active=!$('wdForm').hidden&&!!$('wdTechnician').value&&!$('wdNotExecuted').checked;
-  form.hidden=!active;manager.hidden=!member?.admin||!ctx;
+  const leader=member?.leaderPendingUnits?.includes($('wdUnit').value)===true;
+  form.hidden=!active;manager.hidden=(!member?.admin&&!leader)||!ctx;
   const put=(el,markup)=>{if(el.dataset.markup!==markup){el.innerHTML=markup;el.dataset.markup=markup;}};
   if(!ctx||wdReportBatch.key!==ctx.key||wdReportBatch.state!=='ready'){
    document.dispatchEvent(new CustomEvent('vistoria-followup-current',{detail:{subject:offlineSubject(),at:Date.now(),unit:$('wdUnit').value,week:week(),notices:[]}}));
@@ -490,7 +491,7 @@
    $('wdReportManagerTech').onchange=()=>{wdReportManagerTech=$('wdReportManagerTech').value;wdReportPaint(wdReportContext());};
   }
   const own=wdGroup()?.own_tech;
-  const notices=ctx.names.filter(n=>member.admin||n===own).flatMap(tech=>{const stats=wdReportSummary(ctx.rows.get(tech)||[],wdReportBatch,history);if(!stats.pending.length)return [];const x=stats.pending[0];return [{technician:tech,unit:$('wdUnit').value,week:week(),os:x.os,tag:x.tag,day:x.day,planned:x.planned,count:stats.pending.length}];});
+  const notices=ctx.names.filter(n=>member.admin||leader||n===own).flatMap(tech=>{const stats=wdReportSummary(ctx.rows.get(tech)||[],wdReportBatch,history);if(!stats.pending.length)return [];const x=stats.pending[0];return [{technician:tech,unit:$('wdUnit').value,week:week(),os:x.os,tag:x.tag,day:x.day,planned:x.planned,count:stats.pending.length}];});
   document.dispatchEvent(new CustomEvent('vistoria-followup-current',{detail:{subject:offlineSubject(),at:Date.now(),unit:$('wdUnit').value,week:week(),notices}}));
  }
  function wdReportRefresh(force=false){
