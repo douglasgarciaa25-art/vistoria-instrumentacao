@@ -1,3 +1,4 @@
+import {reportNoticePoints,profileCurrentNotices} from '../professional-current-notices.mjs';
 import {radarReportCounts,aggregateRadar,canReadMaintenanceRadar,radarSimilarPoints,radarSimilarGroups,radarOpenPoints,radarPriorities,radarEquipmentPoints,radarEquipment} from '../maintenance-radar-core.mjs';
 import {createHash} from 'node:crypto';
 import {drainPush} from '../vistoria-push-server.mjs';
@@ -83,19 +84,22 @@ const trendRevisionCache=new Map();let trendCache=null,trendPending=null;
 async function readTrendPages(path,limit){
  const rows=[];for(let offset=0;offset<limit;offset+=500){const page=await teamDb(path+'&limit=500&offset='+offset);if(!Array.isArray(page))throw Error('Histórico inválido');rows.push(...page);if(page.length<500)return rows;}throw Error('Histórico excede limite de consulta');
 }
+const PROFILE_INDEX_QUERY='vistoria_report_index?deleted_at=is.null&purged_at=is.null&select=report_id,drive_file_id,updated_at,owner_subject,revision&order=report_id.asc';
 async function buildTeamTrend(){
  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const days=Array.from({length:7},(_,i)=>new Date(Date.parse(day+'T12:00:00Z')-(6-i)*86400000).toISOString().slice(0,10));
- const index=await readTrendPages('vistoria_report_index?deleted_at=is.null&purged_at=is.null&select=report_id,drive_file_id,updated_at&order=report_id.asc',2000);
+ const index=await readTrendPages(PROFILE_INDEX_QUERY,2000);
  const audit=await readTrendPages('vistoria_audit?select=id,report_id,action,revision,occurred_at,drive_file_id&order=id.asc',10000);
  const plans=trendDayPlans(index,audit,days),ids=[...new Set(plans.flatMap(p=>p.entries).filter(Boolean))];
  if(ids.length>200)throw Error('Histórico excede limite de versões');
  const counts=new Map();let cursor=0;
- const load=async id=>{try{let c=trendRevisionCache.get(id);if(!c){const doc=await readPrivateReport(id,{withPhotos:false});c={...trendReportCounts(doc),radar:radarReportCounts(doc),similar:radarSimilarPoints(doc),openPoints:radarOpenPoints(doc),equipmentPoints:radarEquipmentPoints(doc)};trendRevisionCache.set(id,c);if(trendRevisionCache.size>1000)trendRevisionCache.delete(trendRevisionCache.keys().next().value);}counts.set(id,c);}catch(e){console.warn('[trend] revisão indisponível',String(e?.message||'Falha de leitura').slice(0,100));}};
+ const load=async id=>{try{let c=trendRevisionCache.get(id);if(!c){const doc=await readPrivateReport(id,{withPhotos:false});c={...trendReportCounts(doc),radar:radarReportCounts(doc),similar:radarSimilarPoints(doc),openPoints:radarOpenPoints(doc),equipmentPoints:radarEquipmentPoints(doc),noticePoints:reportNoticePoints(doc)};trendRevisionCache.set(id,c);if(trendRevisionCache.size>1000)trendRevisionCache.delete(trendRevisionCache.keys().next().value);}counts.set(id,c);}catch(e){console.warn('[trend] revisão indisponível',String(e?.message||'Falha de leitura').slice(0,100));}};
  // Establish the central Drive token before concurrent downloads to avoid parallel refreshes.
  if(ids.length){await load(ids[0]);cursor=1;}
  await Promise.all(Array.from({length:Math.min(8,ids.length)},async()=>{while(cursor<ids.length)await load(ids[cursor++]);}));
- return {days:plans.map(p=>trendAggregate(p,counts)),radar:{...aggregateRadar(plans.at(-1),counts),similar:radarSimilarGroups(plans.at(-1),counts,day),priorities:radarPriorities(plans.at(-1),counts,day),reliability:radarEquipment(plans.at(-1),counts,Object.fromEntries(index.filter(r=>r.drive_file_id).map(r=>[r.drive_file_id,r.report_id])))},scope:'active-team-reports',generated_at:new Date().toISOString()};
+ const profileRows=index.flatMap(row=>(counts.get(row.drive_file_id)?.noticePoints||[]).map(p=>({...p,report_id:row.report_id,owner_subject:row.owner_subject})));
+ const profileComplete=index.every(row=>Array.isArray(counts.get(row.drive_file_id)?.noticePoints));
+ return {profileRows,profileIndex:index,profileComplete,days:plans.map(p=>trendAggregate(p,counts)),radar:{...aggregateRadar(plans.at(-1),counts),similar:radarSimilarGroups(plans.at(-1),counts,day),priorities:radarPriorities(plans.at(-1),counts,day),reliability:radarEquipment(plans.at(-1),counts,Object.fromEntries(index.filter(r=>r.drive_file_id).map(r=>[r.drive_file_id,r.report_id])))},scope:'active-team-reports',generated_at:new Date().toISOString()};
 }
 async function teamTrend(){
  if(trendCache&&Date.now()-trendCache.at<60000)return trendCache.data;
@@ -108,6 +112,16 @@ export default async function handler(req,res){
  try{
  const m=await approvedMember(req);
  if(!m)return reply(403,{error:'Acesso não aprovado'});
+ if(req.method==='GET'&&req.query?.profileNotices==='1'){
+  const subject=m.google_subject,scope='vistoria_members?google_subject=eq.'+encodeURIComponent(subject)+'&status=eq.approved&select=google_subject,status,professional_profile';
+  const unavailable=()=>reply(200,{subject,available:false,items:[],complete:false});
+  const initial=(await teamDb(scope))?.[0];if(!initial?.professional_profile)return reply(200,{subject,available:true,items:[],complete:true,configured:false});
+  const data=await teamTrend();
+  const [current,index]=await Promise.all([teamDb(scope),readTrendPages(PROFILE_INDEX_QUERY,2000)]);
+  if(current?.length!==1||JSON.stringify(initial)!==JSON.stringify(current[0])||JSON.stringify(index)!==JSON.stringify(data.profileIndex))return unavailable();
+  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  return reply(200,{subject,available:true,configured:true,complete:data.profileComplete,items:profileCurrentNotices(current[0],current[0].professional_profile,data.profileRows,day,{complete:data.profileComplete}),generated_at:data.generated_at});
+ }
  if(req.method==='GET'&&req.query?.radar==='1'){
   if(!canReadMaintenanceRadar(m))return reply(403,{error:'Radar gerencial reservado ao administrador.'});
   const data=await teamTrend();
@@ -115,7 +129,7 @@ export default async function handler(req,res){
   if(currentMember?.google_subject!==m.google_subject||!canReadMaintenanceRadar(currentMember))return reply(403,{error:'Acesso não aprovado'});
   return reply(200,{subject:m.google_subject,...data.radar,generated_at:data.generated_at});
  }
- if(req.method==='GET'&&req.query?.trend==='1'){try{const data=await teamTrend();console.info('[trend] consulta concluída',data.days.map(d=>({day:d.day,reports:d.reports,missing:d.missing})));const {radar,...trend}=data;return reply(200,trend);}catch(e){console.warn('[trend] consulta falhou',String(e?.message||'Falha histórica').slice(0,160));return reply(503,{error:'Histórico temporariamente indisponível'});}}
+ if(req.method==='GET'&&req.query?.trend==='1'){try{const data=await teamTrend();console.info('[trend] consulta concluída',data.days.map(d=>({day:d.day,reports:d.reports,missing:d.missing})));const {radar,profileRows,profileIndex,profileComplete,...trend}=data;return reply(200,trend);}catch(e){console.warn('[trend] consulta falhou',String(e?.message||'Falha histórica').slice(0,160));return reply(503,{error:'Histórico temporariamente indisponível'});}}
  if(req.method==='POST'&&req.body?.action==='admin-purge-trash'){const result=await adminPurgeSelection(m,req.body);return reply(result.status,result.body);}
  const id=String(req.query?.id||req.body?.id||'');
  const valid=/^[a-zA-Z0-9_-]{1,100}$/.test(id);
