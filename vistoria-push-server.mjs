@@ -19,7 +19,9 @@ export function config(env=process.env){
 }
 export async function sendNotification(subscription,payload,{vapid=config(),send=webpush.sendNotification.bind(webpush)}={}){
  if(!vapid)throw Error('Push não configurado');
- return send(validateSubscription(subscription),JSON.stringify(payload),{vapidDetails:vapid,TTL:86400,urgency:'normal',timeout:5000,...(payload.reportId?{topic:createHash('sha256').update(payload.reportId).digest('base64url').slice(0,32)}:{})});
+ const critical=payload.kind==='leader-critical',daily=payload.kind==='leader-daily',test=payload.kind==='vistoria-push-test';
+ const identity=payload.noticeId||payload.jobId||payload.reportId;
+ return send(validateSubscription(subscription),JSON.stringify(payload),{vapidDetails:vapid,TTL:test?60:daily?3600:critical?7200:86400,urgency:critical?'high':'normal',timeout:5000,...(identity?{topic:createHash('sha256').update(payload.kind+':'+identity).digest('base64url').slice(0,32)}:{})});
 }
 export async function drainPush(reportId=null,{db=teamDb,send=sendNotification,vapid=config(),now=new Date()}={}){
  if(!vapid)return {sent:0,configured:false};
@@ -33,7 +35,8 @@ export async function drainPush(reportId=null,{db=teamDb,send=sendNotification,v
   if(!members?.length)return false;
   const active=await db('vistoria_push_subscriptions?endpoint_hash=eq.'+e(r.endpoint_hash)+'&owner_subject=eq.'+e(r.owner_subject)+'&select=subscription');
   if(!active?.length)return false;
-  let technician='';try{const report=await db('vistoria_report_index?report_id=eq.'+e(r.report_id)+'&deleted_at=is.null&select=owner_subject');if(report?.[0]?.owner_subject){const author=await db('vistoria_members?google_subject=eq.'+e(report[0].owner_subject)+'&select=technician_name');technician=notificationName(author?.[0]?.technician_name);}}catch{}
+  const report=await db('vistoria_report_index?report_id=eq.'+e(r.report_id)+'&deleted_at=is.null&purged_at=is.null&select=owner_subject');if(!Array.isArray(report)||report.length!==1)return false;
+  let technician='';try{if(report[0]?.owner_subject){const author=await db('vistoria_members?google_subject=eq.'+e(report[0].owner_subject)+'&select=technician_name');technician=notificationName(author?.[0]?.technician_name);}}catch{}
   try{await send(active[0].subscription,{kind:'vistoria-created',reportId:r.report_id,...(technician?{technician}:{})},{vapid});}
   catch(error){
    if([404,410].includes(error?.statusCode)){await db('vistoria_push_subscriptions?endpoint_hash=eq.'+e(r.endpoint_hash)+'&owner_subject=eq.'+e(r.owner_subject),{method:'DELETE'});}
@@ -57,7 +60,8 @@ export async function drainHoursPush(jobId=null,{db=teamDb,send=sendNotification
   const subScope='vistoria_push_subscriptions?endpoint_hash=eq.'+e(r.endpoint_hash)+'&owner_subject=eq.'+e(r.owner_subject);
   const active=await db(subScope+'&select=subscription');
   if(!active?.length)return false;
-  let technician='';try{const job=await db('vistoria_weekly_direct_jobs?id=eq.'+e(r.job_id)+'&state=eq.synced&select=technician');technician=notificationName(job?.[0]?.technician);}catch{}
+  const job=await db('vistoria_weekly_direct_jobs?id=eq.'+e(r.job_id)+'&state=eq.synced&select=technician');if(!Array.isArray(job)||job.length!==1)return false;
+  const technician=notificationName(job[0]?.technician);
   try{await send(active[0].subscription,{kind:'hours-confirmed',jobId:r.job_id,...(technician?{technician}:{})},{vapid});}
   catch(error){if([404,410].includes(error?.statusCode))await db(subScope,{method:'DELETE'});return false;}
   await db(scope,{method:'PATCH',body:JSON.stringify({sent_at:new Date().toISOString()})});
