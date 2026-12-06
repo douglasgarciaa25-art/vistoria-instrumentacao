@@ -1,10 +1,14 @@
 (()=>{
  const button=document.getElementById('installApp'),help=document.getElementById('installHelp'),state=document.getElementById('offlineState'),panel=document.getElementById('installPanel');let prompt;
- if(matchMedia('(display-mode: standalone)').matches||navigator.standalone)panel.hidden=true;
+ const appleMobile=/iPad|iPhone|iPod/i.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+ const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+ const appleHelp='Para receber alertas (iOS/iPadOS 16.4+), abra no Safari → Compartilhar → Adicionar à Tela de Início. Ative Abrir como App da Web se aparecer. Abra pelo novo ícone e, em Nuvem → Notificações, toque em Ativar e depois Testar notificação.';
+ if(installed)panel.hidden=true;
+ else if(appleMobile){button.textContent='Como instalar no iPhone/iPad';help.textContent=appleHelp;}
  function network(){state.textContent=navigator.onLine?'Nuvem disponível com conexão à internet.':'Sem internet. Continue preenchendo neste aparelho; salve na nuvem quando a conexão voltar.'}
  network();addEventListener('online',network);addEventListener('offline',network);
  addEventListener('beforeinstallprompt',event=>{event.preventDefault();prompt=event;button.textContent='Baixar / instalar aplicativo';help.textContent='Toque para instalar Vistoria Técnica diretamente no celular.'});
- button.addEventListener('click',async()=>{if(!prompt){help.textContent=/iPad|iPhone|iPod/i.test(navigator.userAgent||'')?'No Safari, toque em Compartilhar → Adicionar à Tela de Início.':'No Chrome, toque em ⋮ → Instalar aplicativo (ou Adicionar à tela inicial).';return}const pending=prompt;prompt=null;button.disabled=true;try{await pending.prompt();const result=await pending.userChoice;button.textContent=result.outcome==='accepted'?'Instalação solicitada':'Baixar / instalar aplicativo';if(result.outcome!=='accepted')help.textContent='Você pode tentar pelo menu de instalação do navegador.'}catch{help.textContent='Instalação direta indisponível. Use o menu de instalação do navegador.'}finally{button.disabled=false}});
+ button.addEventListener('click',async()=>{if(!prompt){help.textContent=appleMobile?appleHelp:'No Chrome, toque em ⋮ → Instalar aplicativo (ou Adicionar à tela inicial).';return}const pending=prompt;prompt=null;button.disabled=true;try{await pending.prompt();const result=await pending.userChoice;button.textContent=result.outcome==='accepted'?'Instalação solicitada':'Baixar / instalar aplicativo';if(result.outcome!=='accepted')help.textContent='Você pode tentar pelo menu de instalação do navegador.'}catch{help.textContent='Instalação direta indisponível. Use o menu de instalação do navegador.'}finally{button.disabled=false}});
  addEventListener('appinstalled',()=>{panel.hidden=true;prompt=null});
  // Um único controle de atualização, independente do painel de instalação.
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(reg=>{
