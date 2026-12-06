@@ -2522,6 +2522,36 @@
         if(Number.isFinite(area.pending_rate)){const bar=make('progress');bar.max=100;bar.value=area.pending_rate;bar.style.width='100%';bar.setAttribute('aria-label','Percentual de pontos pendentes em '+area.area);row.append(bar,make('small',area.pending_rate+'% de pontos pendentes','vn-status'));}
         radarBody.append(row);
       }
+      const priorityData=data.priorities;
+      if(priorityData?.available){
+        const section=make('section','','vn-metrics');
+        section.append(make('strong','Atenção operacional'));
+        if(!priorityData.complete)section.append(make('p','Contagem parcial · registros indisponíveis.','vn-status'));
+        const priorityGrid=make('div','','vn-stat-grid');
+        for(const [name,k,color] of [['Crítica','crítica','#b91c1c'],['Alta','alta','#c2410c'],['Média','média','#854d0e'],['Baixa','baixa','#15803d'],['A definir / não aplicável','indefinida','#64748b']]){
+          const cell=make('div');cell.style.borderLeft='4px solid '+color;cell.append(make('strong',String(priorityData.priority[k]??0)),make('small',name));priorityGrid.append(cell);
+        }
+        section.append(priorityGrid,make('strong','Prazos das pendências'));
+        const deadlineGrid=make('div','','vn-stat-grid');
+        for(const [name,k] of [['Vencidas','overdue'],['Vencem hoje','today'],['Próximos 7 dias','next7'],['Mais de 7 dias','later'],['Sem prazo válido','undefined']]){
+          const cell=make('div');cell.append(make('strong',String(priorityData.deadlines[k]??0)),make('small',name));deadlineGrid.append(cell);
+        }
+        section.append(deadlineGrid,make('strong','Idade pela data da vistoria'));
+        for(const [name,k] of [['Hoje','sameDay'],['1–7 dias','days1to7'],['8–15 dias','days8to15'],['16–30 dias','days16to30'],['Acima de 30 dias','over30'],['Data desconhecida','unknown']]){
+          section.append(make('p',name+': '+(priorityData.age[k]??0),'vn-status'));
+        }
+        section.append(make('p','Idade de referência, não tempo confirmado de abertura. Prazos são dias corridos e não geram cobranças automáticas.','vn-status'));
+        if(priorityData.attention_total){
+          const attention=make('details');attention.append(make('summary','Lista de atenção · '+priorityData.attention_total+' ponto(s)'));
+          for(const item of priorityData.attention||[]){
+            const row=make('div','','vn-event');const date=item.remaining===null?'Sem prazo':item.remaining<0?'Vencida há '+(-item.remaining)+' dia(s)':item.remaining===0?'Vence hoje':'Vence em '+item.remaining+' dia(s)';
+            row.append(make('strong',[item.area,item.tag].filter(Boolean).join(' · ')),make('p',[item.os?'OS '+item.os:'',item.priority,date].filter(Boolean).join(' · '),'vn-status'));attention.append(row);
+          }
+          if(priorityData.attention_total>(priorityData.attention||[]).length)attention.append(make('p','Exibindo os primeiros 50 pontos em ordem de prioridade.','vn-status'));
+          section.append(attention);
+        }
+        radarBody.append(section);
+      }
       radarBody.append(make('p','Ocorrências semelhantes · últimos 30 dias','vn-status'));
       if(data.similar?.available===true){
         const similar=data.similar.groups||[];
