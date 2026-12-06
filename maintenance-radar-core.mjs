@@ -34,3 +34,30 @@ export function aggregateRadar(plan,counts){
  return {complete,missing,reports:plan.entries.length,totals,areas:[...areas.values()].map(c=>({...c,pending_rate:rate(c)})).sort((a,b)=>b.critical-a.critical||b.pending-a.pending||a.area.localeCompare(b.area,'pt-BR')),pending_rate:rate(totals)};
 }
 export function canReadMaintenanceRadar(member){return member?.status==='approved'&&member.role==='admin';}
+
+// Similarity is a review cue, not a diagnosed repeated failure.
+// Only distinct saved point IDs with distinct OSs, exact area/TAG/problem
+// and a valid explicit report date are considered. Never count revisions.
+export function radarSimilarPoints(doc){
+ if(!Array.isArray(doc?.records))return [];
+ const day=text(doc.meta?.date);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day+'T12:00:00Z'))||new Date(Date.parse(day+'T12:00:00Z')).toISOString().slice(0,10)!==day)return [];
+ return doc.records.flatMap(p=>{
+  const pointId=text(p?.pointId),area=text(p?.area)||text(doc?.meta?.reportArea),tag=text(p?.tag),problem=text(p?.problem),os=text(p?.pointWorkOrder)||text(doc?.meta?.workOrder);
+  if(!/^[a-zA-Z0-9:_-]{8,160}$/.test(pointId)||!area||!tag||!problem||!os||key(p?.status)==='sem pendência')return [];
+  return [{pointId,area,tag,problem,os,day}];
+ });
+}
+export function radarSimilarGroups(plan,counts,day){
+ const cutoff=Date.parse(day+'T12:00:00Z');
+ if(!Number.isFinite(cutoff)||plan.entries.some(id=>!id||!Array.isArray(counts.get(id)?.similar)))return {available:false,groups:[]};
+ const groups=new Map(),seen=new Set();
+ for(const id of new Set(plan.entries))for(const p of counts.get(id).similar){
+  const at=Date.parse(p.day+'T12:00:00Z');if(!Number.isFinite(at)||at>cutoff||cutoff-at>29*86400000)continue;
+  const pid=p.pointId;if(seen.has(pid))continue;seen.add(pid);
+  const k=JSON.stringify([key(p.area),key(p.tag),key(p.problem)]);
+  if(!groups.has(k))groups.set(k,{area:p.area,tag:p.tag,orders:new Set(),days:new Set(),count:0});
+  const g=groups.get(k);g.orders.add(key(p.os));g.days.add(p.day);g.count++;
+ }
+ return {available:true,groups:[...groups.values()].filter(g=>g.count>=3&&g.orders.size>=3&&g.days.size>=2).map(g=>({area:g.area,tag:g.tag,count:g.count,orders:g.orders.size})).sort((a,b)=>b.count-a.count||a.tag.localeCompare(b.tag,'pt-BR'))};
+}
