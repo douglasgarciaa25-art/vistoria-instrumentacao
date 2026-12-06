@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {radarReportCounts,aggregateRadar,canReadMaintenanceRadar,radarSimilarPoints,radarSimilarGroups} from './maintenance-radar-core.mjs';
+import {radarReportCounts,aggregateRadar,canReadMaintenanceRadar,radarSimilarPoints,radarSimilarGroups,radarOpenPoints,radarPriorities} from './maintenance-radar-core.mjs';
 const doc={meta:{reportArea:'BV'},records:[{area:'BV',status:'Pendente',priority:'Crítica'},{area:'bv',status:'Em acompanhamento'},{area:'DW',status:'Corrigido',priority:'Crítica'},{status:'Sem pendência'}]};
 test('radar counts real points, including only open criticals',()=>{
  const rows=radarReportCounts(doc),r=aggregateRadar({entries:['a']},new Map([['a',{radar:rows}]]));
@@ -20,4 +20,27 @@ test('similar occurrences need distinct points, orders and explicit dates',()=>{
  assert.equal(radarSimilarGroups({entries:['a','missing']},counts,'2026-12-06').available,false);
  assert.deepEqual(radarSimilarGroups({entries:['a','b','c']},counts,'2027-02-01').groups,[]);
  assert.deepEqual(radarSimilarPoints(doc('point-004','400','2026-11-31')),[]);
+});
+
+test('operational radar uses explicit priority and calendar deadlines for open points only',()=>{
+ const doc={meta:{date:'2026-11-29',reportArea:'BV'},records:[
+ {status:'Pendente',priority:'Crítica',deadline:'2026-12-05',tag:'A'},
+ {status:'Em acompanhamento',priority:'Alta',deadline:'2026-12-06',tag:'B'},
+ {status:'Pendente',priority:'Média',deadline:'2026-12-13',tag:'C'},
+ {status:'Pendente',priority:'Baixa',deadline:'2026-12-14',tag:'D'},
+ {status:'Pendente',priority:'A definir',deadline:'2026-11-31',tag:'E'},
+ {status:'Corrigido',priority:'Crítica',deadline:'2026-12-01'},
+ {status:'Sem pendência',priority:'Alta'}]};
+ const r=radarPriorities({entries:['a']},new Map([['a',{openPoints:radarOpenPoints(doc)}]]),'2026-12-06');
+ assert.deepEqual(r.priority,{crítica:1,alta:1,média:1,baixa:1,indefinida:1});
+ assert.deepEqual(r.deadlines,{overdue:1,today:1,next7:1,later:1,undefined:1});
+ assert.equal(r.age.days1to7,5);
+ assert.deepEqual(r.attention.map(p=>p.tag),['A','B','C']);
+ assert.equal(r.complete,true);
+});
+test('missing or future report dates and unavailable revisions are never classified as old',()=>{
+ const points=radarOpenPoints({meta:{date:'2026-12-07'},records:[{status:'Pendente',priority:'Crítica'}]});
+ const r=radarPriorities({entries:['a','missing']},new Map([['a',{openPoints:points}]]),'2026-12-06');
+ assert.equal(r.complete,false);assert.equal(r.missing,1);assert.equal(r.age.unknown,1);assert.equal(r.deadlines.undefined,1);assert.equal(r.attention[0].report_age,null);
+ assert.equal(radarPriorities({entries:[]},new Map(),'2026-02-30').available,false);
 });
