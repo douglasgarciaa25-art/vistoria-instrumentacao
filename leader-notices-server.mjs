@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {evaluateSmartNotices} from './smart-notifications-core.mjs';
 import {teamDb} from './team-auth.mjs';
 import {readPrivateReport} from './team-drive.mjs';
 import {config,sendNotification,admDateTime,admInHours} from './vistoria-push-server.mjs';
@@ -102,6 +103,12 @@ export async function notifyLeaderCriticalReport(id,doc,{db=teamDb,send=sendNoti
  const day=admDateTime(now).date;let created=0,sent=0;
  for(const unit of UNITS){const cfg=effectiveLeader(configs,unit);if(!cfg?.critical_enabled||!approved.has(cfg.leader_subject))continue;
   const event=criticalEvent(doc,id,unit,cfg.leader_subject,day,now,orders);if(!event)continue;
+  // Route only verified critical reports to the already authorized area leader.
+  // New role recipients require a verified server-side role configuration, not client flags.
+  const candidates=evaluateSmartNotices({now:now.toISOString(),workday:admInHours(now),incidents:[{
+   id,area:unit,kind:'critical_anomaly',state:'open',verified:true,explicitCritical:true,firstSeenAt:now.toISOString()
+  }],members:[{subject:cfg.leader_subject,role:'leader',approved:approved.has(cfg.leader_subject),areas:[unit]}]});
+  if(!candidates.some(n=>n.recipient===cfg.leader_subject&&n.channel==='push_and_history'))continue;
   const result=await createAndDeliver(event,{db,send,vapid,now});created+=result.created;sent+=result.sent;
  }
  return {created,sent};
