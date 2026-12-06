@@ -77,9 +77,17 @@ export default async function handler(req,res){
  }
  if(req.method==='GET'&&req.query?.list!=='1')return reply(200,{member});
  if(member?.status!=='approved'||member.role!=='admin')return reply(403,{error:'Acesso administrativo necessário.'});
+ if(req.method==='POST'&&req.body?.action==='set-team-leader'){
+  const b=req.body,area=String(b.area||''),subject=String(b.leader_subject||'');
+  if(!['ALL','BV','DW'].includes(area)||subject&&!/^[A-Za-z0-9._-]{8,100}$/.test(subject)||['pending_enabled','daily_enabled','critical_enabled'].some(k=>typeof b[k]!=='boolean'))return reply(400,{error:'Configuração inválida.'});
+  if(subject){const target=await memberFor({subject});if(target?.status!=='approved'||!target.technician_name)return reply(409,{error:'Selecione um técnico aprovado e vinculado.'});}
+  await teamDb('vistoria_team_leaders?on_conflict=area',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({area,leader_subject:subject||null,pending_enabled:b.pending_enabled,daily_enabled:b.daily_enabled,critical_enabled:b.critical_enabled,updated_by:identity.subject,updated_at:new Date().toISOString()})});
+  return reply(200,{ok:true});
+ }
  if(req.method==='GET'){
   const [members,invites]=await Promise.all([teamDb('vistoria_members?select=google_subject,email,role,status,technician_name,requested_at&order=requested_at.desc'),teamDb('vistoria_user_invites?claimed_at=is.null&revoked_at=is.null&select=email,technician_name,created_at&order=created_at.desc')]);
-  return reply(200,{members,invites});
+  let leaders=[],leaders_available=true;try{leaders=await teamDb('vistoria_team_leaders?select=area,leader_subject,pending_enabled,daily_enabled,critical_enabled,updated_at&order=area.asc');}catch{leaders_available=false;}
+  return reply(200,{members,invites,leaders,leaders_available});
  }
  if(req.method==='POST'&&['invite','revoke-invite'].includes(req.body?.action)){
   const email=String(req.body.email||'').trim().toLowerCase();
