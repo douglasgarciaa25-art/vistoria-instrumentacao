@@ -1,4 +1,4 @@
-import {radarReportCounts,aggregateRadar,canReadMaintenanceRadar} from '../maintenance-radar-core.mjs';
+import {radarReportCounts,aggregateRadar,canReadMaintenanceRadar,radarSimilarPoints,radarSimilarGroups} from '../maintenance-radar-core.mjs';
 import {createHash} from 'node:crypto';
 import {drainPush} from '../vistoria-push-server.mjs';
 import {notifyLeaderCriticalReport} from '../leader-notices-server.mjs';
@@ -91,11 +91,11 @@ async function buildTeamTrend(){
  const plans=trendDayPlans(index,audit,days),ids=[...new Set(plans.flatMap(p=>p.entries).filter(Boolean))];
  if(ids.length>200)throw Error('Histórico excede limite de versões');
  const counts=new Map();let cursor=0;
- const load=async id=>{try{let c=trendRevisionCache.get(id);if(!c){const doc=await readPrivateReport(id,{withPhotos:false});c={...trendReportCounts(doc),radar:radarReportCounts(doc)};trendRevisionCache.set(id,c);if(trendRevisionCache.size>1000)trendRevisionCache.delete(trendRevisionCache.keys().next().value);}counts.set(id,c);}catch(e){console.warn('[trend] revisão indisponível',String(e?.message||'Falha de leitura').slice(0,100));}};
+ const load=async id=>{try{let c=trendRevisionCache.get(id);if(!c){const doc=await readPrivateReport(id,{withPhotos:false});c={...trendReportCounts(doc),radar:radarReportCounts(doc),similar:radarSimilarPoints(doc)};trendRevisionCache.set(id,c);if(trendRevisionCache.size>1000)trendRevisionCache.delete(trendRevisionCache.keys().next().value);}counts.set(id,c);}catch(e){console.warn('[trend] revisão indisponível',String(e?.message||'Falha de leitura').slice(0,100));}};
  // Establish the central Drive token before concurrent downloads to avoid parallel refreshes.
  if(ids.length){await load(ids[0]);cursor=1;}
  await Promise.all(Array.from({length:Math.min(8,ids.length)},async()=>{while(cursor<ids.length)await load(ids[cursor++]);}));
- return {days:plans.map(p=>trendAggregate(p,counts)),radar:aggregateRadar(plans.at(-1),counts),scope:'active-team-reports',generated_at:new Date().toISOString()};
+ return {days:plans.map(p=>trendAggregate(p,counts)),radar:{...aggregateRadar(plans.at(-1),counts),similar:radarSimilarGroups(plans.at(-1),counts,day)},scope:'active-team-reports',generated_at:new Date().toISOString()};
 }
 async function teamTrend(){
  if(trendCache&&Date.now()-trendCache.at<60000)return trendCache.data;
@@ -111,7 +111,8 @@ export default async function handler(req,res){
  if(req.method==='GET'&&req.query?.radar==='1'){
   if(!canReadMaintenanceRadar(m))return reply(403,{error:'Radar gerencial reservado ao administrador.'});
   const data=await teamTrend();
-  if(!await approvedMember(req).then(canReadMaintenanceRadar))return reply(403,{error:'Acesso não aprovado'});
+  const currentMember=await approvedMember(req);
+  if(currentMember?.google_subject!==m.google_subject||!canReadMaintenanceRadar(currentMember))return reply(403,{error:'Acesso não aprovado'});
   return reply(200,{subject:m.google_subject,...data.radar,generated_at:data.generated_at});
  }
  if(req.method==='GET'&&req.query?.trend==='1'){try{const data=await teamTrend();console.info('[trend] consulta concluída',data.days.map(d=>({day:d.day,reports:d.reports,missing:d.missing})));const {radar,...trend}=data;return reply(200,trend);}catch(e){console.warn('[trend] consulta falhou',String(e?.message||'Falha histórica').slice(0,160));return reply(503,{error:'Histórico temporariamente indisponível'});}}
