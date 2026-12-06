@@ -2498,6 +2498,47 @@
     const smartFollowup=make('div','','vn-list');smartFollowup.hidden=true;activeFollowup.after(smartFollowup);
     const techLabel=make('label','Filtrar técnico','vn-status'),techSelect=make('select');techSelect.setAttribute('aria-label','Filtrar notificações por técnico');techLabel.append(techSelect);techLabel.hidden=true;toolbar.after(techLabel);techSelect.onchange=()=>{techFilter=techSelect.value;limit=30;paint();};
     const toolsPanel=make('details');toolsPanel.className='vn-tools';const toolsTitle=make('summary','Resumo e diagnóstico');const metrics=make('div','','vn-metrics'),diagnostic=make('p','Verifique a inscrição deste aparelho.','vn-status'),diagButton=make('button','Verificar notificações deste aparelho','vn-inline');diagButton.type='button';diagnostic.setAttribute('role','status');toolsPanel.append(toolsTitle,metrics,diagButton,diagnostic);summary.before(toolsPanel);
+    let radarRequest=0,radarData=null,radarLoading=false,radarError='';
+    const maintenanceRadarPanel=make('details');maintenanceRadarPanel.className='vn-tools';maintenanceRadarPanel.hidden=true;
+    const radarTitle=make('summary','Radar inteligente de manutenção'),radarBody=make('div','','vn-metrics'),radarReload=make('button','Atualizar radar','vn-inline');radarReload.type='button';
+    maintenanceRadarPanel.append(radarTitle,radarBody,radarReload);toolsPanel.after(maintenanceRadarPanel);
+    function renderRadar(){
+      maintenanceRadarPanel.hidden=!noticeAdmin||!subject;
+      if(maintenanceRadarPanel.hidden){radarBody.replaceChildren();return;}
+      radarReload.disabled=radarLoading||navigator.onLine===false;
+      radarBody.replaceChildren();
+      if(navigator.onLine===false){radarBody.append(make('p','Sem internet. Consulte o radar após reconectar.','vn-status'));return;}
+      if(radarLoading){radarBody.append(make('p','Conferindo registros da equipe…','vn-status'));return;}
+      if(!radarData||radarData.subject!==subject){radarBody.append(make('p',radarError||'Abra para consultar os registros atuais.','vn-status'));return;}
+      const data=radarData,t=data.totals;
+      if(!t)return;
+      radarBody.append(make('p','Pontos de vistorias ativas · '+new Date(data.generated_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}),'vn-status'));
+      const grid=make('div','','vn-stat-grid');
+      for(const [name,value] of [['Críticos abertos',t.critical],['Pendentes / em acompanhamento',t.pending],['Corrigidos',t.corrected],['Sem pendência',t.clear]]){const cell=make('div');cell.append(make('strong',String(value)),make('small',name));grid.append(cell);}
+      radarBody.append(grid);
+      if(!data.complete||t.unknown)radarBody.append(make('p','Cobertura parcial: '+data.missing+' vistoria(s) indisponível(is); '+t.unknown+' ponto(s) com situação desconhecida. Os números são somente dos registros verificados.','vn-status'));
+      for(const area of data.areas||[]){
+        const row=make('div','','vn-event');row.append(make('strong',area.area),make('p',area.critical+' crítico(s) · '+area.pending+' aberto(s) · '+area.corrected+' corrigido(s)','vn-status'));
+        if(Number.isFinite(area.pending_rate)){const bar=make('progress');bar.max=100;bar.value=area.pending_rate;bar.style.width='100%';bar.setAttribute('aria-label','Percentual de pontos pendentes em '+area.area);row.append(bar,make('small',area.pending_rate+'% de pontos pendentes','vn-status'));}
+        radarBody.append(row);
+      }
+      radarBody.append(make('p','Pendências por ponto, não por OS. Leitura de notificação não conta como resolução. Reincidência ainda não calculada.','vn-status'));
+    }
+    async function loadRadar(){
+      if(!noticeAdmin||!subject||radarLoading||navigator.onLine===false)return;
+      const request=++radarRequest,version=epoch,current=subject;radarLoading=true;radarData=null;radarError='';renderRadar();
+      try{
+        await ensureGoogleSession();const token=accessToken,generation=sessionGeneration;
+        const response=await fetch('/api/team-reports?radar=1',{cache:'no-store',signal:AbortSignal.timeout(65000),headers:{Authorization:'Bearer '+token}});
+        const data=await response.json();
+        if(request!==radarRequest||version!==epoch||weeklyOfflineSubject()!==current||token!==accessToken||generation!==sessionGeneration)return;
+        if(!response.ok||data.subject!==current||!data.totals||!Array.isArray(data.areas))throw Error('Radar indisponível ou acesso não autorizado.');
+        radarData=data;
+      }catch{if(request===radarRequest&&version===epoch)radarError='Não foi possível confirmar os registros do radar.';}
+      finally{if(request===radarRequest&&version===epoch){radarLoading=false;renderRadar();}}
+    }
+    radarReload.onclick=()=>void loadRadar();
+    maintenanceRadarPanel.addEventListener('toggle',()=>{if(maintenanceRadarPanel.open)void loadRadar();});
     const snoozeFilter=make('button','Adiadas');snoozeFilter.type='button';toolbar.append(snoozeFilter);snoozeFilter.onclick=()=>selectFilter('snoozed');
     const cacheKey=()=>STORE+':notifications:'+subject;
     const isSnoozed=e=>e.kind!=='leader_critical'&&Number(snoozed[e.event_id])>Date.now();
@@ -2507,10 +2548,11 @@
     async function checkDevice(){account();const current=subject,version=epoch,req=++diagnosticRequest;const currentCheck=()=>req===diagnosticRequest&&version===epoch&&weeklyOfflineSubject()===current;diagButton.disabled=true;diagnostic.textContent='Verificando aparelho…';try{if(!current||!validToken())throw Error('Conecte a conta Google da equipe.');if(navigator.onLine===false)throw Error('Sem internet: não é possível confirmar a inscrição.');if(!('Notification' in window)||!('PushManager' in window)||!navigator.serviceWorker)throw Error('Este aparelho não oferece Web Push.');if(Notification.permission!=='granted')throw Error(Notification.permission==='denied'?'Permissão bloqueada no aparelho.':'Permissão ainda não concedida.');const reg=await navigator.serviceWorker.getRegistration(),sub=await reg?.pushManager?.getSubscription();if(!sub)throw Error('Inscrição ausente. Ative as notificações na aba Nuvem.');await ensureGoogleSession();if(!currentCheck())return;const token=accessToken,generation=sessionGeneration;const res=await fetch('/api/team-push',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'status',subscription:sub.toJSON()})});const d=await res.json();if(!currentCheck()||token!==accessToken||generation!==sessionGeneration)return;if(!res.ok)throw Error('Servidor não confirmou a inscrição.');diagnostic.textContent=d.active===true?'Inscrição ativa e confirmada no servidor. Isso não comprova entrega: use o teste na aba Nuvem.':'Inscrição não confirmada. Reative as notificações na aba Nuvem.';}catch(e){if(currentCheck())diagnostic.textContent=e.message||'Não foi possível verificar.';}finally{if(currentCheck())diagButton.disabled=false;}}
     diagButton.onclick=()=>void checkDevice();
     function store(){if(subject)try{localStorage.setItem(cacheKey(),JSON.stringify({events,pending:[...pending],snoozed}));}catch{}}
-    function account(){const next=weeklyOfflineSubject();if(next===subject)return;const initial=!subject&&!!next;epoch++;subject=next;events=[];pending=new Set();snoozed={};diagnosticRequest++;diagButton.disabled=false;diagnostic.textContent='Verifique a inscrição deste aparelho.';toolsPanel.open=false;last=0;message='';techFilter='';searchText='';search.value='';noticeAdmin=false;noticeRoster=[];currentFollowup=null;smartLast=0;smartLoading=false;focusedNotice='';currentSmartHoursView=null;smartRequest++;if(subject)try{const c=JSON.parse(localStorage.getItem(cacheKey())||'{}');events=Array.isArray(c.events)?c.events:[];pending=new Set(Array.isArray(c.pending)?c.pending:[]);snoozed=Object.fromEntries(Object.entries(c.snoozed||{}).filter(([id,t])=>typeof id==='string'&&Number.isFinite(t)&&t>Date.now()&&t<=Date.now()+24*3600000));}catch{}if(initial&&startupNotice){focusedNotice=startupNotice.id;filter=startupNotice.filter;startupNotice=null;}else if(!initial)startupNotice=null;paint();}
+    function account(){const next=weeklyOfflineSubject();if(next===subject)return;radarRequest++;radarData=null;radarLoading=false;radarError='';maintenanceRadarPanel.open=false;const initial=!subject&&!!next;epoch++;subject=next;events=[];pending=new Set();snoozed={};diagnosticRequest++;diagButton.disabled=false;diagnostic.textContent='Verifique a inscrição deste aparelho.';toolsPanel.open=false;last=0;message='';techFilter='';searchText='';search.value='';noticeAdmin=false;noticeRoster=[];currentFollowup=null;smartLast=0;smartLoading=false;focusedNotice='';currentSmartHoursView=null;smartRequest++;if(subject)try{const c=JSON.parse(localStorage.getItem(cacheKey())||'{}');events=Array.isArray(c.events)?c.events:[];pending=new Set(Array.isArray(c.pending)?c.pending:[]);snoozed=Object.fromEntries(Object.entries(c.snoozed||{}).filter(([id,t])=>typeof id==='string'&&Number.isFinite(t)&&t>Date.now()&&t<=Date.now()+24*3600000));}catch{}if(initial&&startupNotice){focusedNotice=startupNotice.id;filter=startupNotice.filter;startupNotice=null;}else if(!initial)startupNotice=null;paint();}
     const isUnread=n=>!n.read_at&&!pending.has(n.event_id);
     const fmtDate=x=>{try{return new Date(x).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});}catch{return '';}};
     function paint(){
+      renderRadar();
       const n=events.filter(e=>isUnread(e)&&!isSnoozed(e)).length;const deferred=events.filter(e=>isUnread(e)&&isSnoozed(e)).length;count.textContent=n>99?'99+':String(n);count.hidden=!n;bell.setAttribute('aria-label','Notificações'+(n?' · '+n+' não lidas':''));
       all.setAttribute('aria-pressed',String(filter==='all'));unread.setAttribute('aria-pressed',String(filter==='unread'));reportsFilter.setAttribute('aria-pressed',String(filter==='report'));hoursFilter.setAttribute('aria-pressed',String(filter==='hours'));leaderFilter.setAttribute('aria-pressed',String(filter==='leader'));criticalFilter.setAttribute('aria-pressed',String(filter==='critical'));pendingFilter.setAttribute('aria-pressed',String(filter==='pending'));snoozeFilter.setAttribute('aria-pressed',String(filter==='snoozed'));snoozeFilter.textContent='Adiadas'+(deferred?' ('+deferred+')':'');markAll.disabled=!events.some(isUnread);
       const stats=noticeStats(events.filter(e=>!techFilter||e.technician===techFilter));metrics.replaceChildren(make('p','Últimos 7 dias · histórico autorizado desta conta','vn-status'));const statGrid=make('div','','vn-stat-grid');for(const [idx,name] of ['Registradas','Envio registrado','Leitura confirmada','Sem leitura confirmada'].entries()){const cell=make('div');cell.append(make('strong',String(stats[idx])),make('small',name));statGrid.append(cell);}metrics.append(statGrid,make('p','Leitura não significa resolução. Envio não comprova recebimento.','vn-status'));
