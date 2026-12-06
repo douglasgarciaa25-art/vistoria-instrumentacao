@@ -17,6 +17,28 @@ export default async function handler(req,res){
    return reply(200,{...(reports.status==='fulfilled'?reports.value:{}),hours:hours.status==='fulfilled'?hours.value:{error:'Fila HH indisponível'}});
   }
   const m=await approvedMember(req);if(!m)return reply(403,{error:'Acesso não aprovado'});
+  if(req.query?.adminTest==='1'){
+   if(m.role!=='admin')return reply(403,{error:'Acesso administrativo necessário'});
+   if(req.method!=='POST')return reply(405,{error:'Método inválido'});
+   const subject=req.body?.subject;
+   if(typeof subject!=='string'||!/^[A-Za-z0-9._-]{8,100}$/.test(subject))return reply(400,{error:'Usuário inválido'});
+   const scope='vistoria_members?google_subject=eq.'+encodeURIComponent(subject)+'&status=eq.approved&select=google_subject';
+   if(!(await teamDb(scope))?.length)return reply(404,{error:'Usuário não aprovado'});
+   const vapid=config();if(!vapid)return reply(503,{error:'Notificações indisponíveis'});
+   const base='vistoria_push_subscriptions?owner_subject=eq.'+encodeURIComponent(subject);
+   const rows=await teamDb(base+'&select=endpoint_hash,subscription,last_test&limit=20');
+   if(!rows?.length)return reply(404,{error:'O usuário ainda não ativou notificações'});
+   const now=new Date(),cutoff=new Date(+now-60000).toISOString();let accepted=0,limited=0,failed=0;
+   for(const row of rows){
+    if(!(await teamDb(scope))?.length)break;
+    const endpoint=base+'&endpoint_hash=eq.'+encodeURIComponent(row.endpoint_hash);
+    const claim=await teamDb(endpoint+'&or=(last_test.is.null,last_test.lt.'+encodeURIComponent(cutoff)+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({last_test:now.toISOString()})});
+    if(!claim?.length){limited++;continue;}
+    try{if(!(await teamDb(scope))?.length)break;const active=await teamDb(endpoint+'&select=subscription');if(!active?.length){failed++;continue;}await sendNotification(active[0].subscription,{kind:'vistoria-push-test'},{vapid});accepted++;}
+    catch(e){failed++;if([404,410].includes(e?.statusCode))try{await teamDb(endpoint,{method:'DELETE'});}catch{}}
+   }
+   return reply(200,{accepted,limited,failed,subject});
+  }
   if(req.query?.smart==='1'){
    if(req.method!=='GET')return reply(405,{error:'Método inválido'});
    const data=await currentSmartHours(m.google_subject);
