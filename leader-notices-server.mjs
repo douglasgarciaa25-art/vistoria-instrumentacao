@@ -81,6 +81,22 @@ export function profileCriticalTargets(doc,members,orders){
  for(const [unit,points] of groups)for(const m of members||[])if(eligibleProfile(m,'critical',unit))result.push({subject:m.google_subject,unit,points});
  return result;
 }
+const permanentPointId=p=>typeof p?.pointId==='string'&&/^[A-Za-z0-9:_-]{8,160}$/.test(p.pointId)?p.pointId:null;
+export function documentedResolution(p){
+ return !!permanentPointId(p)&&p.status==='Corrigido'&&/^\d{4}-\d{2}-\d{2}$/.test(String(p.completionDate||''))&&Number.isFinite(Date.parse(p.completionDate))&&!!String(p.completionWork||'').trim()&&!!String(p.completionBy||'').trim();
+}
+export function criticalIncidentKey(subject,id,unit,pointId,escalation=false){return hash([subject,id,norm(unit),pointId,escalation?'escalated':'initial']);}
+async function registerIncident(db,event,revision){
+ const eid=await db('rpc/vistoria_register_professional_notice',{method:'POST',body:JSON.stringify({p_event:event,p_revision:revision})});
+ return typeof eid==='string'&&/^leader:[0-9a-f]{64}$/.test(eid)?eid:null;
+}
+async function activeNotice(db,event){
+ if(!event.incident_key)return true;
+ const rows=await db('vistoria_leader_notices?event_id=eq.'+enc(event.event_id)+'&resolved_at=is.null&select=event_id');
+ if(rows?.length!==1)return false;
+ const state=await db('vistoria_report_index?report_id=eq.'+enc(event.report_id)+'&deleted_at=is.null&purged_at=is.null&select=revision');
+ return state?.length===1&&Number(state[0].revision)===event.currentRevision;
+}
 async function stillAuthorized(db,event){
  const [members,cfg]=await Promise.all([db('vistoria_members?google_subject=eq.'+enc(event.recipient_subject)+'&status=eq.approved&select=google_subject,status,professional_profile'),db('vistoria_team_leaders?select=area,leader_subject,daily_enabled,critical_enabled')]);
  const member=members?.[0];
@@ -90,7 +106,7 @@ async function stillAuthorized(db,event){
  return !!members?.length&&match?.leader_subject===event.recipient_subject&&match[event.kind==='leader_daily'?'daily_enabled':'critical_enabled']===true;
 }
 async function deliverEvent(event,{db=teamDb,send=sendNotification,vapid=config(),now=new Date()}={}){
- if(!vapid||!admInHours(now)||!await stillAuthorized(db,event))return 0;
+ if(!vapid||!admInHours(now)||!await stillAuthorized(db,event)||!await activeNotice(db,event))return 0;
  const subs=await db('vistoria_push_subscriptions?owner_subject=eq.'+enc(event.recipient_subject)+'&select=endpoint_hash,subscription');
  let sent=0;
  for(const sub of subs||[]){
@@ -99,7 +115,7 @@ async function deliverEvent(event,{db=teamDb,send=sendNotification,vapid=config(
   if(!claim?.length)continue;
   const scope='vistoria_leader_notice_deliveries?event_id=eq.'+enc(event.event_id)+'&endpoint_hash=eq.'+enc(sub.endpoint_hash);
   try{
-   if(!await stillAuthorized(db,event)){await db(scope,{method:'DELETE'});break;}
+   if(!await stillAuthorized(db,event)||!await activeNotice(db,event)){await db(scope,{method:'DELETE'});break;}
    const active=await db('vistoria_push_subscriptions?owner_subject=eq.'+enc(event.recipient_subject)+'&endpoint_hash=eq.'+enc(sub.endpoint_hash)+'&select=subscription');
    if(!active?.length){await db(scope,{method:'DELETE'});continue;}
    await send(active[0].subscription,{kind:event.kind==='leader_daily'?'leader-daily':'leader-critical',noticeId:event.event_id},{vapid});
@@ -126,7 +142,9 @@ function criticalEvent(doc,id,unit,subject,day,now,orders){
  if(!points.length||!validId(id))return null;
  return {event_id:eventId(subject,'leader_critical',unit,day,id),recipient_subject:subject,kind:'leader_critical',unit,event_day:day,event_at:now.toISOString(),report_id:id,payload:{count:points.length,os:String(doc.meta?.workOrder||points[0]?.pointWorkOrder||'').slice(0,80),tag:String(points[0]?.tag||'').slice(0,100)}};
 }
-export async function notifyLeaderCriticalReport(id,doc,{db=teamDb,send=sendNotification,vapid=config(),now=new Date(),configs,approved,orders,professionalMembers}={}){
+export async function notifyLeaderCriticalReport(id,doc,{db=teamDb,send=sendNotification,vapid=config(),now=new Date(),configs,approved,orders,professionalMembers,revision}={}){
+ const managed=Number.isSafeInteger(revision)&&revision>0;
+ if(managed){const corrected=(doc.records||[]).filter(documentedResolution).map(permanentPointId);if(corrected.length)await db('rpc/vistoria_resolve_professional_notices',{method:'POST',body:JSON.stringify({p_report_id:id,p_revision:revision,p_point_ids:corrected})});}
  if(!criticalPoints(doc).length)return {created:0,sent:0};
  if(!configs||!approved)({configs,approved}=await configsAndMembers(db));
  if(!professionalMembers)try{professionalMembers=await loadProfessionalMembers(db);}catch{professionalMembers=[];}
@@ -146,11 +164,19 @@ export async function notifyLeaderCriticalReport(id,doc,{db=teamDb,send=sendNoti
  }
  for(const {subject,unit,points} of profileCriticalTargets(doc,professionalMembers,orders)){
   if(!validId(id))continue;
-  const event={event_id:eventId(subject,'leader_critical',unit,day,id),recipient_subject:subject,kind:'leader_critical',unit,event_day:day,event_at:now.toISOString(),report_id:id,payload:{professional_profile:true,count:points.length,os:String(points[0]?.pointWorkOrder||doc.meta?.workOrder||'').slice(0,80),tag:String(points[0]?.tag||'').slice(0,100)}};
-  if(!await stillAuthorized(db,event))continue;
-  if(!admInHours(now)){created+=await persistEvent(db,event)?1:0;continue;}
-  const result=await createAndDeliver(event,{db,send,vapid,now});created+=result.created;sent+=result.sent;
+  for(const point of points){
+   const pointId=permanentPointId(point);
+   if(!managed||!pointId)continue; // no inferred identity, no repeated day-keyed alert
+   const key=criticalIncidentKey(subject,id,unit,pointId);
+   const event={event_id:'leader:'+hash([key,revision]),incident_key:key,recipient_subject:subject,kind:'leader_critical',unit,event_day:day,event_at:now.toISOString(),report_id:id,payload:{professional_profile:true,point_id:pointId,count:1,os:String(point.pointWorkOrder||doc.meta?.workOrder||'').slice(0,80),tag:String(point.tag||'').slice(0,100)}};
+   if(!await stillAuthorized(db,event))continue;
+   const registered=await registerIncident(db,event,revision);if(!registered)continue;
+   if(registered===event.event_id)created++;
+   event.event_id=registered;event.currentRevision=revision;
+   if(admInHours(now))sent+=await deliverEvent(event,{db,send,vapid,now});
+  }
  }
+
  return {created,sent};
 }
 export async function drainLeaderNotices({db=teamDb,read=readPrivateReport,send=sendNotification,vapid=config(),now=new Date(),deadline=Date.now()+42000}={}){
@@ -193,17 +219,16 @@ export async function drainLeaderNotices({db=teamDb,read=readPrivateReport,send=
  // Criticals must be explicitly classified in a saved, active report. Reconfirm the revision before notifying.
  if(active.some(x=>x.cfg.critical_enabled)||professionalMembers.some(m=>m.professional_profile?.notices?.critical===true))for(const {id,doc} of documents){
   if(Date.now()>deadline-6000)break;
-  if(!criticalPoints(doc).length)continue;
   try{
    const current=(await db('vistoria_report_index?report_id=eq.'+enc(id)+'&deleted_at=is.null&purged_at=is.null&select=revision'))?.[0];
    if(!current||current.revision!==index.find(x=>x.report_id===id)?.revision)continue;
-   const result=await notifyLeaderCriticalReport(id,doc,{...options,configs,approved,orders,professionalMembers});created+=result.created;sent+=result.sent;
+   const result=await notifyLeaderCriticalReport(id,doc,{...options,configs,approved,orders,professionalMembers,revision:current.revision});created+=result.created;sent+=result.sent;
   }catch{/* one report does not prevent others */}
  }
  return {created,sent,complete,scanned:documents.length};
 }
 export async function leaderHistory(subject,{db=teamDb}={}){
- const rows=await rowsAll(db,'vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&select=event_id,kind,unit,event_day,event_at,report_id,payload,read_at,sent_at,acknowledged_at&order=event_at.desc,event_id.asc');
+ const rows=await rowsAll(db,'vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&select=event_id,kind,unit,event_day,event_at,report_id,payload,read_at,sent_at,acknowledged_at,resolved_at,incident_key&order=event_at.desc,event_id.asc');
  // Historical entries are retained, but profile-only content is visible only
  // while the recipient is still approved and authorized for that area/category.
  let current=null;
