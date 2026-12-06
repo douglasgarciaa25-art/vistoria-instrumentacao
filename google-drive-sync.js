@@ -2324,14 +2324,13 @@
     }
     noticeActions.append(noticeButton,testNotice);
     const noticeDetails=document.createElement('details');noticeDetails.className='cloud-disclosure cloud-notice-details';
-    const noticeTitle=document.createElement('summary');noticeTitle.textContent='Notificações';noticeDetails.append(noticeTitle);
+    const noticeTitle=document.createElement('summary');noticeTitle.textContent='Notificações';noticeDetails.append(noticeTitle,noticeActions,noticeState);
     if(appleMobile()){
       const iosHelp=document.createElement('div');iosHelp.className='muted';iosHelp.setAttribute('role','note');
       const heading=document.createElement('strong');heading.textContent=appleNeedsInstall()?'Ative os alertas no iPhone/iPad':'Notificações no iPhone/iPad';
       const instructions=document.createElement('p');instructions.textContent=appleNeedsInstall()?appleInstallText:'Toque em Ativar notificações em segundo plano, permita os alertas e use Testar notificação. Se necessário, confira Ajustes → Notificações e o modo Foco. O recebimento depende de conexão e permissões do iOS.';
-      iosHelp.append(heading,instructions);noticeDetails.append(iosHelp);if(appleNeedsInstall())noticeDetails.open=true;
+      iosHelp.append(heading,instructions);noticeDetails.insertBefore(iosHelp,noticeActions);if(appleNeedsInstall())noticeDetails.open=true;
     }
-    noticeDetails.append(noticeActions,noticeState);
     team.append(noticeDetails);
     $('gdrive-team-refresh').onclick=async()=>{await syncTeam();await showTeam();};
     $('gdrive-team-local-sync').onclick=async()=>{const button=$('gdrive-team-local-sync'),status=$('gdrive-team-sync-result');if(teamRunning||historyBusy||busy)return notify('Aguarde a operação atual.');if(!validToken())return notify('Conecte sua conta Google antes de sincronizar com a equipe.');if(!navigator.onLine)return notify('Sem internet. As vistorias locais permanecem salvas.');if(!confirm('Enviar as vistorias locais ainda não compartilhadas para a equipe aprovada? As vistorias abertas serão preservadas e poderão ser enviadas após fechar a edição.'))return;button.disabled=true;try{await persistCurrent();const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Sua conta precisa estar aprovada na equipe.');localStorage.setItem('vistoria-team-auto:'+member.google_subject,'1');status.textContent='Sincronizando vistorias locais com a equipe…';await syncTeam();await showTeam();}catch(e){status.textContent='Não foi possível sincronizar: '+e.message;}finally{button.disabled=false;}};
