@@ -95,3 +95,22 @@ test('aviso pessoal de sincronização abre início sem substituir vistoria',asy
  await opened.fire('notificationclick',{notification:{tag:'vistoria-sync-pending',close(){}}});
  assert.equal(messages[0].type,'VISTORIA_SYNC_NOTIFICATION_OPEN');assert.equal(opened.opened.length,0);
 });
+
+test('critical acknowledgment is explicit, owner-scoped and idempotent',async()=>{
+ const {acknowledgeLeaderNotice}=await import('./leader-notices-server.mjs');
+ const id='leader:'+'a'.repeat(64),subject='leader-1',now=new Date('2026-12-07T14:00:00Z');
+ let ack=null,authorized=true,writes=0;
+ const db=async(path,opts)=>{
+  if(path.startsWith('vistoria_members?'))return authorized?[{google_subject:subject}]:[];
+  if(path.startsWith('vistoria_team_leaders?'))return [{area:'BV',leader_subject:subject,critical_enabled:true}];
+  assert.ok(path.includes('recipient_subject=eq.'+subject));
+  assert.ok(path.includes('kind=eq.leader_critical'));
+  if(opts?.method==='PATCH'){writes++;assert.ok(path.includes('acknowledged_at=is.null'));const body=JSON.parse(opts.body);assert.deepEqual(Object.keys(body),['acknowledged_at']);ack=body.acknowledged_at;return [{acknowledged_at:ack}];}
+  return [{event_id:id,recipient_subject:subject,kind:'leader_critical',unit:'BV',acknowledged_at:ack}];
+ };
+ assert.equal(await acknowledgeLeaderNotice(subject,'bad',{db,now}),null);
+ assert.equal(await acknowledgeLeaderNotice(subject,id,{db,now}),now.toISOString());
+ assert.equal(await acknowledgeLeaderNotice(subject,id,{db,now:new Date(+now+1000)}),now.toISOString());
+ assert.equal(writes,1);
+ authorized=false;assert.equal(await acknowledgeLeaderNotice(subject,id,{db,now}),null);assert.equal(writes,1);
+});
