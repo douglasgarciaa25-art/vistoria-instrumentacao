@@ -173,10 +173,11 @@ export function pairedRosterTargets(groups,unit,planned,operation,oldName,newNam
   const old=active.find(n=>key(n)===key(oldName)),fresh=active.find(n=>key(n)===key(newName));
   const archived=names.some(n=>n.startsWith('[INATIVO] ')&&key(n.slice(10))===key(newName));
   let op=operation;
-  if(operation==='remove'&&!old)op='noop';
+  if(['remove','remove-empty','rename'].includes(operation)&&!old)op='noop';
   if(operation==='add'&&fresh)op='noop';
   if(operation==='replace'&&!old)op=fresh?'noop':'add';
   if(operation==='replace'&&old&&fresh)throw Error('Novo técnico já ativo na outra aba; revise a substituição.');
+  if(op==='rename'&&((fresh&&fresh!==old)||archived))throw Error('Nome já existe na outra aba ou no histórico.');
   if(['add','replace'].includes(op)&&(archived||(op==='add'&&names.length>=40)))throw Error('Nome arquivado ou limite atingido na outra aba.');
   return {planned:p,operation:op,old_name:old||'',new_name:newName||'',expected_techs:names};
  });
@@ -194,14 +195,14 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
  for(const j of jobs){
   let writeAttempted=false,writeCompleted=false;
   try{
-   if(!['add','remove','replace'].includes(j.operation))throw Error('Operação inválida');
+   if(!['add','remove','replace','remove-empty','rename'].includes(j.operation))throw Error('Operação inválida');
    if((await db('vistoria_weekly_direct_jobs?unit=eq.'+encodeURIComponent(j.unit)+'&state=eq.pending&select=id&limit=1')).length)continue;
    const pair=Array.isArray(j.expected_techs)&&j.expected_techs.length===2&&j.expected_techs.every(t=>t&&typeof t==='object'&&!Array.isArray(t));
    const targets=pair?j.expected_techs:[{planned:j.planned,operation:j.operation,old_name:j.old_name,new_name:j.new_name,expected_techs:j.expected_techs}];
    if(pair&&(targets[0].planned!==j.planned||targets[1].planned!==!j.planned||targets[0].operation!==j.operation))throw Error('Escopo de equipe inválido');
    const plans=[];
    for(const target of targets){
-    if(typeof target.planned!=='boolean'||!['add','remove','replace','noop'].includes(target.operation)||!Array.isArray(target.expected_techs)||target.expected_techs.some(n=>typeof n!=='string'))throw Error('Aba ou equipe inválida');
+    if(typeof target.planned!=='boolean'||!['add','remove','replace','remove-empty','rename','noop'].includes(target.operation)||!Array.isArray(target.expected_techs)||target.expected_techs.some(n=>typeof n!=='string'))throw Error('Aba ou equipe inválida');
     plans.push(await prepare({...j,...target,id:j.id,unit:j.unit}));
    }
    for(const plan of plans)await plan.preflight();
@@ -222,9 +223,21 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
    const {t,names}=parse(h),expected=j.expected_techs;if(!Array.isArray(expected)||expected.length<1||expected.length>40)throw Error('Equipe de origem inválida');
    const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
    if(j.operation==='noop'){if(!equal(names,expected))throw Error('Equipe da outra aba mudou. Atualize antes de tentar novamente.');return {requests:[],removed:0,reset:0,preflight:async()=>{if(!equal(parse(await readHeader()).names,expected))throw Error('Equipe da outra aba mudou');},verify:async()=>{if(!equal(parse(await readHeader()).names,expected))throw Error('Equipe da outra aba mudou');}};}
-   const old=expected.indexOf(j.old_name),fresh=str(j.new_name),archive='[INATIVO] '+j.old_name;
-   if(['remove','replace'].includes(j.operation)&&(old<0||!j.old_name||j.old_name.startsWith('[INATIVO] ')))throw Error('Técnico de origem inválido');
+   const old=expected.indexOf(j.old_name),fresh=str(j.new_name),archive='[INATIVO] '+j.old_name;const safeRemove=j.operation==='remove-empty';if(safeRemove)j={...j,operation:'remove'};
+   if(['remove','replace','rename'].includes(j.operation)&&(old<0||!j.old_name||j.old_name.startsWith('[INATIVO] ')))throw Error('Técnico de origem inválido');
    if(['add','replace'].includes(j.operation)&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(fresh)||expected.some(x=>norm(x.replace(/^\[INATIVO\] /,''))===norm(fresh))))throw Error('Nome inválido ou já existente (inclusive histórico)');
+   if(j.operation==='rename'&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(fresh)||expected.some((x,i)=>i!==old&&norm(x.replace(/^\[INATIVO\] /,''))===norm(fresh))))throw Error('Nome inválido ou duplicado na planilha.');
+   if(j.operation==='rename'){
+    const desired=expected.map((n,i)=>i===old?fresh:n),c=first+old*3;
+    if(!equal(names,expected)&&!equal(names,desired))throw Error('Equipe alterada na planilha. Atualize antes de tentar novamente.');
+    const already=equal(names,desired),day=h.findIndex((v,i)=>i>t&&str(v)==='Dias'),manager=t+1+old;
+    if(j.planned&&(day!==t+1+expected.length||str(h[manager])!==(already?fresh:j.old_name)))throw Error('Cabeçalho gerencial não confirmado; nenhuma alteração realizada.');
+    const write=(column,userEnteredValue)=>({updateCells:{start:{sheetId:id,rowIndex:1,columnIndex:column},rows:[{values:[{userEnteredValue}]}],fields:'userEnteredValue'}});
+    const requests=already?[]:[write(c,{stringValue:fresh}),...(j.planned?[write(manager,{formulaValue:'='+col(c)+'2'})]:[])];
+    const preflight=async()=>{const now=await readHeader();if(!equal(parse(now).names,already?desired:expected)||(j.planned&&str(now[manager])!==(already?fresh:j.old_name)))throw Error('Cabeçalho mudou durante a conferência');};
+    const verify=async()=>{const now=await readHeader();if(!equal(parse(now).names,desired)||(j.planned&&str(now[manager])!==fresh))throw Error('Nome não confirmado na planilha');};
+    return {requests,removed:0,reset:0,preflight,verify};
+   }
    const desired=expected.slice();if(j.operation==='remove'){desired.splice(old,1);if(!desired.length)throw Error('Mantenha pelo menos um técnico na área.');}else if(j.operation==='replace')desired[old]=fresh;else desired.push(fresh);
    if(equal(names,desired)){return {requests:[],removed:0,reset:0,preflight:async()=>{},verify:async()=>{if(!equal(parse(await readHeader()).names,desired))throw Error('Equipe mudou após confirmação');}};}
    if(!equal(names,expected))throw Error('Equipe alterada na planilha. Atualize antes de tentar novamente.');
@@ -249,7 +262,7 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
     const oldCells=grid(c);if(oldCells.slice(end-2).some(pair=>pair.some(x=>x?.userEnteredValue||x?.note)))throw Error('Há dados históricos fora das linhas de HH; revise antes de excluir.');return {sheetId:id,first,old,names,rows,oldCells:oldCells.slice(0,end-2),orderCells:grid(0),statusCells:j.planned?grid(5):[],planned:j.planned,jobId:j.id};
    };
    const readStructure=async()=>values(name,'A1:'+col(p.gridProperties.columnCount-1)+end,true);
-   if(j.operation!=='add'){removalInputs=await readRemoval();removal=planRosterRemoval(removalInputs);structureInputs=await readStructure();const plan=planRosterStructure({sheetId:id,first,old,names,header:h,formulas:structureInputs,planned:j.planned,operation:j.operation,newName:fresh,removalInputs,removal,end});requests.push(...plan.requests);}
+   if(j.operation!=='add'){removalInputs=await readRemoval();removal=planRosterRemoval(removalInputs);if(safeRemove&&(removal.changed.length||removalInputs.oldCells.some(pair=>pair.some(c=>c?.note))))throw Error('Técnico possui horas ou histórico nesta semana. Retirada bloqueada para preservar os registros.');structureInputs=await readStructure();const plan=planRosterStructure({sheetId:id,first,old,names,header:h,formulas:structureInputs,planned:j.planned,operation:j.operation,newName:fresh,removalInputs,removal,end});requests.push(...plan.requests);}
    if(j.operation==='add'){
     if(expected.length>=40)throw Error('Limite de colunas da equipe');
     requests.push(insert(t,3),paste(1,2,t-3,t,1,2,t,t+3,'PASTE_NORMAL'),write(1,t,fresh),hide(t,t+3,false),paste(2,end,t-3,t,2,end,t,t+3,'PASTE_FORMAT'),paste(2,end,t-3,t-1,2,end,t,t+2,'PASTE_DATA_VALIDATION'),format(2,end,t,t+2,'TIME','hh:mm'),format(2,end,t+2,t+3,'TIME','[h]:mm'),repeat(2,end,t+2,t+3,'=IF(COUNT('+col(t)+'3:'+col(t+1)+'3)<2;0;MOD('+col(t+1)+'3-'+col(t)+'3;1))'),repeat(2,end,t+3,t+4,'=SUM('+[...expected.map((_,i)=>col(first+2+i*3)+'3'),col(t+2)+'3'].join(';')+')'));
