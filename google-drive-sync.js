@@ -619,13 +619,23 @@
     for(const row of local){const item=sharedTrashIndex.find(x=>x.report_id===row.id);if(item&&accessToken===token&&queueMember?.google_subject===account){await markTeamTrash(row.id,account,item.revision);if(item.purged_at)await expireLocalTeamTrash(item,member);}}
   }
   let queueRunning=false,queueMember=null,queueGeneration=0;
-  let syncRecordFailures=new Map(),lastHealthReport=0;
+  let syncRecordFailures=new Map(),lastHealthReport=0,lastHealthSignature='',healthReportQueue=Promise.resolve();
   async function publishSyncHealth(member,counts){
-   if(!validToken()||queueMember?.google_subject!==member.google_subject)return;
-   if(Date.now()-lastHealthReport<30000)return;
-   const key='vistoria-sync-device-v1';let device=localStorage.getItem(key);if(!device){device=crypto.randomUUID();localStorage.setItem(key,device);}
-   lastHealthReport=Date.now();
-   try{await teamRequest('POST',{action:'sync-health',device,...counts});}catch{lastHealthReport=0;}
+   const subject=member.google_subject,token=accessToken,generation=queueGeneration;
+   if(!validToken()||queueMember?.google_subject!==subject)return;
+   const signature=JSON.stringify([subject,counts.pending,counts.failures,counts.conflicts,counts.missing]);
+   // Serialize writes so an older diagnosis cannot overwrite a newer one
+   // from this session. Only unchanged diagnostics are rate-limited.
+   const run=async()=>{
+    if(!validToken()||accessToken!==token||queueGeneration!==generation||queueMember?.google_subject!==subject)return;
+    if(signature===lastHealthSignature&&Date.now()-lastHealthReport<30000)return;
+    try{
+     const key='vistoria-sync-device-v1';let device=localStorage.getItem(key);if(!device){device=crypto.randomUUID();localStorage.setItem(key,device);}
+     await teamRequest('POST',{action:'sync-health',device,...counts});
+     if(accessToken===token&&queueGeneration===generation&&queueMember?.google_subject===subject){lastHealthReport=Date.now();lastHealthSignature=signature;}
+    }catch{lastHealthReport=0;lastHealthSignature='';}
+   };
+   healthReportQueue=healthReportQueue.then(run,run);return healthReportQueue;
   }
   function paintSyncCards(states){
    for(const card of document.querySelectorAll('[data-area-report-id]')){
@@ -1943,10 +1953,10 @@
       const status=document.createElement('span');status.className='cloud-sync-label';status.textContent=m.state==='pending'&&m.device_counts?.confirmed?'Sincronização parcial — outro aparelho com pendências':labels[row.dataset.state];
       const date=document.createElement('small');date.textContent=m.confirmed_at?'Última confirmação: '+new Date(m.confirmed_at).toLocaleString('pt-BR'):m.checked_at?'Último diagnóstico: '+new Date(m.checked_at).toLocaleString('pt-BR'):'Sem confirmação de sincronização';
       detail.append(name,status,date);
-      if(m.old_pending){const warning=document.createElement('small');warning.className='muted';warning.textContent='Aparelho sem confirmação recente: última leitura com pendências. Confira os detalhes ao reconectar.';detail.append(warning);}
+      if(m.old_pending){const warning=document.createElement('small');warning.className='muted';warning.textContent='Outro diagnóstico antigo registrou pendências. Isso não confirma que continuam abertas; confira o aparelho ao reconectar.';detail.append(warning);}
       if(Array.isArray(m.devices)&&m.devices.length){
        const devices=document.createElement('details');devices.className='cloud-disclosure sync-device-details';const summary=document.createElement('summary');const counts=m.device_counts||{confirmed:m.devices.filter(d=>d.state==='confirmed').length,pending:m.devices.filter(d=>d.state==='pending').length,stale:m.devices.filter(d=>d.state==='stale').length};summary.textContent=m.devices.length+' aparelho(s) · '+counts.confirmed+' confirmado(s)'+(counts.pending?' · '+counts.pending+' com pendências':'')+(counts.stale?' · '+counts.stale+' sem confirmação recente':'');devices.append(summary);
-       for(const d of m.devices){const line=document.createElement('p');line.className='muted';line.textContent=d.name+' — '+(d.state==='stale'?(d.last_pending?'Sem confirmação recente; última leitura com pendências':'Sem confirmação recente'):labels[d.state]||'Sem diagnóstico')+(d.checked_at?' · '+new Date(d.checked_at).toLocaleString('pt-BR'):'')+(d.counts?' · Pendências: '+d.counts.pending+'; falhas: '+d.counts.failures+'; conflitos: '+d.counts.conflicts+'; não recebidas: '+d.counts.missing:'');devices.append(line);}
+       for(const d of m.devices){const line=document.createElement('p');line.className='muted';line.textContent=d.name+' — '+(d.state==='stale'?(d.last_pending?'Sem confirmação recente; pendências históricas não revalidadas':'Sem confirmação recente'):labels[d.state]||'Sem diagnóstico')+(d.checked_at?' · '+new Date(d.checked_at).toLocaleString('pt-BR'):'')+(d.counts?' · Pendências: '+d.counts.pending+'; falhas: '+d.counts.failures+'; conflitos: '+d.counts.conflicts+'; não recebidas: '+d.counts.missing:'');devices.append(line);}
        detail.append(devices);
       }
       row.append(dot,detail);list.append(row);
@@ -2142,7 +2152,7 @@
          <button id="gdrive-persistent" type="button" class="secondary">Manter conectado</button>
        </div>
        <p id="gdrive-status" class="cloud-connection-status" role="status" aria-live="polite">Desconectado. Conecte sua conta Google para sincronizar.</p><p id="gdrive-front-check" class="muted" role="status"></p>
-       <div class="cloud-overview"><p id="cloud-last-sync" class="muted"></p><progress id="cloud-overview-progress" max="100" value="0" aria-label="Percentual de serviços confirmados"></progress><p id="cloud-overview-stage" role="status"></p><div class="cloud-overview-metrics"><div><small>Técnicos sincronizados</small><strong id="cloud-team-count">—</strong></div><div><small>Vistorias locais pendentes</small><strong id="cloud-local-pending">—</strong></div></div></div>
+       <div class="cloud-overview"><p id="cloud-last-sync" class="muted"></p><progress id="cloud-overview-progress" max="100" value="0" aria-label="Percentual de serviços confirmados"></progress><p id="cloud-overview-stage" role="status"></p><div class="cloud-overview-metrics"><div><small>Técnicos sincronizados</small><strong id="cloud-team-count">—</strong></div><div><small>Vistorias locais a verificar</small><strong id="cloud-local-pending">—</strong></div></div></div>
        <details class="cloud-disclosure cloud-account-settings">
          <summary>Detalhes e configurações da conexão</summary>
          <p id="gdrive-session-status" class="muted" role="status" aria-live="polite">Para permanecer conectado, autorize “Manter conectado” uma vez.</p>
