@@ -66,11 +66,11 @@ export async function drainHoursPush(jobId=null,{db=teamDb,send=sendNotification
  return {configured:true,sent:result.filter(r=>r.status==='fulfilled'&&r.value===true).length};
 }
 
-function admDateTime(now=new Date()){
+export function admDateTime(now=new Date()){
  const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now).map(x=>[x.type,x.value]));
  return {date:p.year+'-'+p.month+'-'+p.day,minutes:Number(p.hour)*60+Number(p.minute)};
 }
-function admWorkday(date){
+export function admWorkday(date){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
  const day=new Date(date+'T12:00:00Z').getUTCDay();
  return day>=1&&day<=5&&!admRestDay(date);
@@ -86,7 +86,7 @@ function admRestDay(date){
  // Sexta-feira da Paixão e Corpus Christi: proteger descanso; confirmar calendário da empresa.
  return [-2,60].some(offset=>new Date(easter+offset*86400000).toISOString().slice(0,10)===date);
 }
-function admInHours(now=new Date()){
+export function admInHours(now=new Date()){
  const t=admDateTime(now);return admWorkday(t.date)&&t.minutes>=390&&t.minutes<1050;
 }
 function admActivityOutside(date,start,end){
