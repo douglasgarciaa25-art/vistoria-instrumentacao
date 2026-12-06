@@ -1,3 +1,4 @@
+import {canReceiveProfileNotice} from './professional-profile-core.mjs';
 import {createHash} from 'node:crypto';
 import {evaluateSmartNotices} from './smart-notifications-core.mjs';
 import {teamDb} from './team-auth.mjs';
@@ -55,8 +56,36 @@ async function persistEvent(db,event){
  const rows=await db('vistoria_leader_notices?on_conflict=event_id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify(event)});
  return Array.isArray(rows)&&rows.length>0;
 }
+async function loadProfessionalMembers(db){
+ return rowsAll(db,'vistoria_members?status=eq.approved&professional_profile=not.is.null&select=google_subject,status,professional_profile&order=google_subject.asc');
+}
+function eligibleProfile(member,kind,area){
+ try{return member?.professional_profile?.job!=='technician'&&!!member?.professional_profile&&canReceiveProfileNotice(member,member.professional_profile,{kind,area});}catch{return false;}
+}
+function confirmedArea(doc,p,orders){
+ const unit=pointUnit(doc,p,orders);
+ if(unit)return unit;
+ const a=String(doc.meta?.reportArea||'').trim().normalize('NFC'),b=String(p?.area||'').trim().normalize('NFC');
+ if(a&&b&&norm(a)!==norm(b))return null;
+ const area=a||b;
+ return area&&area.length<=160&&!/[\x00-\x1f<>]/.test(area)?area.toLocaleUpperCase('pt-BR'):null;
+}
+export function profileCriticalTargets(doc,members,orders){
+ const groups=new Map();
+ for(const p of criticalPoints(doc)){
+  if(!['Pendente','Em acompanhamento'].includes(p.status))continue;
+  const unit=confirmedArea(doc,p,orders);if(!unit)continue;
+  if(!groups.has(unit))groups.set(unit,[]);groups.get(unit).push(p);
+ }
+ const result=[];
+ for(const [unit,points] of groups)for(const m of members||[])if(eligibleProfile(m,'critical',unit))result.push({subject:m.google_subject,unit,points});
+ return result;
+}
 async function stillAuthorized(db,event){
- const [members,cfg]=await Promise.all([db('vistoria_members?google_subject=eq.'+enc(event.recipient_subject)+'&status=eq.approved&select=google_subject'),db('vistoria_team_leaders?select=area,leader_subject,daily_enabled,critical_enabled')]);
+ const [members,cfg]=await Promise.all([db('vistoria_members?google_subject=eq.'+enc(event.recipient_subject)+'&status=eq.approved&select=google_subject,status,professional_profile'),db('vistoria_team_leaders?select=area,leader_subject,daily_enabled,critical_enabled')]);
+ const member=members?.[0];
+ if(member?.professional_profile)return eligibleProfile(member,event.kind==='leader_daily'?'daily':'critical',event.unit);
+ if(event.payload?.professional_profile===true)return false;
  const match=effectiveLeader(cfg||[],event.unit);
  return !!members?.length&&match?.leader_subject===event.recipient_subject&&match[event.kind==='leader_daily'?'daily_enabled':'critical_enabled']===true;
 }
@@ -97,11 +126,13 @@ function criticalEvent(doc,id,unit,subject,day,now,orders){
  if(!points.length||!validId(id))return null;
  return {event_id:eventId(subject,'leader_critical',unit,day,id),recipient_subject:subject,kind:'leader_critical',unit,event_day:day,event_at:now.toISOString(),report_id:id,payload:{count:points.length,os:String(doc.meta?.workOrder||points[0]?.pointWorkOrder||'').slice(0,80),tag:String(points[0]?.tag||'').slice(0,100)}};
 }
-export async function notifyLeaderCriticalReport(id,doc,{db=teamDb,send=sendNotification,vapid=config(),now=new Date(),configs,approved,orders}={}){
+export async function notifyLeaderCriticalReport(id,doc,{db=teamDb,send=sendNotification,vapid=config(),now=new Date(),configs,approved,orders,professionalMembers}={}){
  if(!criticalPoints(doc).length)return {created:0,sent:0};
  if(!configs||!approved)({configs,approved}=await configsAndMembers(db));
+ if(!professionalMembers)try{professionalMembers=await loadProfessionalMembers(db);}catch{professionalMembers=[];}
+ const configured=new Set(professionalMembers.map(m=>m.google_subject));
  const day=admDateTime(now).date;let created=0,sent=0;
- for(const unit of UNITS){const cfg=effectiveLeader(configs,unit);if(!cfg?.critical_enabled||!approved.has(cfg.leader_subject))continue;
+ for(const unit of UNITS){const cfg=effectiveLeader(configs,unit);if(!cfg?.critical_enabled||!approved.has(cfg.leader_subject)||configured.has(cfg.leader_subject))continue;
   const event=criticalEvent(doc,id,unit,cfg.leader_subject,day,now,orders);if(!event)continue;
   // Route only verified critical reports to the already authorized area leader.
   // New role recipients require a verified server-side role configuration, not client flags.
@@ -113,13 +144,23 @@ export async function notifyLeaderCriticalReport(id,doc,{db=teamDb,send=sendNoti
   if(candidate.channel==='history_only'){created+=await persistEvent(db,event)?1:0;continue;}
   const result=await createAndDeliver(event,{db,send,vapid,now});created+=result.created;sent+=result.sent;
  }
+ for(const {subject,unit,points} of profileCriticalTargets(doc,professionalMembers,orders)){
+  if(!validId(id))continue;
+  const event={event_id:eventId(subject,'leader_critical',unit,day,id),recipient_subject:subject,kind:'leader_critical',unit,event_day:day,event_at:now.toISOString(),report_id:id,payload:{professional_profile:true,count:points.length,os:String(points[0]?.pointWorkOrder||doc.meta?.workOrder||'').slice(0,80),tag:String(points[0]?.tag||'').slice(0,100)}};
+  if(!await stillAuthorized(db,event))continue;
+  if(!admInHours(now)){created+=await persistEvent(db,event)?1:0;continue;}
+  const result=await createAndDeliver(event,{db,send,vapid,now});created+=result.created;sent+=result.sent;
+ }
  return {created,sent};
 }
 export async function drainLeaderNotices({db=teamDb,read=readPrivateReport,send=sendNotification,vapid=config(),now=new Date(),deadline=Date.now()+42000}={}){
  if(!admInHours(now))return {created:0,sent:0,deferred:true};
  const {configs,approved}=await configsAndMembers(db);
- const active=UNITS.map(unit=>({unit,cfg:effectiveLeader(configs,unit)})).filter(({cfg})=>cfg&&approved.has(cfg.leader_subject)&&(cfg.daily_enabled||cfg.critical_enabled));
- if(!active.length)return {created:0,sent:0,noLeader:true};
+ let professionalMembers=[];try{professionalMembers=await loadProfessionalMembers(db);}catch{}
+ const configured=new Set(professionalMembers.map(m=>m.google_subject));
+ const active=UNITS.map(unit=>({unit,cfg:effectiveLeader(configs,unit)})).filter(({cfg})=>cfg&&approved.has(cfg.leader_subject)&&!configured.has(cfg.leader_subject)&&(cfg.daily_enabled||cfg.critical_enabled));
+ for(const unit of UNITS)for(const m of professionalMembers)if(eligibleProfile(m,'daily',unit))active.push({unit,cfg:{leader_subject:m.google_subject,daily_enabled:true,professional_profile:true}});
+ if(!active.length&&!professionalMembers.some(m=>m.professional_profile?.notices?.critical===true))return {created:0,sent:0,noLeader:true};
  const day=admDateTime(now).date,week=C.monday(day);
  let snapshot=null,groups=[],bindings=[],orders=new Map();
  try{
@@ -146,17 +187,17 @@ export async function drainLeaderNotices({db=teamDb,read=readPrivateReport,send=
   if(Date.now()>deadline-6000)break;
   const fresh=!!snapshot&&bindings.some(b=>b.unit===unit&&b.week===week&&b.signature===C.directSignature(groups,unit))&&groups.some(g=>g.unit===unit&&g.planned&&!g.read_only);
   const stats=fresh?dailyStats(groups,unit,day,week,documents.map(x=>x.doc),complete):{executed:null,completed:null,pending:null,linked:null,hh_minutes:null,technicians:null};
-  const event={event_id:eventId(cfg.leader_subject,'leader_daily',unit,day),recipient_subject:cfg.leader_subject,kind:'leader_daily',unit,event_day:day,event_at:now.toISOString(),report_id:null,payload:{...stats,week,source_at:fresh?snapshot.original_updated_at:null,coverage_confirmed:fresh&&complete}};
+  const event={event_id:eventId(cfg.leader_subject,'leader_daily',unit,day),recipient_subject:cfg.leader_subject,kind:'leader_daily',unit,event_day:day,event_at:now.toISOString(),report_id:null,payload:{...stats,professional_profile:cfg.professional_profile===true,week,source_at:fresh?snapshot.original_updated_at:null,coverage_confirmed:fresh&&complete}};
   const result=await createAndDeliver(event,options);created+=result.created;sent+=result.sent;
  }
  // Criticals must be explicitly classified in a saved, active report. Reconfirm the revision before notifying.
- if(active.some(x=>x.cfg.critical_enabled))for(const {id,doc} of documents){
+ if(active.some(x=>x.cfg.critical_enabled)||professionalMembers.some(m=>m.professional_profile?.notices?.critical===true))for(const {id,doc} of documents){
   if(Date.now()>deadline-6000)break;
   if(!criticalPoints(doc).length)continue;
   try{
    const current=(await db('vistoria_report_index?report_id=eq.'+enc(id)+'&deleted_at=is.null&purged_at=is.null&select=revision'))?.[0];
    if(!current||current.revision!==index.find(x=>x.report_id===id)?.revision)continue;
-   const result=await notifyLeaderCriticalReport(id,doc,{...options,configs,approved,orders});created+=result.created;sent+=result.sent;
+   const result=await notifyLeaderCriticalReport(id,doc,{...options,configs,approved,orders,professionalMembers});created+=result.created;sent+=result.sent;
   }catch{/* one report does not prevent others */}
  }
  return {created,sent,complete,scanned:documents.length};
@@ -173,7 +214,7 @@ export async function markLeaderRead(subject,ids,{db=teamDb}={}){
 export async function acknowledgeLeaderNotice(subject,id,{db=teamDb,now=new Date()}={}){
  if(typeof subject!=='string'||!subject||typeof id!=='string'||!/^leader:[0-9a-f]{64}$/.test(id))return null;
  const scope='vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&event_id=eq.'+enc(id)+'&kind=eq.leader_critical';
- const rows=await db(scope+'&select=event_id,recipient_subject,kind,unit,acknowledged_at');
+ const rows=await db(scope+'&select=event_id,recipient_subject,kind,unit,payload,acknowledged_at');
  const event=rows?.[0];if(rows?.length!==1||event.recipient_subject!==subject||event.kind!=='leader_critical'||!await stillAuthorized(db,event))return null;
  if(event.acknowledged_at)return event.acknowledged_at;
  const changed=await db(scope+'&acknowledged_at=is.null&select=acknowledged_at',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({acknowledged_at:now.toISOString()})});
