@@ -838,3 +838,21 @@ test('indicador distingue confirmação recente, conflito em outro aparelho e hi
  assert.equal(summarizeSyncDevices([issue],now).confirmed_at,null);
  const ui=file('google-drive-sync.js');assert.match(ui,/Sincronização parcial — outro aparelho com pendências/);assert.match(ui,/última leitura com pendências/);
 });
+
+test('diagnóstico alterado não fica preso no intervalo de 30 segundos e envios mantêm ordem',async()=>{
+ const vm=await import('node:vm');
+ const source=file('google-drive-sync.js');
+ const start=source.indexOf('let syncRecordFailures=new Map(),lastHealthReport=0,');
+ const end=source.indexOf('function paintSyncCards',start);
+ assert.ok(start>=0&&end>start);
+ const sent=[];let release;
+ const context={accessToken:'token',queueGeneration:1,queueMember:{google_subject:'a'},validToken:()=>true,localStorage:{getItem:()=> 'device'},teamRequest:async(_,body)=>{sent.push(body.pending);if(sent.length===1)await new Promise(resolve=>{release=resolve;});}};
+ const publish=vm.runInNewContext(source.slice(start,end)+';publishSyncHealth',context);
+ const member={google_subject:'a'},counts={pending:1,failures:0,conflicts:0,missing:0};
+ const first=publish(member,counts),second=publish(member,{...counts,pending:0});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(sent,[1]);release();await Promise.all([first,second]);
+ assert.deepEqual(sent,[1,0]);
+ await publish(member,{...counts,pending:0});assert.deepEqual(sent,[1,0]);
+ context.queueMember={google_subject:'b'};await publish(member,counts);assert.deepEqual(sent,[1,0]);
+});
