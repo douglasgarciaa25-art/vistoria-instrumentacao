@@ -2522,7 +2522,13 @@
         if(Number.isFinite(area.pending_rate)){const bar=make('progress');bar.max=100;bar.value=area.pending_rate;bar.style.width='100%';bar.setAttribute('aria-label','Percentual de pontos pendentes em '+area.area);row.append(bar,make('small',area.pending_rate+'% de pontos pendentes','vn-status'));}
         radarBody.append(row);
       }
-      radarBody.append(make('p','Pendências por ponto, não por OS. Leitura de notificação não conta como resolução. Reincidência ainda não calculada.','vn-status'));
+      radarBody.append(make('p','Ocorrências semelhantes · últimos 30 dias','vn-status'));
+      if(data.similar?.available===true){
+        const similar=data.similar.groups||[];
+        radarBody.append(make('p',similar.length?similar.length+' grupo(s) para análise técnica.':'Nenhum grupo identificado entre os registros elegíveis.','vn-status'));
+        for(const g of similar.slice(0,20))radarBody.append(make('p',g.area+' · '+g.tag+' · '+g.count+' pontos em '+g.orders+' OS distintas','vn-status'));
+      }else radarBody.append(make('p','Cobertura insuficiente para comparar ocorrências.','vn-status'));
+      radarBody.append(make('p','Comparação de registros ativos com data, TAG, descrição e OS identificadas. Sem diagnóstico automático de reincidência. Leitura de notificação não conta como resolução.','vn-status'));
     }
     async function loadRadar(){
       if(!noticeAdmin||!subject||radarLoading||navigator.onLine===false)return;
