@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v243-team-roster';
+const CACHE='vistoria-shell-v244-notification-actions';
 importScripts('/background-sync.js','/weekly-v2-core.js','/weekly-offline.js');
 const FILES=['/work-hours.js','/weekly-v2-core.js','/weekly-offline.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -44,7 +44,7 @@ self.addEventListener('push',event=>{
   const technician=typeof payload?.technician==='string'?payload.technician.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,80):'';
   if(['leader-daily','leader-critical'].includes(payload?.kind)){
    const id=String(payload.noticeId||'');if(!/^leader:[0-9a-f]{64}$/.test(id))return;
-   await self.registration.showNotification(payload.kind==='leader-daily'?'Resumo diário da equipe':'Pendência crítica identificada',{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-leader-'+id,renotify:false,silent:!admInHours(),data:{noticeId:id}});return;
+   await self.registration.showNotification(payload.kind==='leader-daily'?'Resumo diário da equipe':'Pendência crítica identificada',{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-leader-'+id,renotify:false,silent:!admInHours(),actions:[{action:'open',title:'Consultar'}],data:{noticeId:id}});return;
   }
   if(payload?.kind==='hours-confirmed'){
    const id=String(payload.jobId||'');
@@ -52,7 +52,7 @@ self.addEventListener('push',event=>{
    await self.registration.showNotification('Novo apontamento de horas',{
     body:technician?'Horas de '+technician+' confirmadas na planilha. Toque para consultar.':'Horas lançadas e confirmadas na planilha. Toque para consultar.',
     icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',
-    tag:'vistoria-hours-'+id,renotify:false,silent:!admInHours()
+    tag:'vistoria-hours-'+id,renotify:false,silent:!admInHours(),actions:[{action:'open',title:'Ver apontamento'}],data:{jobId:id}
    });
    return;
   }
@@ -64,27 +64,28 @@ self.addEventListener('push',event=>{
    body:test?'Notificação de teste recebida com sucesso.':technician?technician+' compartilhou uma nova vistoria. Toque para consultar.':'Uma nova vistoria foi compartilhada. Toque para consultar.',
    icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',
    tag:test?'vistoria-push-test':'vistoria-new-'+id,renotify:false,silent:!test&&!admInHours(),
-   data:{reportId:test?null:id}
+   actions:test?[]:[{action:'open',title:'Ver vistoria'}],data:{reportId:test?null:id}
   });
  })());
 });
 self.addEventListener('notificationclick',event=>{
  const tag=event.notification.tag||'';
  const hours=tag.startsWith('vistoria-hours-');
+ const rawJob=event.notification.data?.jobId,jobId=hours&&typeof rawJob==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(rawJob)&&tag==='vistoria-hours-'+rawJob?rawJob:null;
  const leader=tag.startsWith('vistoria-leader-'),noticeId=event.notification.data?.noticeId||tag.slice('vistoria-leader-'.length);
  const syncPending=tag==='vistoria-sync-pending';
  if(!syncPending&&!hours&&!leader&&!tag.startsWith('vistoria-new-')&&tag!=='vistoria-push-test')return;
  event.notification.close();
  event.waitUntil((async()=>{
   const id=event.notification.data?.reportId||tag.slice('vistoria-new-'.length);
-  const target=leader&&/^leader:[0-9a-f]{64}$/.test(noticeId)?'/?leaderNotice='+encodeURIComponent(noticeId):syncPending?'/?sync=1':hours?'/?apontamento=1':tag!=='vistoria-push-test'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id)?'/?vistoria='+encodeURIComponent(id):'/';
+  const target=leader&&/^leader:[0-9a-f]{64}$/.test(noticeId)?'/?leaderNotice='+encodeURIComponent(noticeId):syncPending?'/?sync=1':hours?(jobId?'/?hoursNotice='+encodeURIComponent(jobId):'/?apontamento=1'):tag!=='vistoria-push-test'&&/^[a-zA-Z0-9_-]{1,100}$/.test(id)?'/?vistoria='+encodeURIComponent(id):'/';
   const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
   for(const client of windows){
    if(new URL(client.url).origin!==self.location.origin||!('focus' in client))continue;
    // Não navegar sobre uma edição aberta: avisar a janela e manter o rascunho.
    if(leader){client.postMessage({type:'VISTORIA_LEADER_NOTIFICATION_OPEN',noticeId});return client.focus();}
    if(syncPending){client.postMessage({type:'VISTORIA_SYNC_NOTIFICATION_OPEN'});return client.focus();}
-   if(hours){client.postMessage({type:'VISTORIA_HOURS_NOTIFICATION_OPEN'});return client.focus();}
+   if(hours){client.postMessage({type:'VISTORIA_HOURS_NOTIFICATION_OPEN',...(jobId?{jobId}:{})});return client.focus();}
    client.postMessage({type:'VISTORIA_NOTIFICATION_OPEN',reportId:tag==='vistoria-push-test'?null:id});
    return client.focus();
   }
