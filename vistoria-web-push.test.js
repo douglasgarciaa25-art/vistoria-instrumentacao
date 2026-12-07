@@ -179,3 +179,11 @@ test('Edge Windows admite WNS sem abrir o servidor a destinos arbitrários',asyn
  for(const host of ['fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com']){const sub={endpoint:'https://'+host+'/fixture',keys};assert.equal(validateSubscription(sub).endpoint,sub.endpoint);await sendNotification(sub,{kind:'vistoria-push-test'},{vapid,send});assert.equal(options.headers,undefined);}
  assert.throws(()=>validateSubscription({...win,keys:{...keys,auth:'invalid'}}),/Chaves/);
 });
+
+
+test('solicitação no cabeçalho para todo aprovado sem inscrição confirmada neste aparelho',()=>{
+ const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');const fn=ui.slice(ui.indexOf('    function headerNoticeMode('),ui.indexOf('    function paintHeaderNotice('));const ctx={};vm.runInNewContext(fn,ctx);const mode=ctx.headerNoticeMode;const pending={approved:true,confirmed:false,permission:'default',install:false,supported:true};
+ assert.equal(mode(pending),'activate');assert.equal(mode({...pending,permission:'granted'}),'activate');assert.equal(mode({...pending,permission:'granted',confirmed:true}),'hidden');assert.equal(mode({...pending,approved:false}),'hidden');assert.equal(mode({...pending,permission:'denied',confirmed:true}),'blocked');assert.equal(mode({...pending,install:true,supported:false}),'install');assert.equal(mode({...pending,supported:false}),'unsupported');
+ assert.match(ui,/headerApprovedToken=member\?\.status==='approved'\?token:''/);assert.match(ui,/noticeActive&&noticeConfirmedToken===accessToken/);assert.match(ui,/headerNoticeButton\.hidden=mode==='hidden'/);assert.match(ui,/header\.append\(headerNoticeButton\)/);assert.match(ui,/void noticeButton\.onclick\(\)/);assert.match(ui,/vistoria-weekly-account',\(\)=>\{headerApprovedToken=''/);
+ const css=readFileSync(new URL('./cloud-dashboard.css',import.meta.url),'utf8');assert.match(css,/\.vn-enable-notices\[hidden\]\{display:none!important\}/);
+});
