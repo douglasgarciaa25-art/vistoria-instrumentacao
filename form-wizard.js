@@ -508,7 +508,7 @@
    if(!$('tag').value)routineObservation.value=restore?routineObservation.value:'';
    const saved=checklistValues(),savedProfile=saved[0]?.profile;legacyRoutineLabels=restore&&saved.length?saved.map(x=>x.label).filter(Boolean):null;
    setRoutineProfile(routineProfiles[savedProfile]?savedProfile:inferRoutineProfile($('equipment').value));resetRoutineExtras();if(restore){const m=saved[0]||{};access.value=m.access||'available';priorityChoice.value=m.priorityChoice||$('priority').value||'A definir';statusChoice.value=m.statusChoice&&m.statusChoice!=='auto'?m.statusChoice:($('status').value||'Não executado');reference.value=m.reference||'';indicated.value=m.indicated||'';unit.value=m.unit||'kg';limit.value=m.limit||'';scaleError.value=m.errorPercent||'';fillScaleDetails(m.calibration||{});if(typeof m.observation==='string')routineObservation.value=m.observation;}
-   if(editing===null&&$('tag').value.trim())weeklyCatalogTag=normalizeTag($('tag').value);
+   if(!restore&&editing===null&&$('tag').value.trim())weeklyCatalogTag=normalizeTag($('tag').value);
    drawRoutine();refreshEquipmentChoice();void loadRoutineCatalog();
    if(!restore&&$('tag').value){fillScaleFromTag();updateRoutineFields();}else if(restore){$('routineOutcome').textContent='Situação registrada: '+(statusChoice.value==='Não executado'?'Não executado':$('status').value);$('routineFollowup').hidden=!saved.some(x=>x.value==='Não conforme')&&!scaleState().outside;}
   }else if(!restore&&typeField.value==='Rotina'){
@@ -939,7 +939,14 @@
  const oldReset=reset;
  reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
- fill=function(){const source=arguments[0]?structuredClone(arguments[0]):null;const result=oldFill.apply(this,arguments);inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);if(source){delete source.reportId;window.VistoriaGoogleDrive?.rememberEditorProjection?.(activeReportId,source,data());}return result};
+ fill=function(){const result=oldFill.apply(this,arguments);inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
+ const fillWithView=fill;
+ fill=function(document){
+  const source=document?structuredClone(document):null;
+  const result=fillWithView.apply(this,arguments);
+  if(source){delete source.reportId;window.VistoriaEditorView?.remember?.(activeReportId,source,data());}
+  return result;
+ };
  document.getElementById('savedPointPicker')?.addEventListener('vistoria-saved-point-opened',()=>{
   switchInspectionMode(typeField.value==='Rotina',{restore:true});revealFilledOptions();setStep(0);
  });

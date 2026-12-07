@@ -685,6 +685,10 @@
   function rememberEditorProjection(id,source,rendered){
     editorProjection=id?{id,source:JSON.stringify(source),rendered:JSON.stringify(rendered)}:null;
   }
+  function consultationSource(id,live){
+    if(!editorProjection||editorProjection.id!==id||JSON.stringify(live)!==editorProjection.rendered)return null;
+    return JSON.parse(editorProjection.source);
+  }
   function editorMatchesStoredDocument(id,live,stored){
     if(sameEditorDocument(live,stored))return true;
     return !!editorProjection&&editorProjection.id===id&&
@@ -1647,7 +1651,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v249';
+  const SYNC_DIAGNOSTIC_VERSION='v250';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
@@ -2991,5 +2995,6 @@
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupNotificationCenter,{once:true});else setupNotificationCenter();
   document.addEventListener('vistoria-dirty',()=>{editorProjection=null;});
-  window.VistoriaGoogleDrive={rememberEditorProjection,teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
+  window.VistoriaEditorView={remember:rememberEditorProjection,source:consultationSource};
+  window.VistoriaGoogleDrive={teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();

@@ -929,6 +929,26 @@ test('diagnóstico alterado não fica preso no intervalo de 30 segundos e envios
  live=JSON.parse(JSON.stringify(rendered));live.records[0].tag='OUTRO';assert.equal(await f.activeMatchesSaved('a',hash),false);
  live=rendered;row={id:'a',document:{...source,meta:{workOrder:'OUTRA'}}};assert.equal(await f.activeMatchesSaved('a',hash),false);
  row={id:'a',document:source};context.saveTimer=1;assert.equal(await f.activeMatchesSaved('a',hash),false);
- assert.match(file('form-wizard.js'),/rememberEditorProjection\?\.\(activeReportId,source,data\(\)\)/);
+ assert.match(file('form-wizard.js'),/VistoriaEditorView\?\.remember\?\.\(activeReportId,source,data\(\)\)/);
  assert.match(src,/vistoria-dirty',\(\)=>\{editorProjection=null;\}/);
  });
+
+test('consultar uma vistoria não altera a revisão nem dispara evento de envio',async()=>{
+ const vm=await import('node:vm'),src=file('history.js');
+ const code=src.slice(src.indexOf('let persistQueue=Promise.resolve();'),src.indexOf('function save(){'));
+ const saved={id:'a',updated:'original',document:{meta:{number:'OS'},records:[{tag:'TAG'}],pending:{fields:{area:''}}}};
+ let row=structuredClone(saved),live=structuredClone(saved.document),viewSource=structuredClone(saved.document),events=0,reportWrites=0,draftWrites=0;
+ live.pending.fields.area='BV';
+ const context={activeReportId:'a',historyReady:true,saveTimer:null,clearTimeout(){},structuredClone,data:()=>live,hasContent:()=>true,window:{VistoriaEditorView:{source:()=>viewSource}},db:{transaction:()=>{
+  const requests=[];let done;
+  const store={get:()=>{const r={result:row};requests.push(r);return r;},put:r=>{row=r;reportWrites++;},delete:()=>{row=null;reportWrites++;}};
+  const draft={get:()=>{const r={result:undefined};requests.push(r);return r;},put:()=>{draftWrites++;}};
+  const tx={objectStore:k=>k==='reports'?store:draft,complete:()=>{while(requests.length)requests.shift().onsuccess();}};
+  return tx;
+ }},transactionDone:async tx=>tx.complete(),$:()=>({}),refreshHistory:async()=>{},savedEvent:()=>events++,updateWeeklyVistoriaReturn(){},maybeReturnFinalizedWeekly(){},reset(){},fill(d){live=d;}};
+ const persist=vm.runInNewContext(code+';persistCurrent',context);
+ await persist();assert.deepEqual(row,saved);assert.equal(reportWrites,0);assert.equal(events,0);assert.equal(draftWrites,1);
+ viewSource=null;live=structuredClone(saved.document);live.records[0].tag='NOVO';await persist();assert.equal(row.document.records[0].tag,'NOVO');assert.equal(reportWrites,1);assert.equal(events,1);
+ viewSource=structuredClone(row.document);live=structuredClone(row.document);row={...row,document:{...row.document,records:[{tag:'OUTRO TÉCNICO'}]}};await persist();assert.equal(row.document.records[0].tag,'OUTRO TÉCNICO');assert.equal(reportWrites,1);assert.equal(events,1);
+ assert.match(file('form-wizard.js'),/if\(!restore&&editing===null&&\$\('tag'\)\.value\.trim\(\)\)weeklyCatalogTag/);
+});

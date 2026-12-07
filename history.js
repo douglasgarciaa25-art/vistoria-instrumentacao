@@ -46,30 +46,39 @@ async function persistCurrent(){
  if(!historyReady||!db)throw Error('Armazenamento indisponível. Baixe uma cópia antes de sair.');
  // Captura o formulário e seu ID juntos, antes de qualquer operação assíncrona.
  const snapshot=structuredClone(data()),savingId=activeReportId;
- if(snapshot.meta.finalizedAt&&(!vistoriaAllPointsClosed(snapshot)||vistoriaHasNewDraft(snapshot))){snapshot.meta.finalizedAt='';$('finalizedAt').value='';}
+ const consultation=window.VistoriaEditorView?.source?.(savingId,snapshot);
+ if(!consultation&&snapshot.meta.finalizedAt&&(!vistoriaAllPointsClosed(snapshot)||vistoriaHasNewDraft(snapshot))){snapshot.meta.finalizedAt='';$('finalizedAt').value='';}
  const task=async()=>{
-  const t=db.transaction(['draft','reports'],'readwrite');
-  t.objectStore('draft').put({...snapshot,reportId:savingId},'current');
-  const deletion=t.objectStore('draft').get('deleted-report:'+savingId);
+  const t=db.transaction(['draft','reports'],'readwrite'),draft=t.objectStore('draft'),store=t.objectStore('reports');
+  let changed=false,viewOnly=false,newer=null,blocked=false;
+  const deletion=draft.get('deleted-report:'+savingId);
   deletion.onsuccess=()=>{
-   if(deletion.result)return;
-   const store=t.objectStore('reports');
-   if(hasContent(snapshot)){
-    const prior=store.get(savingId);
-    prior.onsuccess=()=>{
-     const row=prior.result;
-     // Repeated autosaves must not extend the lifetime of an unchanged local draft.
-     if(row&&snapshot.records.length===0&&JSON.stringify(row.document)===JSON.stringify(snapshot))return;
-     store.put({id:savingId,updated:new Date().toISOString(),document:snapshot});
-    };
-   }else store.delete(savingId);
+   if(deletion.result){blocked=true;return;}
+   const prior=store.get(savingId);
+   prior.onsuccess=()=>{
+    const row=prior.result;
+    // A consultation never republishes reconstructed fields or overwrites a newer local revision.
+    if(row&&(consultation||JSON.stringify(row.document)===JSON.stringify(snapshot))){
+     viewOnly=true;
+     draft.put({...row.document,reportId:savingId},'current');
+     if(consultation&&JSON.stringify(row.document)!==JSON.stringify(consultation))newer=structuredClone(row.document);
+     return;
+    }
+    draft.put({...snapshot,reportId:savingId},'current');
+    if(hasContent(snapshot)){store.put({id:savingId,updated:new Date().toISOString(),document:snapshot});changed=true;}
+    else if(row){store.delete(savingId);changed=true;}
+   };
   };
   await transactionDone(t);
-  if(savingId===activeReportId&&!saveTimer)$('saveState').textContent='Formulário salvo automaticamente neste navegador.';
+  if(blocked)throw Error('Vistoria na lixeira. Restaure antes de editar.');
+  if(newer&&savingId===activeReportId&&!saveTimer&&JSON.stringify(data())===JSON.stringify(snapshot)&&window.VistoriaEditorView?.source?.(savingId,data())){
+   reset();fill(newer);
+  }
+  if(savingId===activeReportId&&!saveTimer)$('saveState').textContent=viewOnly?'Vistoria consultada · nenhuma alteração pendente.':'Formulário salvo automaticamente neste navegador.';
   await refreshHistory();
-  savedEvent();
+  if(changed)savedEvent();
   updateWeeklyVistoriaReturn();
-  maybeReturnFinalizedWeekly(savingId,snapshot);
+  if(!viewOnly)maybeReturnFinalizedWeekly(savingId,snapshot);
  };
  const pending=persistQueue.catch(()=>{}).then(task);
  persistQueue=pending;
