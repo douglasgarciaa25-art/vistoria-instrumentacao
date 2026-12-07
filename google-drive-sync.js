@@ -657,7 +657,7 @@
       const local=await reports();const pending=[],states=new Map();
       for(const item of local){
         const prev=baseline[item.id];
-        if(localOnlyDraft(item,prev)){states.set(item.id,'Rascunho local · sem pontos salvos');continue;}
+        if(localOnlyDraft(item,prev)){states.set(item.id,'Rascunho local · sem pontos salvos · não é falha de envio');continue;}
         if(prev){const changed=await digest(item.document)!==prev.hash;states.set(item.id,changed?(navigator.onLine?'Alteração pendente':'Salva offline'):'Revisão confirmada · '+prev.revision);if(changed)pending.push(item);}
         else if(isTeamReport(item.id))states.set(item.id,'Aguardando confirmação da revisão');
         else if(item.document?.records?.length||item.document?.deletedPoints?.length){states.set(item.id,validate(item)?'Salva no aparelho · aguardando envio':'Registro local precisa de revisão para sincronizar');pending.push(item);}
@@ -1049,6 +1049,11 @@
     const trashFailed=(id,e)=>{trashFailures++;trashPending++;trashDetails.push(id+': '+(e?.message||'Falha na lixeira'));failed(id,e);};
     if(typeof syncRecordFailures!=='undefined')syncRecordFailures.clear();
     try{
+      // Finish the existing local autosave before taking the team snapshot. Never force-close an editor.
+      if(typeof historyReady!=='undefined'&&historyReady&&!historyBusy&&!busy&&typeof persistQueue!=='undefined'){
+        if(saveTimer)await persistCurrent();else await persistQueue;
+      }
+      if(accessToken!==runToken||!validToken())return;
       const {member}=await teamRequest();
       if(accessToken!==runToken)return;
       if(member?.status!=='approved'){rememberWeeklySubject('');queueMember=null;++queueGeneration;$('gdrive-queue')?.replaceChildren();if(typeof clearSharedTrashIndex==='function')clearSharedTrashIndex();setResult('Sincronização indisponível: conta não aprovada.');return;}
@@ -1236,7 +1241,7 @@
           continue;
         }
         const active=typeof activeReportId!=='undefined'&&activeReportId===item.report_id;
-        if(active&&!await activeMatchesSaved(item.report_id,localHash)){teamDeferred++;continue;}
+        if(active&&!await activeMatchesSaved(item.report_id,localHash)){defer(item.report_id,'Editor aberto ou alteração ainda não salva; salve e feche a vistoria para sincronizar.');continue;}
         const d=await reportRequest('GET',item.report_id);
          if(!validate({id:item.report_id,document:d.document}))await repairTeamPacket(item.report_id,d);
          if(!validate({id:item.report_id,document:d.document})||d.revision!==item.revision){teamDeferred++;continue;}
@@ -1720,7 +1725,7 @@
       if(!reportId){line.textContent=label+': '+detail;issues.append(line);continue;}
       const card=document.createElement('div');card.style.cssText='border:1px solid #e4d6b6;border-radius:10px;padding:10px;margin:8px 0;background:#fffbf2;color:#694b16';
       const title=document.createElement('strong');title.textContent=syncReportLabel(reportId);
-      line.textContent='Edição aguardando salvamento ou conferência local. Não é uma falha de rede.';
+      line.textContent='O aplicativo tenta salvar e sincronizar automaticamente. Se continuar aguardando, abra a vistoria indicada. Não é uma falha de rede.';
       const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
       for(const [caption,save] of [['Abrir vistoria',false],['Salvar e sincronizar',true]]){if(save&&activeReportId!==reportId)continue;const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=caption;b.style.cssText='flex:1 1 130px;min-height:44px;margin:0';b.disabled=editorSyncActionBusy||busy||historyBusy||!historyReady;b.onclick=()=>void resolveEditorSync(reportId,save);actions.append(b);}
       card.append(title,line,actions);issues.append(card);

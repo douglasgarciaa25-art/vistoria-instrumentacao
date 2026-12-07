@@ -36,7 +36,7 @@ async function cancelAndReturnWeeklyVistoria(){
 }
 function savedEvent(){if(typeof document.dispatchEvent==='function')document.dispatchEvent(new CustomEvent('vistoria-saved'))}
 const newId=()=>crypto.randomUUID();
-const hasContent=d=>d.records.length||(d.meta.number&&!/^RV-\d{4}-[A-F0-9]+$/i.test(d.meta.number))||d.meta.workOrder||d.pending?.fields?.pointWorkOrder||d.meta.objective||d.meta.conclusion||d.pending?.fields?.tag||d.pending?.fields?.problem||d.pending?.photos?.length;
+const hasContent=d=>d.records.length||(d.meta.number&&!/^RV-\d{4}-[A-F0-9]+$/i.test(d.meta.number))||d.meta.workOrder||d.pending?.fields?.pointWorkOrder||d.meta.objective||d.meta.conclusion||d.pending?.fields?.tag||d.pending?.fields?.problem||d.pending?.photos?.length||d.deletedPoints?.length||['equipment','impact','action','owner','deadline','checklistData','analysisHistory','analysisDraft','completionWork','completionBy','completionDate'].some(k=>String(d.pending?.fields?.[k]??'').trim())||['revision','revisionNote','approver','approvalDate','homologator','homologDate','folderLabels','finalizedAt','reopenedAt'].some(k=>String(d.meta?.[k]??'').trim());
 function transactionDone(t){return new Promise((resolve,reject)=>{t.oncomplete=resolve;t.onerror=()=>reject(t.error||Error('Falha de armazenamento'));t.onabort=()=>reject(t.error||Error('Gravação cancelada'))})}
 function requestResult(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
 /* Gravações sequenciais: uma conclusão atrasada nunca sobrescreve a edição seguinte. */
@@ -53,8 +53,16 @@ async function persistCurrent(){
   const deletion=t.objectStore('draft').get('deleted-report:'+savingId);
   deletion.onsuccess=()=>{
    if(deletion.result)return;
-   if(hasContent(snapshot))t.objectStore('reports').put({id:savingId,updated:new Date().toISOString(),document:snapshot});
-   else t.objectStore('reports').delete(savingId);
+   const store=t.objectStore('reports');
+   if(hasContent(snapshot)){
+    const prior=store.get(savingId);
+    prior.onsuccess=()=>{
+     const row=prior.result;
+     // Repeated autosaves must not extend the lifetime of an unchanged local draft.
+     if(row&&snapshot.records.length===0&&JSON.stringify(row.document)===JSON.stringify(snapshot))return;
+     store.put({id:savingId,updated:new Date().toISOString(),document:snapshot});
+    };
+   }else store.delete(savingId);
   };
   await transactionDone(t);
   if(savingId===activeReportId&&!saveTimer)$('saveState').textContent='Formulário salvo automaticamente neste navegador.';
@@ -436,7 +444,7 @@ function vistoriaLocalDraft(row){
 const VISTORIA_DRAFT_TTL=24*60*60*1000;
 function vistoriaDraftExpired(row,now,protectedIds,activeId){
  const stamp=Date.parse(row?.updated||'');
- return !!row?.id&&row.id!==activeId&&!protectedIds.has(row.id)&&vistoriaLocalDraft(row)&&Number.isFinite(stamp)&&stamp<=now-VISTORIA_DRAFT_TTL;
+ return !!row?.id&&row.id!==activeId&&!protectedIds.has(row.id)&&vistoriaLocalDraft(row)&&!row.document.meta?.finalizedAt&&row.document.pending?.editing==null&&Number.isFinite(stamp)&&stamp<=now-VISTORIA_DRAFT_TTL;
 }
 let draftCleanupRunning=false;
 async function expireLocalDrafts({startup=false}={}){
@@ -445,25 +453,33 @@ async function expireLocalDrafts({startup=false}={}){
  try{
   if(!startup)await persistQueue.catch(()=>{});
   const protectedIds=new Set(JSON.parse(localStorage.getItem('vistoria-team-known-ids')||'[]'));
-  for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key?.startsWith('vistoria-team-baseline:'))for(const id of Object.keys(JSON.parse(localStorage.getItem(key)||'{}')))protectedIds.add(id);}
+  // Any evidence of a previous cloud upload or local copy is a veto, even offline.
+  for(let i=0;i<localStorage.length;i++){
+   const key=localStorage.key(i);
+   if(key?.startsWith('vistoria-team-baseline:')||key?.startsWith('vistoria-google-drive:syncMap:')||key==='vistoria-google-drive:syncMap'){
+    for(const id of Object.keys(JSON.parse(localStorage.getItem(key)||'{}')))protectedIds.add(id);
+   }else if(key==='vistoria-team-local-copy-ids'){
+    for(const id of JSON.parse(localStorage.getItem(key)||'[]'))protectedIds.add(id);
+   }else if(key?.startsWith('vistoria-upload:'))protectedIds.add(key.split(':').at(-1));
+  }
   for(const job of await window.VistoriaBackground.list())protectedIds.add(job.id);
   if((!startup&&(historyBusy||busy||saveTimer))||window.VistoriaGoogleDrive?.isSyncBusy?.())return 0;
   const now=Date.now(),tx=db.transaction(['reports','draft','trash'],'readwrite'),done=transactionDone(tx),store=tx.objectStore('reports'),draft=tx.objectStore('draft'),trash=tx.objectStore('trash');
-  let count=0;const request=store.getAll(),current=draft.get('current');
-  request.onsuccess=()=>{
-   const currentId=current.result?.reportId;
+  let count=0;const request=store.getAll(),current=draft.get('current'),keys=draft.getAllKeys(),trashed=trash.getAllKeys();
+  // All requests run inside the same transaction; never replace a previous trash copy.
+  trashed.onsuccess=()=>{
+   const currentId=current.result?.reportId,trashIds=new Set(trashed.result||[]);
+   const protectedKeys=(keys.result||[]).filter(k=>typeof k==='string'&&/^(?:team-sync-base:|team-conflict:|team-trash-archive:|deleted-report:)/.test(k));
    for(const row of request.result||[]){
-    if(!vistoriaDraftExpired(row,now,protectedIds,startup?null:activeReportId)||(!startup&&row.id===currentId))continue;
-    if(window.VistoriaTeamTrash.known(row.id)||window.VistoriaGoogleDrive?.isSyncBusy?.())continue;
+    // Keep the active/current draft even on startup: another tab may be editing it.
+    if(!vistoriaDraftExpired(row,now,protectedIds,activeReportId)||row.id===currentId||trashIds.has(row.id))continue;
+    if(protectedKeys.some(k=>k.endsWith(':'+row.id)||k.includes(':'+row.id+':')))continue;
+    if((!startup&&(historyBusy||busy||saveTimer))||window.VistoriaTeamTrash.known(row.id)||window.VistoriaGoogleDrive?.isSyncBusy?.())continue;
     trash.put({...row,deletedAt:new Date(now).toISOString(),draftExpired:true});
     store.delete(row.id);draft.put(true,'deleted-report:'+row.id);
-    if(startup&&row.id===currentId)draft.delete('current');
     count++;
    }
   };
-  // Queue get('current') first: both results must be available before touching the current draft.
-  // The requests execute in order; defer the loop to the final request event.
-  const scan=request.onsuccess;request.onsuccess=null;current.onsuccess=scan;
   await done;
   if(count&&!startup){await refreshHistory();if(window.refreshTrash)await window.refreshTrash();savedEvent();notify(count+' rascunho(s) com mais de 24 horas movido(s) para a lixeira local.');}
   return count;

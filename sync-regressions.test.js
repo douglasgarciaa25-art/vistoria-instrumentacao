@@ -820,6 +820,13 @@ test('limpeza após 24h atinge somente rascunho local abandonado e preserva regi
  assert.equal(expired({...row,updated:'invalid'},now,none,null),false);
  assert.equal(expired({...row,document:{records:[{}]}},now,none,null),false);
  assert.equal(expired({...row,document:{records:[],deletedPoints:[{}]}},now,none,null),false);
+ assert.equal(expired({...row,document:{records:[],meta:{finalizedAt:'2026-12-03'}}},now,none,null),false);
+ assert.equal(expired({...row,document:{records:[],pending:{editing:0}}},now,none,null),false);
+ assert.equal(expired({...row,document:{records:[],pending:{fields:{problem:'observação'},photos:[{src:'foto'}]}}},now,none,null),true);
+ assert.match(src,/row.id===currentId\|\|trashIds.has\(row.id\)/);
+ assert.match(src,/vistoria-google-drive:syncMap:/);
+ assert.match(src,/team-sync-base:\|team-conflict:/);
+ assert.match(src,/JSON.stringify\(row.document\)===JSON.stringify\(snapshot\)\)return/);
  assert.match(src,/trash.put\(\{\.\.\.row,deletedAt:new Date\(now\).toISOString\(\),draftExpired:true\}\)/);
  assert.match(src,/window.VistoriaBackground.list\(\)/);
  assert.match(src,/await expireLocalDrafts\(\{startup:true\}\)/);
@@ -856,3 +863,11 @@ test('diagnóstico alterado não fica preso no intervalo de 30 segundos e envios
  await publish(member,{...counts,pending:0});assert.deepEqual(sent,[1,0]);
  context.queueMember={google_subject:'b'};await publish(member,counts);assert.deepEqual(sent,[1,0]);
 });
+
+ test('sincronização inteligente conclui autosave antes de consultar a equipe, sem remover guarda',()=>{
+ const src=file('google-drive-sync.js'),start=src.indexOf('  async function syncTeam('),end=src.indexOf('const {member}=await teamRequest();',start),block=src.slice(start,end);
+ assert.match(block,/if\(saveTimer\)await persistCurrent\(\);else await persistQueue/);
+ assert.match(src,/if\(saveTimer\|\|historyBusy\|\|busy\|\|!historyReady\)return false/);
+ assert.match(src,/if\(active&&!await activeMatchesSaved\(item.report_id,localHash\)\)\{defer/);
+ assert.match(src,/não é falha de envio/);
+ });
