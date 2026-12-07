@@ -1,9 +1,9 @@
 -- Weekly notifications are recorded only on a confirmed forward transition.
 ALTER TABLE public.vistoria_leader_notices DROP CONSTRAINT vistoria_leader_notices_kind_check,
- ADD CONSTRAINT vistoria_leader_notices_kind_check CHECK (kind IN ('leader_daily','leader_critical','weekly_ready')),
+ ADD CONSTRAINT vistoria_leader_notices_kind_check CHECK (kind IN ('leader_daily','leader_critical','weekly_ready','weekly_pending')),
  DROP CONSTRAINT vistoria_leader_notices_unit_check,
  ADD CONSTRAINT vistoria_leader_notices_unit_check CHECK (
- (kind IN ('leader_daily','weekly_ready') AND unit IN ('BV','DW')) OR
+ (kind IN ('leader_daily','weekly_ready','weekly_pending') AND unit IN ('BV','DW')) OR
  (kind='leader_critical' AND char_length(unit) BETWEEN 1 AND 160 AND unit !~ '[[:cntrl:]<>]'));
 CREATE OR REPLACE FUNCTION public.vistoria_enqueue_weekly_ready_notice()
 RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
