@@ -1331,6 +1331,25 @@
             }
           }catch{}
         }
+        // Uma cópia local sem baseline pode ser uma revisão antiga intacta.
+        // Só reconstruir a base por igualdade integral com uma revisão autenticada.
+        if(row&&!previous&&receiveOnly!==true&&await activeMatchesSaved(item.report_id,localHash)){
+          try{
+            const audit=await reportRequest('GET',item.report_id,null,true);
+            const revisions=[...new Set((audit.history||[]).filter(e=>e.available&&Number.isSafeInteger(e.revision)&&e.revision>0&&e.revision<item.revision).map(e=>e.revision))].sort((a,b)=>b-a).slice(0,12);
+            for(const revision of revisions){
+              if(accessToken!==runToken||!validToken()||queueMember?.google_subject!==member.google_subject)break;
+              let packet;try{packet=await reportRequest('GET',item.report_id,null,false,false,revision);}catch(e){if(e?.status===404)continue;throw e;}
+              if(packet.revision!==revision||!packet.document||!await confirmedTeamBase(packet.document,localHash))continue;
+              const latestLocal=await idbReq(db.transaction('reports').objectStore('reports').get(item.report_id));
+              if(!latestLocal||await digest(latestLocal.document)!==localHash||!await activeMatchesSaved(item.report_id,localHash)||accessToken!==runToken||!validToken()||queueMember?.google_subject!==member.google_subject)break;
+              previous={revision,hash:localHash};
+              baseline[item.report_id]=previous;localStorage.setItem(key,JSON.stringify(baseline));
+              await rememberTeamSnapshot(member.google_subject,item.report_id,revision,latestLocal.document);
+              teamRecovered++;break;
+            }
+          }catch{}
+        }
         if(row&&!previous){
           const received=await reportRequest('GET',item.report_id);
            if(!validate({id:item.report_id,document:received.document}))await repairTeamPacket(item.report_id,received);
