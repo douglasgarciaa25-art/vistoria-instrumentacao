@@ -953,3 +953,20 @@ test('consultar uma vistoria não altera a revisão nem dispara evento de envio'
  viewSource=structuredClone(row.document);live=structuredClone(row.document);row={...row,document:{...row.document,records:[{tag:'OUTRO TÉCNICO'}]}};await persist();assert.equal(row.document.records[0].tag,'OUTRO TÉCNICO');assert.equal(reportWrites,1);assert.equal(events,1);
  assert.match(file('form-wizard.js'),/if\(!restore&&editing===null&&\$\('tag'\)\.value\.trim\(\)\)weeklyCatalogTag/);
 });
+
+test('selecionar ponto salvo para olhar não cria alteração; recuperação legada exige todos os valores',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const code=src.slice(src.indexOf('  function sameEditorDocument('),src.indexOf('  // Renovação atômica:'));
+ const stored={meta:{workOrder:'40538289'},records:[{tag:'CF14B',area:'BV',status:'Pendente',photos:[{src:'data:image/x',caption:'antes'}]}],pending:{editing:null,fields:{tag:'',area:'',status:'Pendente'},photos:[]}};
+ let live=structuredClone(stored),row={id:'a',document:stored};
+ const ctx={activeReportId:'a',historyReady:true,busy:0,historyBusy:false,saveTimer:null,editing:null,historyItems:[row],structuredClone,data:()=>live,digest:async d=>JSON.stringify(d),db:{transaction:()=>({objectStore:()=>({get:()=>row})})},idbReq:async x=>x};
+ const f=vm.runInNewContext(code+';({beginPointConsultation,finishPointConsultation,activeMatchesSaved,unchangedPointConsultation,consultationSource})',ctx);
+ const ticket=f.beginPointConsultation();
+ const point=stored.records[0];live.pending={editing:0,fields:{tag:point.tag,area:point.area,status:point.status},photos:structuredClone(point.photos)};ctx.editing=0;
+ assert.equal(f.finishPointConsultation(ticket,0),true);assert.equal(await f.activeMatchesSaved('a',JSON.stringify(stored)),true);
+ assert.equal(f.unchangedPointConsultation(live,stored),true);
+ live.pending.fields.status='Corrigido';assert.equal(f.unchangedPointConsultation(live,stored),false);assert.equal(await f.activeMatchesSaved('a',JSON.stringify(stored)),false);
+ live.pending.fields.status='Pendente';live.pending.photos[0].caption='alterada';assert.equal(f.unchangedPointConsultation(live,stored),false);
+ live.pending.photos=structuredClone(point.photos);live.meta.workOrder='OUTRA';assert.equal(f.unchangedPointConsultation(live,stored),false);
+ assert.match(file('edit-saved.js'),/if\(!window\.VistoriaEditorView\?\.finishPoint/);
+});

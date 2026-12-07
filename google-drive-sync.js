@@ -689,6 +689,34 @@
     if(!editorProjection||editorProjection.id!==id||JSON.stringify(live)!==editorProjection.rendered)return null;
     return JSON.parse(editorProjection.source);
   }
+  // Selecting an existing point changes only the editor's working copy.
+  // Require a proven source before treating selection as consultation.
+  function beginPointConsultation(){
+    if(!historyReady||busy||saveTimer||!activeReportId)return null;
+    const live=structuredClone(data()),id=activeReportId;
+    const source=consultationSource(id,live)||((typeof historyItems!=='undefined')?historyItems.find(r=>r.id===id)?.document:null);
+    if(!source||(!consultationSource(id,live)&&!sameEditorDocument(live,source)))return null;
+    return {id,source:structuredClone(source),before:live};
+  }
+  function finishPointConsultation(ticket,index){
+    if(!ticket||activeReportId!==ticket.id||saveTimer||busy||editing!==index)return false;
+    const live=data(),strip=d=>{const copy={...d};delete copy.pending;return copy;};
+    if(!sameEditorDocument(strip(ticket.before),strip(live)))return false;
+    rememberEditorProjection(ticket.id,ticket.source,live);
+    return true;
+  }
+  // Recover a legacy consultation that was opened before this version.
+  // The working point must exactly equal the existing saved point; no actual
+  // field, photo, metadata, or record changes can be classified as consultation.
+  function unchangedPointConsultation(live,stored){
+    const pending=live?.pending,index=pending?.editing;
+    if(!Number.isInteger(index)||index<0||!Array.isArray(stored?.records)||!stored.records[index])return false;
+    const point=stored.records[index],fields=pending.fields;
+    if(!fields||typeof fields!=='object'||!Array.isArray(pending.photos)||!sameEditorDocument(pending.photos,point.photos||[]))return false;
+    if(!Object.keys(fields).length||Object.keys(fields).some(key=>String(fields[key]??'')!==String(point[key]??'')))return false;
+    const strip=d=>{const copy={...d};delete copy.pending;return copy;};
+    return sameEditorDocument(strip(live),strip(stored));
+  }
   function editorMatchesStoredDocument(id,live,stored){
     if(sameEditorDocument(live,stored))return true;
     return !!editorProjection&&editorProjection.id===id&&
@@ -706,7 +734,13 @@
     if(!unchanged()||typeof db==='undefined'||!db||typeof idbReq!=='function')return false;
     const row=await idbReq(db.transaction('reports').objectStore('reports').get(id));
     if(!row||await digest(row.document)!==savedHash)return false;
-    return unchanged()&&(typeof editorMatchesStoredDocument==='function'?editorMatchesStoredDocument(id,live,row.document):sameEditorDocument(live,row.document));
+    if(!unchanged())return false;
+    if(typeof editorMatchesStoredDocument==='function'&&editorMatchesStoredDocument(id,live,row.document))return true;
+    if(typeof unchangedPointConsultation==='function'&&unchangedPointConsultation(live,row.document)){
+      rememberEditorProjection(id,row.document,live);
+      return true;
+    }
+    return typeof sameEditorDocument==='function'&&sameEditorDocument(live,row.document);
   }
   // Renovação atômica: uma única linha por ID; o rascunho atual acompanha a revisão.
   // Sem base comprovada, guarda o original na área de conflitos, não em outra vistoria.
@@ -1651,7 +1685,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v250';
+  const SYNC_DIAGNOSTIC_VERSION='v251';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
@@ -2995,6 +3029,6 @@
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupNotificationCenter,{once:true});else setupNotificationCenter();
   document.addEventListener('vistoria-dirty',()=>{editorProjection=null;});
-  window.VistoriaEditorView={remember:rememberEditorProjection,source:consultationSource};
+  window.VistoriaEditorView={remember:rememberEditorProjection,source:consultationSource,beginPoint:beginPointConsultation,finishPoint:finishPointConsultation};
   window.VistoriaGoogleDrive={teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();

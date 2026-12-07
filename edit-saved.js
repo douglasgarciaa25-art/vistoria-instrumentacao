@@ -76,11 +76,12 @@
  }
  function openPoint(i){
   if(!records[i])return false;
+  const ticket=window.VistoriaEditorView?.beginPoint?.();
   if(editing!==i)$('entries').onclick({target:{dataset:{edit:String(i)}}});
   refreshPicker();
   if(editing!==i)return false;
   select.dispatchEvent(new CustomEvent('vistoria-saved-point-opened',{bubbles:true}));
-  save();return true;
+  if(!window.VistoriaEditorView?.finishPoint?.(ticket,i))save();return true;
  }
  search.addEventListener('focus',()=>{if(!menuOpen)setMenu(true);});
  search.addEventListener('click',()=>{if(!menuOpen)setMenu(true);});

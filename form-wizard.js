@@ -951,11 +951,15 @@
   switchInspectionMode(typeField.value==='Rotina',{restore:true});revealFilledOptions();setStep(0);
  });
  document.getElementById('entries')?.addEventListener('click',event=>{
-  if(event.target.closest('[data-edit],[data-duplicate-item]')){
+  const action=event.target.closest('[data-edit],[data-duplicate-item]');
+  if(action){
+   const index=action.dataset.edit===undefined?null:Number(action.dataset.edit);
+   const ticket=index===null?null:window.VistoriaEditorView?.beginPoint?.();
    queueMicrotask(()=>{
     switchInspectionMode(typeField.value==='Rotina',{restore:true});expanded.fill(false);
     revealFilledOptions();
     setStep(0);
+    if(ticket)window.VistoriaEditorView?.finishPoint?.(ticket,index);
    });
   }
  },true);
