@@ -911,3 +911,24 @@ test('diagnóstico alterado não fica preso no intervalo de 30 segundos e envios
  context.queueMember.google_subject='other';retry(team,'t');assert.equal(retries.length,5);
  context.navigator.onLine=false;retry(team,'t');assert.equal(retries.length,5);
  });
+
+ test('projeção de rotina não é edição quando origem e formulário são comprovadamente os mesmos',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  function sameEditorDocument('),src.indexOf('  // Renovação atômica:'));
+ const context={activeReportId:'a',saveTimer:null,historyBusy:false,busy:0,historyReady:true};
+ let source={meta:{workOrder:'40538289'},records:[{tag:'CF14B'}],pending:{fields:{area:''}}};
+ let rendered=JSON.parse(JSON.stringify(source));rendered.pending.fields.area='BV';
+ let live=rendered,row={id:'a',document:source};
+ Object.assign(context,{data:()=>live,digest:async d=>JSON.stringify(d),db:{transaction:()=>({objectStore:()=>({get:()=>row})})},idbReq:async x=>x});
+ const f=vm.runInNewContext(block+';({rememberEditorProjection,activeMatchesSaved,editorMatchesStoredDocument})',context);
+ const hash=JSON.stringify(source);
+ assert.equal(await f.activeMatchesSaved('a',hash),false);
+ f.rememberEditorProjection('a',source,rendered);
+ assert.equal(await f.activeMatchesSaved('a',hash),true);
+ assert.equal(f.editorMatchesStoredDocument('b',live,source),false);
+ live=JSON.parse(JSON.stringify(rendered));live.records[0].tag='OUTRO';assert.equal(await f.activeMatchesSaved('a',hash),false);
+ live=rendered;row={id:'a',document:{...source,meta:{workOrder:'OUTRA'}}};assert.equal(await f.activeMatchesSaved('a',hash),false);
+ row={id:'a',document:source};context.saveTimer=1;assert.equal(await f.activeMatchesSaved('a',hash),false);
+ assert.match(file('form-wizard.js'),/rememberEditorProjection\?\.\(activeReportId,source,data\(\)\)/);
+ assert.match(src,/vistoria-dirty',\(\)=>\{editorProjection=null;\}/);
+ });

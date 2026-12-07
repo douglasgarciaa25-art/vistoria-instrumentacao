@@ -679,6 +679,18 @@
     const canonical=v=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':JSON.stringify(v);
     return canonical(a)===canonical(b);
   }
+  // A rotina can derive presentation fields on fill. Trust that projection only
+  // for the same ID, exact source revision and unchanged rendered snapshot.
+  let editorProjection=null;
+  function rememberEditorProjection(id,source,rendered){
+    editorProjection=id?{id,source:JSON.stringify(source),rendered:JSON.stringify(rendered)}:null;
+  }
+  function editorMatchesStoredDocument(id,live,stored){
+    if(sameEditorDocument(live,stored))return true;
+    return !!editorProjection&&editorProjection.id===id&&
+      sameEditorDocument(JSON.parse(editorProjection.source),stored)&&
+      JSON.stringify(live)===editorProjection.rendered;
+  }
   async function activeMatchesSaved(id,savedHash) {
     if(typeof activeReportId==='undefined'||activeReportId!==id)return true;
     if(saveTimer||historyBusy||busy||!historyReady)return false;
@@ -690,7 +702,7 @@
     if(!unchanged()||typeof db==='undefined'||!db||typeof idbReq!=='function')return false;
     const row=await idbReq(db.transaction('reports').objectStore('reports').get(id));
     if(!row||await digest(row.document)!==savedHash)return false;
-    return unchanged()&&sameEditorDocument(live,row.document);
+    return unchanged()&&(typeof editorMatchesStoredDocument==='function'?editorMatchesStoredDocument(id,live,row.document):sameEditorDocument(live,row.document));
   }
   // Renovação atômica: uma única linha por ID; o rascunho atual acompanha a revisão.
   // Sem base comprovada, guarda o original na área de conflitos, não em outra vistoria.
@@ -701,7 +713,7 @@
     if(typeof persistQueue!=='undefined')await persistQueue.catch(()=>{});
     if(activeAtStart&&!await activeMatchesSaved(id,original?await digest(original.document):null))return false;
     const sessionOK=()=>queueMember?.google_subject===account&&validToken()&&accessToken===token;
-    const editorOK=()=>activeReportId!==id||(!saveTimer&&!historyBusy&&!busy&&historyReady&&expected!==null&&sameEditorDocument(data(),original.document));
+    const editorOK=()=>activeReportId!==id||(!saveTimer&&!historyBusy&&!busy&&historyReady&&expected!==null&&(typeof editorMatchesStoredDocument==='function'?editorMatchesStoredDocument(id,data(),original.document):sameEditorDocument(data(),original.document)));
     if(!sessionOK()||!editorOK())return false;
     const tx=db.transaction(['reports','draft','trash'],'readwrite'),done=txDone(tx),store=tx.objectStore('reports'),draft=tx.objectStore('draft'),trash=tx.objectStore('trash');
     let changed=false;
@@ -1635,7 +1647,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v248';
+  const SYNC_DIAGNOSTIC_VERSION='v249';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
@@ -2978,5 +2990,6 @@
     setInterval(()=>{if(!document.hidden){void refresh();if(dialog.open){paint();void refreshSmartCurrent();void refreshProfileCurrent();void refreshProfileOps();}}},45000);account();void refresh(true);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupNotificationCenter,{once:true});else setupNotificationCenter();
-  window.VistoriaGoogleDrive={teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
+  document.addEventListener('vistoria-dirty',()=>{editorProjection=null;});
+  window.VistoriaGoogleDrive={rememberEditorProjection,teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();
