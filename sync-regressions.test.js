@@ -418,7 +418,7 @@ test('salvamentos consecutivos são agrupados e nenhum envio é perdido durante 
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
  const code=src.slice(src.indexOf('  let teamRunning=false;'),src.indexOf('  function setTeamSyncStatus('));
  const timers=new Map();let next=0,called=0;
- const context=vm.createContext({navigator:{onLine:true},validToken:()=>true,
+ const context=vm.createContext({navigator:{onLine:true},validToken:()=>true,fullSyncRunning:false,
   setTimeout:(cb,delay)=>{const id=++next;timers.set(id,{cb,delay});return id;},
   clearTimeout:id=>timers.delete(id),syncTeam:async()=>{called++;}});
  vm.runInContext(code,context);
@@ -597,13 +597,13 @@ test('alerta de sincronização exige 3 falhas distintas confirmadas ao longo de
  clock+=30000;gate.record();assert.equal(gate.status().alert,true);
  assert.match(src,/verified\|\|!diagnosis.alert/);
  assert.match(src,/frontFailureGate.status\(\).notice/);
- assert.match(src,/if\(!await waitIdle\(\)\|\|historyBusy\|\|busy\|\|!historyReady\)return/);
+ assert.match(src,/if\(!await waitIdle\(\)\|\|historyBusy\|\|busy\|\|!historyReady\)\{frontWaitReason=frontBlocker\(\).*?return;/);
 });
 test('verificações completas são espaçadas e offline, sem sessão ou em operação não contam como falha',async()=>{
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
  const block=src.slice(src.indexOf('  async function checkFrontSync('),src.indexOf('  function createTeamSyncSummary('));
  let clock=0,failures=0,runs=0;
- const context={appUpdatePriority:false,Date:{now:()=>clock},document:{visibilityState:'visible'},navigator:{onLine:false},frontCheckRunning:false,fullSyncRunning:false,frontPermissionBusy:false,historyBusy:false,busy:false,historyReady:true,connecting:false,lastFrontCheck:null,FRONT_RETRY_MS:30000,frontVisit:0,fullSyncState:'pending',fullSyncAt:0,sessionGeneration:1,validToken:()=>false,sessionWanted:()=>false,sessionNeedsConsent:false,sessionCheck:null,frontFailureGate:{status:()=>({notice:false}),reset(){}},noteFrontFailure:()=>failures++,paintFrontSyncAlert(){},synchronizeEverything:async()=>runs++};
+ const context={appUpdatePriority:false,frontWaitReason:'',frontBlocker:()=> 'Operação local em andamento',Date:{now:()=>clock},document:{visibilityState:'visible'},navigator:{onLine:false},frontCheckRunning:false,fullSyncRunning:false,frontPermissionBusy:false,historyBusy:false,busy:false,historyReady:true,connecting:false,lastFrontCheck:null,FRONT_RETRY_MS:30000,frontVisit:0,fullSyncState:'pending',fullSyncAt:0,sessionGeneration:1,validToken:()=>false,sessionWanted:()=>false,sessionNeedsConsent:false,sessionCheck:null,frontFailureGate:{status:()=>({notice:false}),reset(){}},noteFrontFailure:()=>failures++,paintFrontSyncAlert(){},synchronizeEverything:async()=>runs++};
  vm.createContext(context);vm.runInContext(block,context);
  await context.checkFrontSync();await context.checkFrontSync();assert.equal(failures,0);
  clock=30000;context.busy=true;await context.checkFrontSync();assert.equal(failures,0);
@@ -1044,4 +1044,17 @@ test('v256: lixeira legada ausente equivale somente a lista vazia sem perder pon
  live=structuredClone(rendered);assert.equal(await f.activeMatchesSaved('a',hash),false);
  row={document:stored};ctx.saveTimer=1;assert.equal(await f.activeMatchesSaved('a',hash),false);
  assert.equal(Object.hasOwn(stored,'deletedPoints'),false);
+});
+
+test('base ausente só é reconstruída após conferir a revisão histórica e o conteúdo local',()=>{
+ const src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('// Uma cópia local sem baseline'),src.indexOf('// Sem base, não inferir'));
+ assert.match(block,/audit\.history/);
+ assert.match(block,/e\.available/);
+ assert.match(block,/packet\.revision!==revision/);
+ assert.match(block,/confirmedTeamBase\(packet\.document,localHash\)/);
+ assert.match(block,/digest\(latestLocal\.document\)!==localHash/);
+ assert.match(block,/accessToken!==runToken/);
+ assert.match(block,/previous=\{revision,hash:localHash\}/);
+ assert.match(block,/rememberTeamSnapshot/);
 });
