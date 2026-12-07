@@ -1,4 +1,5 @@
 import {normalizeProfile,inProfileScope,canReceiveProfileNotice} from './professional-profile-core.mjs';
+import {absenceOn,ABSENCE_TYPES,readAvailability} from './team-availability-core.mjs';
 import {teamDb} from './team-auth.mjs';
 import {admDateTime,admWorkday} from './vistoria-push-server.mjs';
 import {collectWeeklyIncidents} from './smart-weekly-source.mjs';
@@ -36,7 +37,7 @@ export async function currentSmartHours(subject,{db=teamDb,now=new Date(),workda
 }
 
 const normalized=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
-export function profileWeeklyItems(member,profile,groups,bindings,members,week,day){
+export function profileWeeklyItems(member,profile,groups,bindings,members,week,day,availability=[]){
  const result=[];
  if(!C.validDate(day)||C.monday(day)!==week||!Array.isArray(groups)||!Array.isArray(bindings)||!Array.isArray(members))return result;
  const p=normalizeProfile(profile);
@@ -47,9 +48,10 @@ export function profileWeeklyItems(member,profile,groups,bindings,members,week,d
    if(!date||date>day||!os||!tag||normalized(row.executed)!=='nao'||g.items.filter(x=>String(x.os||'').trim()===os&&String(x.tag||'').trim()===tag&&x.day===row.day).length!==1)continue;
    const named=normalized(row.responsible_technician),owners=named?members.filter(x=>x.status==='approved'&&normalized(x.technician_name)===named):[];
    const owner=owners.length===1?owners[0]:null;
-   if(p.job==='technician'&&!inProfileScope(p,g.unit))continue;
+   const absence=owner&&absenceOn(availability,owner.google_subject,date);
+   if(p.job==='technician'&&(absence||!inProfileScope(p,g.unit)))continue;
    if(!canReceiveProfileNotice(member,p,{kind:'not_executed',area:g.unit,subject:owner?.google_subject}))continue;
-   result.push({kind:'not_executed',unit:g.unit,os,tag,week,day:row.day,planned:true,detail:'OS marcada como não executada na programação; confira a justificativa. Não é uma atribuição de culpa.'});
+   result.push({kind:'not_executed',unit:g.unit,os,tag,week,day:row.day,planned:true,detail:absence?'Responsável em '+ABSENCE_TYPES[absence.kind].toLowerCase()+' na data da OS; verificar remanejamento, sem cobrança pessoal.':'OS marcada como não executada na programação; confira a justificativa. Não é uma atribuição de culpa.'});
   }
  }
  return result;
@@ -94,7 +96,8 @@ export async function currentProfileOperations(subject,{db=teamDb,now=new Date()
   if(ref?.original_payload?.source_id===SOURCE&&Number.isFinite(age)&&age>=0&&age<=90*60000&&Array.isArray(ref.original_payload.groups)&&Array.isArray(bindings)){
    const [again,b2]=await Promise.all([db(REF),db(BIND)]);
    if(JSON.stringify(ref)===JSON.stringify(again?.[0])&&JSON.stringify(bindings)===JSON.stringify(b2)){
-    weekly_available=true;items.push(...profileWeeklyItems(initial,profile,ref.original_payload.groups,bindings,members,week,date));
+    const availability=await readAvailability(db,week,date);
+    weekly_available=true;items.push(...profileWeeklyItems(initial,profile,ref.original_payload.groups,bindings,members,week,date,availability));
    }
   }
  }catch{}

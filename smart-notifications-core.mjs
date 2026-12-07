@@ -1,6 +1,7 @@
+import {absenceOn,localDay} from './team-availability-core.mjs';
 // Pure evaluation engine. Trusted server adapters must verify incidents, source coverage, workday, scope and identity; never accept these flags from clients. Atomic outbox uniqueness is required before delivery.
 export function evaluateSmartNotices(input){
- const {now,workday,source,incidents=[],members=[],previous=[]}=input||{};
+ const {now,workday,source,incidents=[],members=[],previous=[],availability=[]}=input||{};
  const time=Date.parse(now);
  if(!Number.isFinite(time)||typeof workday!=="boolean")return [];
  const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(time)).map(x=>[x.type,x.value]));
@@ -24,6 +25,7 @@ export function evaluateSmartNotices(input){
  for(const i of incidents){
   if(!i||!Object.hasOwn(rules,i.kind))continue;
   const r=rules[i.kind];
+  if(['missing_inspection','due_inspection','missing_justification','missing_evidence'].includes(i.kind)&&absenceOn(availability,i.ownerSubject,i.day||localDay(new Date(time))))continue;
   if(!valid(i.id)||!valid(i.area)||i.state!=="open"||i.verified!==true)continue;
   if(r.coverage&&!fresh)continue;
   const first=Date.parse(i.firstSeenAt),age=(time-first)/60000;

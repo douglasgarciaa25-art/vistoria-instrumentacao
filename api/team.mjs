@@ -1,4 +1,5 @@
 import {normalizeProfile} from '../professional-profile-core.mjs';
+import {availabilityAction} from '../team-availability-server.mjs';
 import {googleIdentity,memberFor,teamDb} from '../team-auth.mjs';
 export function summarizeSyncDevices(devices,now=Date.now(),includeCounts=false){
  const times=devices.map(d=>Date.parse(d.checked_at)).filter(Number.isFinite);
@@ -31,6 +32,9 @@ export default async function handler(req,res){
   if(claim==='claimed')member=await memberFor(identity);
  }
  return reply(200,{member});
+ }
+ if(req.method==='POST'&&req.body?.action==='availability'){
+  const result=await availabilityAction(req.body,member,teamDb);return reply(result.status,result.error?{error:result.error}:result.data);
  }
  if(req.method==='POST'&&req.body?.action==='sync-health'){
   if(member?.status!=='approved')return reply(403,{error:'Acesso à equipe não aprovado.'});
