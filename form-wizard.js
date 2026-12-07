@@ -56,7 +56,7 @@
   const equipment=$('equipment'),label=equipment.closest('label');
   const box=document.createElement('div');box.className='corrective-equipment-picker';
   box.innerHTML='<label>Grandeza / família<select id="correctiveGroup"></select></label><label>Tipo de instrumento / equipamento<select id="correctiveProfile"></select></label><p class="muted">Selecione o tipo ou use a descrição manual para informar modelo e detalhes específicos.</p>';
-  label.before(box);group.set(box,{step:0,optional:false});
+  label.before(box);group.set(box,{step:0,optional:false});group.set(label,{step:0,optional:false});
   const family=box.querySelector('#correctiveGroup'),profile=box.querySelector('#correctiveProfile');
   family.append(new Option('Selecionar grandeza',''),...routineGroups.map(row=>new Option(row[0],row[0])));
   const manual='__manual__';
@@ -88,14 +88,14 @@
   equipment.addEventListener('input',()=>{if(!routine&&label.dataset.manual==='true'){correctiveEquipmentLast=equipment.value.trim();profile.value=manual;}});
   form.querySelector('.tag-fill')?.addEventListener('click',()=>sync());
   $('tag').addEventListener('change',()=>sync());
-  correctiveEquipmentUI={box,sync};
+  correctiveEquipmentUI={box,sync,label};
   sync();
  }
  function showCorrectiveEquipment(){
   if(!correctiveEquipmentUI)return;
   correctiveEquipmentUI.box.hidden=routine;
   if(routine)correctiveEquipmentLast=null;
-  else correctiveEquipmentUI.sync();
+  else {const {box,label,sync}=correctiveEquipmentUI;if(box.nextSibling!==label)label.before(box);sync();}
  }
  const analysis=document.getElementById('analysisDraft')?.closest('details');
  const editor=document.getElementById('view-editor');
