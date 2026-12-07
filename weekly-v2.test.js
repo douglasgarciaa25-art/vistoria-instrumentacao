@@ -710,3 +710,25 @@ test('retirada segura bloqueia profissional com horas sem escrever na planilha',
  f.tools.mcp__Google_Drive__get_spreadsheet_cells=async()=>({result:{sheets:[{properties:{sheetId:0},data:[{startColumn:6,rowData:[{values:[{formattedValue:'07:00',userEnteredValue:{numberValue:7/24}},{formattedValue:'08:00',userEnteredValue:{numberValue:8/24}}]}]},{startColumn:5,rowData:[{values:[{formattedValue:'SIM',userEnteredValue:{stringValue:'SIM'}}]}]}]}]}});
  const result=await syncWeeklyRoster(f.tools,f.refresh,f.db,rosterTestId);assert.equal(result.rosterConflicts.length,1);assert.equal(f.writes.length,0);assert.match(result.rosterConflicts[0].reason,/possui horas/);
 });
+
+test('week rollover requires literal Monday, not formula or calendar alone',()=>{
+ const marker=s=>C.parseProgrammingWeekMarker({userEnteredValue:{stringValue:s}});
+ assert.deepEqual(marker('Semana: 30/11/2026'),{state:'valid',week:'2026-11-30'});
+ assert.deepEqual(marker('Semana: 07/12/2026'),{state:'valid',week:'2026-12-07'});
+ assert.equal(marker('Semana: 08/12/2026').state,'invalid');
+ assert.equal(marker('Semana: 31/11/2026').state,'invalid');
+ assert.equal(C.parseProgrammingWeekMarker({userEnteredValue:{formulaValue:'=TODAY()'}}).state,'invalid');
+ assert.equal(C.parseProgrammingWeekMarker({}).state,'missing');
+ const groups=[{unit:'BV',planned:true,week_marker_state:'valid',programming_week:'2026-11-30'},{unit:'BV',planned:false}];
+ assert.deepEqual(C.programmingPeriod(groups,{week:'2026-11-30'},'BV','2026-12-07'),{week:'2026-11-30',ready:false,state:'awaiting_source',source_week:'2026-11-30'});
+ groups[0].programming_week='2026-12-07';
+ assert.equal(C.programmingPeriod(groups,{week:'2026-11-30'},'BV','2026-12-07').ready,false);
+ assert.equal(C.programmingPeriod(groups,{week:'2026-12-07',source_verified:true},'BV','2026-12-07').ready,true);
+});
+test('rollover is independent for each area and future areas',()=>{
+ const groups=['BV','DW','AREA NOVA'].flatMap(unit=>[{unit,planned:true,week_marker_state:'valid',programming_week:unit==='BV'?'2026-12-07':'2026-11-30'},{unit,planned:false}]);
+ assert.equal(C.programmingPeriod(groups,{week:'2026-12-07',source_verified:true},'BV','2026-12-07').ready,true);
+ assert.equal(C.programmingPeriod(groups,{week:'2026-11-30',source_verified:true},'DW','2026-12-07').week,'2026-11-30');
+ assert.equal(C.programmingPeriod(groups,{week:'2026-11-30',source_verified:true},'AREA NOVA','2026-12-07').ready,false);
+ assert.equal(C.programmingPeriod(groups,undefined,'AREA NOVA','2026-12-07').ready,false);
+});
