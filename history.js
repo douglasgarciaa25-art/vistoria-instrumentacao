@@ -596,7 +596,16 @@ async function setVistoriaFinalized(id){
   maybeReturnFinalizedWeekly(id,next);
  });
 }
-async function refreshHistory(){const rows=await requestResult(db.transaction('reports').objectStore('reports').getAll());historyItems=rows.sort((a,b)=>b.updated.localeCompare(a.updated));renderHistory();vistoriaRefreshAreaOptions();refreshVistoriaCloudStatuses();document.dispatchEvent(new CustomEvent('vistoria-history-refreshed'))}
+function readReportRows(){
+ // Read large photo reports individually within one consistent IndexedDB transaction.
+ return new Promise((resolve,reject)=>{
+  const rows=[],tx=db.transaction('reports'),cursor=tx.objectStore('reports').openCursor();
+  cursor.onsuccess=()=>{const entry=cursor.result;if(entry){rows.push(entry.value);entry.continue();}};
+  tx.oncomplete=()=>resolve(rows);
+  tx.onabort=()=>reject(tx.error||cursor.error||Error('Leitura local interrompida.'));
+ });
+}
+async function refreshHistory(){const rows=await readReportRows();historyItems=rows.sort((a,b)=>b.updated.localeCompare(a.updated));renderHistory();vistoriaRefreshAreaOptions();refreshVistoriaCloudStatuses();document.dispatchEvent(new CustomEvent('vistoria-history-refreshed'))}
 // History must work even if the optional checklist script is not yet loaded or cached.
 function vistoriaHistoryMatchesFilters(d,status=$('filterStatus')?.value){
  const area=String($('filterArea')?.value||'').trim().toLowerCase(),priority=$('filterPriority')?.value||'',anyStatus=!status||status==='__all';

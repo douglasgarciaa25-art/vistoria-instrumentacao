@@ -50,7 +50,21 @@
   };
   const quotaError=e=>e?.name==='QuotaExceededError';
   const storageFailure=e=>quotaError(e)?'Armazenamento do navegador cheio. Libere espaço no dispositivo e tente sincronizar novamente.':e?.message||e?.name||'O navegador não informou o motivo.';
-  const logError = e => { console.warn('[Vistoria / Google Drive]', e); display(`Falha no Google Drive: ${storageFailure(e)}`, true); hadErrors = true; };
+  async function syncFailureDetail(error){
+    if(!quotaError(error))return storageFailure(error);
+    const account=queueMember?.google_subject;
+    try{
+      reducedSnapshotCache=true;
+      const count=await releaseDuplicateBases(account);
+      if(count)return 'Espaço recuperado no cache de '+count+' vistorias. Nova tentativa automática.';
+    }catch{}
+    try{
+      const estimate=await navigator.storage.estimate();
+      if(estimate.quota)return storageFailure(error)+' Uso local estimado: '+Math.ceil(estimate.usage/1048576)+' de '+Math.ceil(estimate.quota/1048576)+' MB.';
+    }catch{}
+    return storageFailure(error);
+  }
+  const logError = async e => { console.warn('[Vistoria / Google Drive]', e); hadErrors=true; display('Falha no Google Drive: '+await syncFailureDetail(e),true); };
   const sessionMessage = message => { const target = $('gdrive-session-status'); if(target) target.textContent = message; };
   const validToken = () => Boolean(accessToken && Date.now() < expiresAt - 120000);
   function loadScope(id) {
@@ -98,7 +112,7 @@
       return write();
     }
   }
-  async function reports() { ensureDb(); return idbReq(db.transaction('reports').objectStore('reports').getAll()); }
+  async function reports() { ensureDb(); return readReportRows(); }
   async function putReport(row) {
     ensureDb();
     await withStorageRecovery(async()=>{
@@ -1531,7 +1545,7 @@
       if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(outcome,runToken);
       if(typeof scheduleEditorRecovery==='function')scheduleEditorRecovery(outcome,runToken);
       return outcome;
-    }catch(e){setResult('Equipe: sincronização pendente — '+e.message);if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(null,runToken);}
+    }catch(e){setResult('Equipe: sincronização pendente — '+(e.message||await syncFailureDetail(e)));if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(null,runToken);}
     finally{teamRunning=false;}
   }
   window.addEventListener('online',()=>{if(validToken())void syncTeam();else void restoreSession();});
