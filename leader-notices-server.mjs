@@ -116,7 +116,7 @@ export function weeklyReadyRecipient(member,event){
  return event.payload?.legacy_roster===true;
 }
 async function stillAuthorized(db,event){
- if(event.kind==='weekly_ready'){
+ if(['weekly_ready','weekly_pending'].includes(event.kind)){
   const member=(await db('vistoria_members?google_subject=eq.'+enc(event.recipient_subject)+'&status=eq.approved&select=google_subject,status,role,professional_profile'))?.[0];
   return weeklyReadyRecipient(member,event);
  }
@@ -140,7 +140,7 @@ async function deliverEvent(event,{db=teamDb,send=sendNotification,vapid=config(
    if(!await stillAuthorized(db,event)||!await activeNotice(db,event)){await db(scope,{method:'DELETE'});break;}
    const active=await db('vistoria_push_subscriptions?owner_subject=eq.'+enc(event.recipient_subject)+'&endpoint_hash=eq.'+enc(sub.endpoint_hash)+'&select=subscription');
    if(!active?.length){await db(scope,{method:'DELETE'});continue;}
-   await send(active[0].subscription,{kind:event.kind==='weekly_ready'?'weekly-ready':event.kind==='leader_daily'?'leader-daily':'leader-critical',noticeId:event.event_id},{vapid});
+   await send(active[0].subscription,{kind:event.kind==='weekly_pending'?'weekly-pending':event.kind==='weekly_ready'?'weekly-ready':event.kind==='leader_daily'?'leader-daily':'leader-critical',noticeId:event.event_id},{vapid});
    sent++;
   }catch(e){
    // Failed deliveries can be retried on the next authorized execution.
@@ -262,6 +262,40 @@ export async function drainLeaderNotices({db=teamDb,read=readPrivateReport,send=
  }
  return {created,sent,complete,scanned:documents.length};
 }
+// One area-level reminder; no assumption that a particular technician owns an OS.
+export function pendingLaunchRows(groups,unit,day,week){
+ return (groups.find(g=>g.unit===unit&&g.planned&&!g.read_only)?.items||[]).filter(x=>
+  C.directDay(week,x.day)===day&&!!osKey(x.os)&&Number(x.planned_minutes)>0&&
+  !['NÃO','NAO','SIM'].includes(String(x.executed||'').trim().toUpperCase())&&
+  (x.total_minutes===null||x.total_minutes===0)&&Array.isArray(x.technicians)&&
+  x.technicians.every(t=>!String(t.start||'').trim()&&!String(t.end||'').trim()&&(t.minutes===null||t.minutes===0)));
+}
+export async function drainPendingLaunchNotices({db=teamDb,send=sendNotification,vapid=config(),now=new Date(),deadline=Date.now()+12000}={}){
+ const {date:day,minutes}=admDateTime(now);
+ if(!admInHours(now)||minutes<930)return {created:0,sent:0,deferred:true};
+ const week=C.monday(day);
+ const snapshot=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'))?.[0],p=snapshot?.original_payload;
+ const age=+now-Date.parse(snapshot?.original_updated_at);
+ if(p?.source_id!=='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'||!Array.isArray(p.groups)||!Number.isFinite(age)||age< -60000||age>15*60000)return {created:0,sent:0,stale:true};
+ const bindings=await db('vistoria_weekly_direct_binding?select=unit,week,signature'),members=await rowsAll(db,'vistoria_members?status=eq.approved&select=google_subject,status,role,technician_name,professional_profile&order=google_subject.asc');
+ let created=0,sent=0;
+ for(const unit of UNITS){
+  if(Date.now()>=deadline)break;
+  const group=p.groups.find(g=>g.unit===unit&&g.planned&&!g.read_only);
+  if(!group||p.week_transitions?.[unit]?.marker!=='SEMANA '+week+' | PRONTA'||!bindings?.some(b=>b.unit===unit&&b.week===week&&b.signature===C.directSignature(p.groups,unit)))continue;
+  const pending=await db('vistoria_weekly_direct_jobs?unit=eq.'+enc(unit)+'&week=eq.'+enc(week)+'&state=neq.synced&select=id&limit=1');
+  if(!Array.isArray(pending)||pending.length)continue;
+  const count=pendingLaunchRows(p.groups,unit,day,week).length;if(!count)continue;
+  for(const m of members){
+   if(Date.now()>=deadline)break;
+   const legacy=m.professional_profile==null&&m.role!=='admin'&&!!norm(m.technician_name)&&(group.active_techs||group.techs||[]).some(t=>norm(t)===norm(m.technician_name));
+   const event={event_id:eventId(m.google_subject,'weekly_pending',unit,day),recipient_subject:m.google_subject,kind:'weekly_pending',unit,event_day:day,event_at:now.toISOString(),report_id:null,payload:{week,count,source_at:snapshot.original_updated_at,legacy_roster:legacy}};
+   if(!weeklyReadyRecipient(m,event))continue;
+   try{const result=await createAndDeliver(event,{db,send,vapid,now});created+=result.created;sent+=result.sent;}catch{}
+  }
+ }
+ return {created,sent};
+}
 export async function drainWeeklyReadyNotices({db=teamDb,send=sendNotification,vapid=config(),now=new Date(),deadline=Date.now()+8000}={}){
  if(!vapid||!admInHours(now))return {sent:0,deferred:true};
  const week=C.monday(admDateTime(now).date);
@@ -274,8 +308,8 @@ export async function leaderHistory(subject,{db=teamDb}={}){
  // Historical entries are retained, but profile-only content is visible only
  // while the recipient is still approved and authorized for that area/category.
  let current=null;
- if(rows.some(r=>r.kind==='weekly_ready'||r.payload?.professional_profile===true))current=(await db('vistoria_members?google_subject=eq.'+enc(subject)+'&status=eq.approved&select=google_subject,status,role,professional_profile'))?.[0]||null;
- return rows.filter(r=>r.kind==='weekly_ready'?weeklyReadyRecipient(current,r):r.payload?.professional_profile!==true||eligibleProfile(current,r.kind==='leader_daily'?'daily':'critical',r.unit)).map(r=>({...r,available:true,os:r.payload?.os||'',tag:r.payload?.tag||'',week:r.payload?.week||null}));
+ if(rows.some(r=>['weekly_ready','weekly_pending'].includes(r.kind)||r.payload?.professional_profile===true))current=(await db('vistoria_members?google_subject=eq.'+enc(subject)+'&status=eq.approved&select=google_subject,status,role,professional_profile'))?.[0]||null;
+ return rows.filter(r=>['weekly_ready','weekly_pending'].includes(r.kind)?weeklyReadyRecipient(current,r):r.payload?.professional_profile!==true||eligibleProfile(current,r.kind==='leader_daily'?'daily':'critical',r.unit)).map(r=>({...r,available:true,os:r.payload?.os||'',tag:r.payload?.tag||'',week:r.payload?.week||null}));
 }
 export async function markLeaderRead(subject,ids,{db=teamDb}={}){
  for(let i=0;i<ids.length;i+=100)await db('vistoria_leader_notices?recipient_subject=eq.'+enc(subject)+'&event_id=in.('+ids.slice(i,i+100).map(enc).join(',')+')&read_at=is.null',{method:'PATCH',body:JSON.stringify({read_at:new Date().toISOString()})});
