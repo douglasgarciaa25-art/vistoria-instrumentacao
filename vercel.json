@@ -218,6 +218,10 @@
       "schedule": "0 11 * * *"
     },
     {
+      "path": "/api/team-push?pendingLaunch=1",
+      "schedule": "30 18 * * 1-5"
+    },
+    {
       "path": "/api/team-push?leader=1",
       "schedule": "0 19 * * 1-5"
     }
