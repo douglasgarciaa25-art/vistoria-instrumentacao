@@ -750,3 +750,24 @@ test('semana vinculada editável depois da virada; outra área pode avançar sep
 
 test('limpa geral de HH com mesmas OS não permite gravar semana antiga',()=>{const old=[{unit:'BV',planned:true,items:[{total_minutes:60},{total_minutes:120}]}],empty=[{unit:'BV',planned:true,items:[{total_minutes:0},{total_minutes:0}]}];assert.equal(C.directMassReset(old,empty,'BV'),true);assert.equal(C.directMassReset(old,empty,'DW'),false);assert.equal(C.directMassReset(old,[{unit:'BV',planned:true,items:[{total_minutes:60},{total_minutes:0}]}],'BV'),false);});
 test('Gabriel lança na semana vinculada e nunca na semana seguinte sem confirmação',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs'),current=currentProgrammingWeek(),week=C.addDays(current,-7);const group={unit:'BV',planned:true,techs:['Gabriel'],items:[{os:'101',description:'Teste',day:'SEGUNDA',tag:'TAG',planned_minutes:60,technicians:[{name:'Gabriel',start:'',end:''}]}]};const signature=C.directSignature([group],'BV');let jobs=[];const db=async(p,o)=>{if(p.includes('select=original_payload'))return [{original_payload:{source_id:rosterSheetId,groups:[group]}}];if(p.startsWith('vistoria_weekly_direct_binding?'))return [{unit:'BV',week,signature}];if(p==='vistoria_weekly_direct_jobs'&&o?.method==='POST'){jobs.push(JSON.parse(o.body));return [];}return [];};const handler=makeHandler({auth:async()=>({...tech,technician_name:'Gabriel'}),db,hoursSync:async()=>({state:'synced'})});const b={action:'direct-log',week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit:'BV',planned:true,signature,row_key:C.directRowKey(group.items[0]),start:'08:00',end:'09:00',technician:'Gabriel'};assert.equal((await invoke(handler,'POST',b)).status,200);assert.equal(jobs[0].week,week);assert.equal((await invoke(handler,'POST',{...b,week:current})).status,409);group.items.push({os:'NEW'});assert.equal((await invoke(handler,'POST',b)).status,409);assert.equal(jobs.length,1);});
+
+
+test('seletor de semana anterior carrega arquivo de cada área, sem expor programação atual nem habilitar escrita',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs'),current=currentProgrammingWeek(),previous=C.addDays(current,-7),missing=C.addDays(current,-14);
+ const pair=(unit,os,mins)=>[true,false].map(planned=>({unit,planned,techs:['Edriel'],items:planned?[{os,description:'Atividade',day:'SEGUNDA',tag:'FL05-MC4500',planned_minutes:120,total_minutes:mins,technicians:[{name:'Edriel',start:'07:00',end:'08:00',minutes:mins}]}]:[]}));
+ const live=[...pair('BV','NEW-BV',0),...pair('DW','NEW-DW',0)],archives={BV:pair('BV','OLD-BV',60),DW:pair('DW','OLD-DW',120)};
+ const bindings=['BV','DW'].map(unit=>({unit,week:current,signature:C.directSignature(live,unit)}));
+ const db=async p=>{
+  if(p.includes('select=original_payload'))return [{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:live}}];
+  if(p.startsWith('vistoria_weekly_direct_binding?'))return bindings;
+  if(p.startsWith('vistoria_weekly_manager_archive?')&&p.includes('week=eq.'+previous)){const unit=p.match(/unit=eq\.(BV|DW)/)?.[1];return unit?[{groups:archives[unit],captured_at:previous+'T12:00:00Z'}]:[];}
+  return [];
+ };
+ const handler=makeHandler({auth:async()=>({...tech,role:'admin'}),db});
+ const get=async week=>{const o={};await handler({method:'GET',query:{week,direct:'1'},headers:{}},{setHeader(){},status(s){o.status=s;return this},json(b){o.body=b;return this}});assert.equal(o.status,200);return o.body.direct;};
+ const past=await get(previous);
+ for(const unit of ['BV','DW']){assert.equal(past.periods[unit].week,previous);assert.equal(past.periods[unit].archived,true);assert.equal(past.periods[unit].ready,false);assert.equal(past.groups.find(g=>g.unit===unit&&g.planned).items[0].os,'OLD-'+unit);}
+ const absent=await get(missing);assert.ok(absent.groups.every(g=>g.items.length===0));assert.ok(Object.values(absent.periods).every(p=>p.archive_missing&&!p.ready));
+ const active=await get(current);assert.ok(Object.values(active.periods).every(p=>p.ready));assert.equal(active.groups.find(g=>g.unit==='BV'&&g.planned).items[0].os,'NEW-BV');
+ const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Histórico arquivado/);assert.match(ui,/sourcePeriod\(\)\?\.archived===true/);
+});
