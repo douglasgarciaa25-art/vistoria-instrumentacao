@@ -998,3 +998,26 @@ test('consulta comprovadamente intacta acompanha nova revisão local sem gravar 
  assert.deepEqual(Array.from(f.editorDifferencePaths(live,newer)),['records.1.problem']);
  live=structuredClone(original);f.rememberDurableEditor('a',original);ctx.saveTimer=1;assert.equal(await f.recoverEditorCheckpoint(),false);ctx.saveTimer=null;ctx.activeReportId='b';assert.equal(await f.recoverEditorCheckpoint(),false);
 });
+
+test('v254: campos opcionais legados vazios nao reabrem pendencia, sem relaxar revisao ou perder edicao',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js'),code=src.slice(src.indexOf('  function sameEditorDocument('),src.indexOf('  // Renovação atômica:'));
+ const stored={version:1,meta:{number:'40538289'},records:[{tag:'FL05-MC4530-CF14B',photos:[{src:'fixture',caption:'Original'}]}],pending:{editing:null,fields:{tag:''},photos:[]}};
+ const rendered=structuredClone(stored),metaKeys=['sourcePdf','sourcePdfName','sourcePdfRecovered'],pendingKeys=['completionDate','completionWork','completionBy','analysisHistory','analysisDraft'];
+ for(const k of metaKeys)rendered.meta[k]='';
+ for(const k of pendingKeys)rendered.pending.fields[k]='';
+ let row={document:stored},live=structuredClone(stored);
+ const ctx={activeReportId:'a',historyReady:true,historyBusy:false,busy:0,saveTimer:null,structuredClone,data:()=>live,db:{transaction:()=>({objectStore:()=>({get:()=>row})})},idbReq:async x=>x,digest:async x=>JSON.stringify(x)};
+ const f=vm.runInNewContext(code+';({activeMatchesSaved,consultationSource})',ctx),hash=JSON.stringify(stored);
+ assert.equal(await f.activeMatchesSaved('a',hash),true);
+ live=structuredClone(rendered);assert.equal(await f.activeMatchesSaved('a',hash),true);
+ assert.equal(JSON.stringify(f.consultationSource('a',live)),hash);
+ for(const [path,keys] of [['meta',metaKeys],['pending',pendingKeys]])for(const key of keys){
+  live=structuredClone(rendered);(path==='meta'?live.meta:live.pending.fields)[key]='valor real';
+  assert.equal(await f.activeMatchesSaved('a',hash),false,key);
+ }
+ for(const mutate of [x=>x.records[0].photos[0].caption='editada',x=>x.records[0].tag='outra',x=>x.pending.fields.tag='rascunho',x=>x.pending.editing=0,x=>x.meta.sourcePdf=null]){
+  live=structuredClone(rendered);mutate(live);assert.equal(await f.activeMatchesSaved('a',hash),false);
+ }
+ live=structuredClone(rendered);ctx.saveTimer=1;assert.equal(await f.activeMatchesSaved('a',hash),false);ctx.saveTimer=null;
+ row={document:structuredClone(stored)};row.document.records[0].tag='revisao de outro tecnico';assert.equal(await f.activeMatchesSaved('a',hash),false);
+});

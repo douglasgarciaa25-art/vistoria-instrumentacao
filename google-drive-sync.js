@@ -679,6 +679,20 @@
     const canonical=v=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':JSON.stringify(v);
     return canonical(a)===canonical(b);
   }
+  // Legacy schema permits these specific optional strings to be absent.
+  // Rendering turns absent strings into ''. Keep all actual values and all
+  // other fields exact, including photos, histories, IDs and pending editing.
+  function sameLegacyEditorProjection(live,stored){
+    const normalize=doc=>{
+      const copy=structuredClone(doc);
+      for(const [obj,keys] of [[copy?.meta,['sourcePdf','sourcePdfName','sourcePdfRecovered']],[copy?.pending?.fields,['completionDate','completionWork','completionBy','analysisHistory','analysisDraft']]]){
+        if(!obj||typeof obj!=='object'||Array.isArray(obj))continue;
+        for(const key of keys)if(obj[key]===undefined)obj[key]='';
+      }
+      return copy;
+    };
+    return sameEditorDocument(normalize(live),normalize(stored));
+  }
   // A rotina can derive presentation fields on fill. Trust that projection only
   // for the same ID, exact source revision and unchanged rendered snapshot.
   let editorProjection=null,editorOrigin=null;
@@ -784,6 +798,10 @@
     if(!unchanged()){reason('Formulário mudou durante a leitura local');return false;}
     if(typeof editorMatchesStoredDocument==='function'&&editorMatchesStoredDocument(id,live,row.document))return true;
     if(typeof unchangedPointConsultation==='function'&&unchangedPointConsultation(live,row.document)){
+      rememberEditorProjection(id,row.document,live);
+      return true;
+    }
+    if(sameLegacyEditorProjection(live,row.document)){
       rememberEditorProjection(id,row.document,live);
       return true;
     }
@@ -1739,7 +1757,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v253';
+  const SYNC_DIAGNOSTIC_VERSION='v254';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
