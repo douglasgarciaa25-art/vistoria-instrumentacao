@@ -454,7 +454,7 @@
         sessionMessage('Conexão automática ativa enquanto a autorização Google estiver válida.');
         display('Conta Google reconectada automaticamente: '+(result.email||'conta autorizada'));
         // Do not make requests wait for reports, photos or the team UI.
-        Promise.resolve().then(async()=>{if(generation!==sessionGeneration||!validToken())return;await syncTeam();if(generation!==sessionGeneration||!validToken())return;await showTeam();if(generation===sessionGeneration&&validToken())void synchronizeEverything(false);}).catch(()=>{});
+        Promise.resolve().then(async()=>{if(generation!==sessionGeneration||!validToken())return;await synchronizeEverything(false);if(generation===sessionGeneration&&validToken())void showTeam();}).catch(()=>{});
         return true;
       }catch(e){
         if(generation!==sessionGeneration||!sessionWanted())return false;
@@ -573,7 +573,7 @@
     teamSyncTimer=setTimeout(()=>{
       teamSyncTimer=null;
       if(!validToken()||navigator.onLine===false)return;
-      if(teamRunning){scheduleTeamSync(500);return;}
+      if(teamRunning||fullSyncRunning){scheduleTeamSync(1000);return;}
       void syncTeam();
     },delay);
   }
@@ -1311,13 +1311,25 @@
           }
           if(!legacyRestore){teamDeferred++;conflictFields.push(item.report_id+': na lixeira local; confirme a remoção da equipe ou restaure manualmente');continue;}
         }
-        const previous=baseline[item.report_id];
+        let previous=baseline[item.report_id];
         const row=local.find(x=>x.id===item.report_id);
         if(receiveOnly===true&&row)continue;
         const localHash=row?await digest(row.document):null;
         if(row&&previous?.revision===item.revision&&localHash===previous.hash)continue;
         // Uma fila ainda em transmissão pode carregar a revisão anterior: aguardar recibo.
         if(queued.has(item.report_id))continue;
+        if(row&&!previous&&receiveOnly!==true){
+          // A lost local baseline may be recovered only from an account-scoped snapshot independently verified on the server.
+          try{
+            const cached=await idbReq(db.transaction('draft').objectStore('draft').get(teamSnapshotKey(member.google_subject,item.report_id)));
+            if(cached?.document&&Number.isSafeInteger(cached.revision)&&cached.revision>=1&&cached.revision<=item.revision&&typeof cached.hash==='string'&&await confirmedTeamBase(cached.document,cached.hash)){
+              const historical=await reportRequest('GET',item.report_id,null,false,false,cached.revision);
+              if(historical.revision===cached.revision&&historical.document&&await confirmedTeamBase(historical.document,cached.hash)&&accessToken===runToken&&validToken()&&queueMember?.google_subject===member.google_subject){
+                previous={revision:cached.revision,hash:cached.hash};baseline[item.report_id]=previous;localStorage.setItem(key,JSON.stringify(baseline));
+              }
+            }
+          }catch{}
+        }
         if(row&&!previous){
           const received=await reportRequest('GET',item.report_id);
            if(!validate({id:item.report_id,document:received.document}))await repairTeamPacket(item.report_id,received);
@@ -1326,7 +1338,7 @@
           const latest=await idbReq(db.transaction('reports').objectStore('reports').get(item.report_id));
           if(!latest||await digest(latest.document)!==localHash){teamDeferred++;continue;}
           const receivedHash=await digest(received.originalDocument||received.document);
-          if(receivedHash===localHash){
+          if(receivedHash===localHash||await confirmedTeamBase(received.originalDocument||received.document,localHash)){
             baseline[item.report_id]={revision:received.revision,hash:receivedHash};
             localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,item.report_id,received.revision,received.originalDocument||received.document);markTeamRenewed(item.report_id,received.revision);
             continue;
@@ -1444,7 +1456,7 @@
         (failures.length?' Falhas (nova tentativa automática): '+failures.slice(0,8).join(' | ')+(failures.length>8?' | e outras '+(failures.length-8):'')+'.':'')+
         (deferredDetails.length?' Pendências: '+deferredDetails.slice(0,5).join(' | ')+'.':'')+
         (conflictFields.length?' Campos em conflito: '+conflictFields.join(' | ')+'. Versões preservadas.':''));
-      const outcome={member,pending:teamDeferred,failures:failures.length,conflicts:teamConflicts,missing,details:[...failures,...deferredDetails,...conflictFields].slice(0,5),trash:{checked:trashChecked,pending:trashPending,failures:trashFailures,details:trashDetails.slice(0,8)}};
+      const outcome={member,pending:teamDeferred,failures:failures.length,conflicts:teamConflicts,missing,details:[...failures,...deferredDetails,...conflictFields].slice(0,100),trash:{checked:trashChecked,pending:trashPending,failures:trashFailures,details:trashDetails.slice(0,8)}};
       if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(outcome,runToken);
       if(typeof scheduleEditorRecovery==='function')scheduleEditorRecovery(outcome,runToken);
       return outcome;
@@ -1766,7 +1778,10 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v256';
+  const SYNC_DIAGNOSTIC_VERSION='v264';
+  let frontStageAt=0,frontWaitReason='';
+  function frontBlocker(){if(appUpdatePriority)return 'Atualização do aplicativo em andamento';if(connecting||sessionCheck)return 'Restaurando conexão Google';if(!historyReady)return 'Carregando registros locais';if(historyBusy||busy)return 'Aguardando conclusão da operação local';if(running)return 'Google Drive / fotos em andamento';if(teamRunning)return 'Vistorias e lixeira em andamento';if(areaSyncRunning)return 'Áreas em andamento';if(equipmentSyncRunning)return 'Cadastro de equipamentos em andamento';return '';}
+  function frontProgressText(current,percent,started,now=Date.now()){const seconds=started?Math.max(0,Math.floor((now-started)/1000)):0;return (current||'Verificando serviços')+' · '+percent+'% verificado'+(seconds>=30?' · '+seconds+' s'+(seconds>=90?' · etapa demorada; aguardando retorno seguro':''):'');}
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
@@ -1774,8 +1789,8 @@
   function syncIssueCategory(detail){const d=String(detail||'');if(/integridade|sha-256|recibo/i.test(d))return 'Integridade ou confirmação';if(/conflito|divergência/i.test(d))return 'Conflito de revisão';if(/timeout|tempo limite|network|fetch|rede|aborted/i.test(d))return 'Rede ou tempo limite';if(/google|autorização/i.test(d))return 'Conexão Google';if(/apontamento|planilha/i.test(d))return 'Apontamentos';return 'Serviço pendente';}
   function appendSyncJournal(kind,detail=''){try{const key=syncJournalKey();if(!key)return;const stage=frontStages.filter(x=>x.state==='pending'||x.state==='running').map(x=>x.name).join(', ');const record={at:Date.now(),kind,stage,reason:kind==='failed'?syncIssueCategory(detail):''};const rows=readSyncJournal(),last=rows[0];if(last&&last.kind===record.kind&&last.stage===record.stage&&last.reason===record.reason&&record.at-last.at<30000)return;localStorage.setItem(key,JSON.stringify([record,...rows].slice(0,40)));}catch{}}
   function paintSyncJournal(){const el=$('gdrive-sync-journal');if(!el||!el.open)return;const host=el.querySelector('[data-journal-rows]');host.replaceChildren();const rows=readSyncJournal();if(!rows.length){const p=document.createElement('p');p.className='muted';p.textContent='Nenhum diagnóstico registrado nesta conta e aparelho.';host.append(p);return;}for(const row of rows){const p=document.createElement('p');p.className='muted';p.textContent=new Date(row.at).toLocaleString('pt-BR')+' · '+({attempt:'Tentativa',failed:'Falha',confirmed:'Confirmado',recovered:'Recuperado'}[row.kind]||'Verificação')+(row.stage?' · '+row.stage:'')+(row.reason?' · '+row.reason:'');host.append(p);}}
-  function markFrontStage(index,state){frontStages[index]={name:frontServices[index],state};paintFrontSyncAlert();}
-  function resetFrontStages(){frontStages=frontServices.map(name=>({name,state:'waiting'}));}
+  function markFrontStage(index,state){frontStages[index]={name:frontServices[index],state};if(state==='running')frontStageAt=Date.now();paintFrontSyncAlert();}
+  function resetFrontStages(){frontStages=frontServices.map(name=>({name,state:'waiting'}));frontStageAt=0;frontWaitReason='';}
   function lastFrontConfirmation(){try{const n=Number(localStorage.getItem('vistoria-last-sync:'+queueMember?.google_subject));return Number.isFinite(n)&&n>0?n:0;}catch{return 0;}}
   function frontDiagnosticsHtml(id){return '<details id="'+id+'" class="cloud-disclosure sync-diagnostics"><summary>Detalhes da sincronização</summary><p data-sync-last class="muted"></p><p data-sync-version class="muted"></p><progress data-sync-progress max="7" value="0" aria-label="Etapas verificadas"></progress><p data-sync-progress-label class="muted"></p><div data-sync-stages></div><div data-sync-issues></div></details>';}
   function cloudOverviewState({online,connected,working,confirmed,alert,stages}){
@@ -1816,10 +1831,10 @@
    const last=$('cloud-last-sync'),stamp=connected&&queueMember?lastFrontConfirmation():0;
    if(last)last.textContent=stamp?(confirmed?'Última sincronização completa: ':'Última confirmação anterior: ')+new Date(stamp).toLocaleString('pt-BR'):'Sem confirmação completa nesta conta.';
    const bar=$('cloud-overview-progress');if(bar){bar.value=connected&&online?result.percent:0;}
-   const label=$('cloud-overview-stage');if(label){label.dataset.state=result.sync;label.textContent=!online?'Aguardando internet':!connected?'Aguardando conexão':working?(result.current||'Verificando serviços')+' · '+result.percent+'% verificado':confirmed?'Todos os serviços confirmados':alert?'Sincronização com pendências':result.count+' de '+result.total+' serviços confirmados';}
+   const label=$('cloud-overview-stage');if(label){label.dataset.state=result.sync;label.textContent=!online?'Aguardando internet':!connected?'Aguardando conexão':working?frontProgressText(result.current,result.percent,frontStageAt):confirmed?'Todos os serviços confirmados':alert?'Sincronização com pendências · '+result.count+'/'+result.total+' confirmados':frontWaitReason?frontWaitReason+' · '+result.count+'/'+result.total+' confirmados':result.count+' de '+result.total+' serviços confirmados';}
    if(!connected){const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}}
    const device=$('cloud-device-state');if(device){device.dataset.state=result.sync;device.textContent=({confirmed:'Confirmado',pending:'Com pendências',running:'Verificando',waiting:'A confirmar',offline:'Sem internet'}[result.sync]||'A confirmar');}
-   const attention=$('cloud-attention');if(attention){attention.hidden=!alert||!online||!connected;const reason=$('cloud-attention-reason');if(reason)reason.textContent='Pendência confirmada. Consulte os detalhes da sincronização.';}
+   const attention=$('cloud-attention');if(attention){attention.hidden=!alert||!online||!connected;const reason=$('cloud-attention-reason');if(reason)reason.textContent=fullSyncDetail||'Pendência confirmada. Consulte os detalhes da sincronização.';}
    const conflict=$('cloud-conflict-count');if(conflict){const outcome=frontTeamOutcome?.team;const known=connected&&online&&!working&&outcome&&Number.isFinite(outcome.conflicts);conflict.textContent=known?String(outcome.conflicts):'—';conflict.dataset.state=known?(outcome.conflicts?'pending':'clear'):'unknown';}
    paintCloudPending();paintCloudActivity();
   }
@@ -1926,7 +1941,7 @@
    const diagnosis=frontFailureGate.status(),ok=verified||!diagnosis.alert||!connected||document.visibilityState!=='visible';
    if(panel)panel.hidden=ok;if(mark)mark.hidden=ok;
    paintFrontDiagnostics();paintSyncJournal();paintCloudOverview(verified,diagnosis.alert);
-   const cloudStatus=$('gdrive-front-check');if(cloudStatus){cloudStatus.textContent=verified?'Sincronização confirmada neste aparelho.':navigator.onLine===false?'Offline — dados preservados, aguardando internet.':!validToken()?'Aguardando conexão com Google.':fullSyncRunning?'Verificação em andamento…':diagnosis.alert?'Pendência confirmada após '+diagnosis.count+' tentativas sem sucesso.':diagnosis.count?'Nova tentativa automática em até 30 segundos. ('+diagnosis.count+' verificação(ões) sem sucesso)':'Verificando a sincronização; aguarde a confirmação.';}
+   const cloudStatus=$('gdrive-front-check');if(cloudStatus){cloudStatus.textContent=verified?'Sincronização confirmada neste aparelho.':navigator.onLine===false?'Offline — dados preservados, aguardando internet.':!validToken()?'Aguardando conexão com Google.':fullSyncRunning?frontProgressText(frontStages.find(x=>x.state==='running')?.name,Math.round(100*frontStages.filter(x=>x.state==='ok').length/frontStages.length),frontStageAt):frontWaitReason?frontWaitReason+'; nova conferência automática.':diagnosis.alert?'Pendência confirmada após '+diagnosis.count+' tentativas sem sucesso.':diagnosis.count?'Nova tentativa automática em até 30 segundos. ('+diagnosis.count+' verificação(ões) sem sucesso)':'Verificando a sincronização; aguarde a confirmação.';}
    if(button){button.disabled=fullSyncRunning||frontPermissionBusy;button.textContent=fullSyncRunning||frontPermissionBusy?'Sincronizando…':'Sincronizar agora';}
    const message=$('front-sync-message');if(message)message.textContent=fullSyncRunning?'Verificando Google, equipe e apontamentos…':navigator.onLine===false?'Sem internet. Seus dados permanecem salvos no aparelho.':!validToken()?'Conecte ou restaure sua conta Google para sincronizar.':(fullSyncDetail||'Confira a sincronização de todos os serviços neste aparelho.')+(diagnosis.alert?' Verificações sem sucesso: '+diagnosis.count+'.':'');
   }
@@ -2048,12 +2063,13 @@
    if(!validToken())return;
    const previousOther=frontOtherConfirmation;
    const retryTeamOnly=!interactive&&previousOther?.ok&&previousOther.token===accessToken&&previousOther.epoch===fullSyncEpoch&&Date.now()-previousOther.at<240000&&fullSyncState!=='confirmed'&&!saveTimer&&persistentSessionConfirmed;
-   fullSyncRequested=false;fullSyncRunning=true;fullSyncState='pending';fullSyncDetail='';frontTeamOutcome=null;if(!retryTeamOnly){frontOtherConfirmation=null;resetFrontStages();}appendSyncJournal('attempt');paintFrontSyncAlert();
+   fullSyncRequested=false;fullSyncRunning=true;fullSyncState='pending';frontWaitReason='';frontStageAt=Date.now();appendSyncJournal('attempt');paintFrontSyncAlert();
    const token=accessToken;
    const waitIdle=async()=>{for(let i=0;i<100&&(running||teamRunning||areaSyncRunning||equipmentSyncRunning);i++)await new Promise(resolve=>setTimeout(resolve,200));return !(running||teamRunning||areaSyncRunning||equipmentSyncRunning);};
    try{
-    if(!await waitIdle()||historyBusy||busy||!historyReady)return;
-    if(appUpdatePriority)return;
+    if(!await waitIdle()||historyBusy||busy||!historyReady){frontWaitReason=frontBlocker()||'Aguardando disponibilidade dos serviços';return;}
+    if(appUpdatePriority){frontWaitReason='Atualização em andamento';return;}
+    fullSyncDetail='';frontTeamOutcome=null;if(!retryTeamOnly){frontOtherConfirmation=null;resetFrontStages();frontStageAt=Date.now();}
     if(retryTeamOnly){
      markFrontStage(1,'running');markFrontStage(6,'running');const team=await syncTeam();markTeamStages(team);
      if(token!==accessToken||previousOther.epoch!==fullSyncEpoch||!validToken())return;
@@ -2102,13 +2118,14 @@
     confirmFrontSync();
     if(interactive)notify('Sincronização confirmada neste aparelho.');
    }catch(e){if(token===accessToken&&visit===frontVisit){frontStages=frontStages.map(x=>x.state==='running'?{...x,state:'pending'}:x);noteFrontFailure(e.message||'Sincronização não confirmada.',visit);void notifyOwnSyncPending();}}
-   finally{fullSyncRunning=false;frontStages=frontStages.map(x=>x.state==='running'?{...x,state:'waiting'}:x);paintFrontSyncAlert();if(interactive&&validToken())void showTeam();}
+   finally{fullSyncRunning=false;frontStageAt=0;frontStages=frontStages.map(x=>x.state==='running'?{...x,state:'waiting'}:x);if(fullSyncState!=='confirmed'&&frontWaitReason)lastFrontCheck=null;paintFrontSyncAlert();if(interactive&&validToken())void showTeam();}
   }
   // Um ciclo de diagnóstico por vez; não contar consultas parciais, operações em curso
   // nem uma mesma falha repetida em vários serviços no mesmo intervalo.
   async function checkFrontSync(){
-   if(appUpdatePriority)return;
-   if(document.visibilityState!=='visible'||frontCheckRunning||fullSyncRunning||frontPermissionBusy||historyBusy||busy||!historyReady||connecting)return;
+   if(document.visibilityState!=='visible'||frontCheckRunning||fullSyncRunning||frontPermissionBusy)return;
+   if(appUpdatePriority||historyBusy||busy||!historyReady||connecting){frontWaitReason=frontBlocker();paintFrontSyncAlert();return;}
+   frontWaitReason='';
    const t=Date.now();if(lastFrontCheck!==null&&t-lastFrontCheck<FRONT_RETRY_MS)return;
    if(fullSyncState==='confirmed'&&validToken()&&navigator.onLine!==false&&t-fullSyncAt<240000)return;
    frontCheckRunning=true;lastFrontCheck=t;
@@ -2672,7 +2689,7 @@
     document.addEventListener('vistoria-saved',()=>{if(!running)schedule();if(!fullSyncRunning)invalidateFullSync();});
     document.addEventListener('vistoria-dirty',()=>invalidateFullSync());
     function resume(){
-      if(validToken()){enabled=true;schedule(1000);void syncTeam();return;}
+      if(validToken()){enabled=true;void checkFrontSync();schedule(1000);scheduleTeamSync(1500);return;}
       enabled=false;
       if(sessionWanted()){
         if(!sessionNeedsConsent)$('gdrive-connect').textContent='Restaurando conexão Google…';
@@ -2688,8 +2705,8 @@
     document.addEventListener('vistoria-areas-dirty',()=>{invalidateFullSync();void syncSharedAreas(true);});
     document.addEventListener('vistoria-equipment-dirty',()=>{invalidateFullSync();void syncSharedEquipment(true);});
     setInterval(()=>{if(document.visibilityState==='visible')void syncSharedEquipment();},5000);
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void syncSharedAreas(true);});
-    addEventListener('online',()=>void syncSharedAreas(true));
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!fullSyncRunning)void syncSharedAreas();});
+    addEventListener('online',()=>{if(!fullSyncRunning)void syncSharedAreas();});
     setInterval(()=>{if(document.visibilityState==='visible')void syncSharedAreas();},5000);
     addEventListener('online',resume);
     addEventListener('online',()=>{resetFrontVisit();void checkFrontSync();});
