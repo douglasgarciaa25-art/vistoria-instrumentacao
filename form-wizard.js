@@ -91,9 +91,55 @@
   correctiveEquipmentUI={box,sync,label};
   sync();
  }
+ // Busca de TAG cadastrada na corretiva, com o mesmo catálogo da rotina.
+ let correctiveTagUI=null;
+ function installCorrectiveTag(){
+  const tag=$('tag'),label=tag.closest('label'),oldFill=form.querySelector('.tag-fill');
+  const panel=document.createElement('div');panel.className='corrective-tag-panel';
+  panel.innerHTML='<div class="corrective-tag-actions"><button type="button" class="secondary" id="correctiveTagToggle" aria-expanded="false" aria-controls="correctiveTagResults">Buscar TAG cadastrada</button><button type="button" class="secondary" id="correctiveTagNew">Cadastrar nova TAG</button></div><div id="correctiveTagResults" hidden></div><p class="muted" id="correctiveTagHint">Escolha uma TAG existente ou digite uma nova. O cadastro é criado ao salvar o ponto com TAG e área.</p>';
+  label.after(panel);group.set(panel,{step:0,optional:false});
+  label.classList.add('corrective-tag-label');oldFill?.classList.add('corrective-tag-legacy');
+  const list=panel.querySelector('#correctiveTagResults'),toggle=panel.querySelector('#correctiveTagToggle');
+  let rows=[],loading=false,loaded=false,request=0,filter='',open=false;
+  const normalize=v=>String(v||'').trim().toUpperCase();
+  function draw(){
+   list.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(!open)return;
+   list.replaceChildren();
+   const query=document.createElement('input');query.type='search';query.placeholder='Pesquisar TAG, área ou equipamento';query.setAttribute('aria-label','Pesquisar TAG cadastrada');query.value=filter;
+   const results=document.createElement('div');results.className='corrective-tag-results';
+   function matches(){
+    results.replaceChildren();
+    const q=normalize(filter),items=rows.filter(row=>normalize([row.tag,row.area,row.equipment].join(' ')).includes(q));
+    for(const row of items.slice(0,60)){
+     const button=document.createElement('button');button.type='button';button.className='secondary';
+     const name=document.createElement('strong');name.textContent=row.tag;
+     const detail=document.createElement('small');detail.textContent=[row.area,row.equipment].filter(Boolean).join(' · ');
+     button.append(name,detail);button.onclick=()=>{
+      if(tag.value.trim()&&normalize(tag.value)!==normalize(row.tag)&&!confirm('Trocar a TAG deste ponto? Os textos e as fotos serão mantidos; revise antes de salvar.'))return;
+      tag.value=row.tag;$('area').value=row.area||$('area').value;$('equipment').value=row.equipment||'';
+      if(row.area)window.VistoriaAreaDefault?.markSpecific();
+      correctiveEquipmentLast=null;correctiveEquipmentUI?.sync();open=false;draw();
+      tag.dispatchEvent(new Event('input',{bubbles:true}));save();
+     };results.append(button);
+    }
+    if(!items.length){const message=document.createElement('p');message.className='muted';message.textContent=loading?'Carregando cadastro…':loaded?'Nenhuma TAG encontrada.':'Cadastro indisponível. Digite a TAG manualmente.';results.append(message);}
+   }
+   query.oninput=()=>{filter=query.value;matches();};list.append(query,results);matches();
+  }
+  async function load(){
+   const id=++request;loading=true;draw();
+   try{if(!historyReady||!window.exportEquipmentCatalog)throw Error('Cadastro indisponível');const result=await window.exportEquipmentCatalog();if(id!==request)return;rows=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));loaded=true;}catch{if(id!==request)return;loaded=false;}finally{if(id===request){loading=false;draw();if(open)list.querySelector('input')?.focus();}}
+  }
+  toggle.onclick=()=>{open=!open;filter='';draw();if(open)void load();};
+  panel.querySelector('#correctiveTagNew').onclick=()=>{
+   open=false;draw();tag.focus();tag.select();panel.querySelector('#correctiveTagHint').textContent='Digite a nova TAG, informe área e tipo de equipamento e salve a corretiva.';
+  };
+  correctiveTagUI={panel,label,close(){if(open){open=false;draw();}}};
+ }
  function showCorrectiveEquipment(){
   if(!correctiveEquipmentUI)return;
   correctiveEquipmentUI.box.hidden=routine;
+  if(correctiveTagUI){correctiveTagUI.panel.hidden=routine;if(routine)correctiveTagUI.close();else if(correctiveTagUI.label.nextSibling!==correctiveTagUI.panel)correctiveTagUI.label.after(correctiveTagUI.panel);}
   if(routine)correctiveEquipmentLast=null;
   else {const {box,label,sync}=correctiveEquipmentUI;if(box.nextSibling!==label)label.before(box);sync();}
  }
@@ -1015,6 +1061,8 @@
  if(quickMode&&analysis&&!document.getElementById('analysisDraft')?.value.trim())analysis.open=false;
  window.VistoriaScaleChecklist={current(){if(!routine||!profileSelect.value.startsWith('Balança')||access.value==='blocked')throw Error('Selecione uma balança disponível na vistoria de rotina.');updateRoutineFields();if(!scaleState().valid)throw Error('Confira peso padrão, indicação, erro e limite.');const details=readScaleDetails();if(Object.entries(details).some(([k,v])=>!['name','model','activity'].includes(k)&&v!==''&&!Number.isFinite(decimal(v))))throw Error('Confira as constantes e indicações de zero.');return {meta:Object.fromEntries(metaKeys.map(k=>[k,$(k).value])),point:{...Object.fromEntries(itemKeys.map(k=>[k,$(k).value])),photos:structuredClone(photos)},editing};}};
  installCorrectiveEquipment();
+ installCorrectiveTag();
  style.textContent+="\n #form .corrective-equipment-picker[hidden]{display:none!important}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;grid-column:1/-1}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker label{margin:0;min-width:0}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker p{grid-column:1/-1;margin:0;font-size:12px}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-manual[data-manual=\"false\"]{display:none!important}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-manual[data-manual=\"true\"]{grid-column:1/-1}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker select{min-height:44px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields{gap:9px 12px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#area),#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#pointWorkOrder){grid-column:span 3}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"] .quick-section-title{background:#f3eef9;border:0;border-radius:8px;padding:10px 12px;margin:12px 0 3px;font-size:15px}\n #form[data-inspection-mode=\"corrective\"] textarea{min-height:110px;resize:vertical;line-height:1.5}\n #form[data-inspection-mode=\"corrective\"] #problem,#form[data-inspection-mode=\"corrective\"] #action,#form[data-inspection-mode=\"corrective\"] #completionWork,#form[data-inspection-mode=\"corrective\"] #analysisDraft{min-height:145px}\n #form[data-inspection-mode=\"corrective\"] .tag-fill{min-height:42px}\n #form[data-inspection-mode=\"corrective\"] .photo .filebtn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row{flex-wrap:wrap}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row #submit{flex:1 0 100%;min-height:48px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row #deleteEditingPoint{flex:1 0 100%;background:transparent;color:#9c3729;border:0;min-height:40px;font-size:12px}\n @media(max-width:750px){#form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker{grid-template-columns:minmax(0,1fr)}#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#area),#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#pointWorkOrder){grid-column:1/-1}}\n ";
+ style.textContent+="\n #form .corrective-tag-panel[hidden],#form #correctiveTagResults[hidden]{display:none!important}\n #form[data-inspection-mode=\"corrective\"] .corrective-tag-legacy{display:none!important}\n #form[data-inspection-mode=\"corrective\"] .corrective-tag-label{grid-column:1/-1;background:#edf5ff;border:1px solid #4385d4;border-radius:10px;padding:12px;color:#174b92;font-weight:750}\n #form[data-inspection-mode=\"corrective\"] .corrective-tag-label input{background:white;margin-top:6px}\n #form .corrective-tag-panel{grid-column:1/-1;min-width:0}\n #form .corrective-tag-actions{display:flex;gap:8px;flex-wrap:wrap}\n #form .corrective-tag-actions button{flex:1 1 160px;min-height:44px}\n #form .corrective-tag-panel p{font-size:12px;margin:7px 0}\n #form #correctiveTagResults{border:1px solid #d9e2f0;border-radius:10px;padding:10px;margin-top:8px;background:white}\n #form .corrective-tag-results{max-height:260px;overflow:auto;display:grid;gap:5px;margin-top:8px}\n #form .corrective-tag-results button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;min-height:48px;white-space:normal}\n #form .corrective-tag-results small{font-size:12px;font-weight:400}\n ";
  render();
 })();
