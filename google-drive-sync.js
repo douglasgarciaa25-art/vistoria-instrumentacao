@@ -683,12 +683,18 @@
   // Rendering turns absent strings into ''. Keep all actual values and all
   // other fields exact, including photos, histories, IDs and pending editing.
   function sameLegacyEditorProjection(live,stored){
+    // Copy only the containers being normalized; large photo arrays are not cloned.
+    const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+    const withDefaults=(obj,keys)=>{
+      const result={...obj};
+      for(const key of keys)if(result[key]===undefined)result[key]='';
+      return result;
+    };
     const normalize=doc=>{
-      const copy=structuredClone(doc);
-      for(const [obj,keys] of [[copy?.meta,['sourcePdf','sourcePdfName','sourcePdfRecovered']],[copy?.pending?.fields,['completionDate','completionWork','completionBy','analysisHistory','analysisDraft']]]){
-        if(!obj||typeof obj!=='object'||Array.isArray(obj))continue;
-        for(const key of keys)if(obj[key]===undefined)obj[key]='';
-      }
+      if(!object(doc))return doc;
+      const copy={...doc};
+      if(object(doc.meta))copy.meta=withDefaults(doc.meta,['sourcePdf','sourcePdfName','sourcePdfRecovered']);
+      if(object(doc.pending)&&object(doc.pending.fields))copy.pending={...doc.pending,fields:withDefaults(doc.pending.fields,['completionDate','completionWork','completionBy','analysisHistory','analysisDraft'])};
       return copy;
     };
     return sameEditorDocument(normalize(live),normalize(stored));
@@ -1757,7 +1763,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v254';
+  const SYNC_DIAGNOSTIC_VERSION='v255';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
