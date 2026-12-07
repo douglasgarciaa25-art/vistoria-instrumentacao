@@ -6,7 +6,7 @@ ALTER TABLE public.vistoria_leader_notices DROP CONSTRAINT vistoria_leader_notic
  (kind IN ('leader_daily','weekly_ready') AND unit IN ('BV','DW')) OR
  (kind='leader_critical' AND char_length(unit) BETWEEN 1 AND 160 AND unit !~ '[[:cntrl:]<>]'));
 CREATE OR REPLACE FUNCTION public.vistoria_enqueue_weekly_ready_notice()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
 DECLARE p jsonb; planned jsonb; corrective jsonb;
 BEGIN
  IF NEW.week<=OLD.week OR NEW.unit NOT IN ('BV','DW') OR NEW.confirmed_by IS DISTINCT FROM 'system:sheet-week-ready' THEN RETURN NEW; END IF;
@@ -30,4 +30,5 @@ EXCEPTION WHEN others THEN
 END
 $fn$;
 REVOKE ALL ON FUNCTION public.vistoria_enqueue_weekly_ready_notice() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.vistoria_enqueue_weekly_ready_notice() TO service_role;
 CREATE TRIGGER vistoria_weekly_ready_notice AFTER UPDATE OF week ON public.vistoria_weekly_direct_binding FOR EACH ROW WHEN (NEW.week>OLD.week) EXECUTE FUNCTION public.vistoria_enqueue_weekly_ready_notice();
