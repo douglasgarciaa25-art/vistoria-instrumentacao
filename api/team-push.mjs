@@ -1,12 +1,16 @@
 import {currentSmartHours,currentProfileOperations} from '../smart-current-server.mjs';
 import {availabilityHistory,markAvailabilityRead,drainAvailabilityPush} from '../team-availability-notices.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
-import {drainLeaderNotices,drainWeeklyReadyNotices,leaderHistory,markLeaderRead,acknowledgeLeaderNotice} from '../leader-notices-server.mjs';
+import {drainLeaderNotices,drainWeeklyReadyNotices,drainPendingLaunchNotices,leaderHistory,markLeaderRead,acknowledgeLeaderNotice} from '../leader-notices-server.mjs';
 import {config,validateSubscription,endpointHash,sendNotification,drainPush,drainHoursPush} from '../vistoria-push-server.mjs';
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  const reply=(s,data)=>res.status(s).json(data);
  try{
+  if(req.query?.pendingLaunch==='1'){
+   if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)return reply(403,{error:'Acesso não aprovado'});
+   return reply(200,await drainPendingLaunchNotices());
+  }
   if(req.query?.leader==='1'){
    if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)return reply(403,{error:'Acesso não aprovado'});
    return reply(200,await drainLeaderNotices());
