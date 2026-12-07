@@ -165,3 +165,17 @@ test('guia iOS distingue Safari, app instalado, iPad em modo desktop e Android',
  }
  const pwa=readFileSync(new URL('./pwa.js',import.meta.url),'utf8');assert.match(pwa,/Como instalar no iPhone\/iPad/);assert.match(pwa,/Abrir como App da Web/);
 });
+
+
+test('Edge Windows admite WNS sem abrir o servidor a destinos arbitrários',async()=>{
+ const {validateSubscription,sendNotification}=await import('./vistoria-push-server.mjs');
+ const keys={p256dh:Buffer.alloc(65,4).toString('base64url'),auth:Buffer.alloc(16,7).toString('base64url')};
+ const win={endpoint:'https://wns2-by3p.notify.windows.com/?fixture=1',keys};
+ assert.equal(validateSubscription(win).endpoint,win.endpoint);
+ for(const endpoint of ['https://notify.windows.com.attacker.example/x','https://badnotify.windows.com/x','https://evil.example/x','http://wns2-by3p.notify.windows.com/x','https://wns2-by3p.notify.windows.com:444/x','https://user@wns2-by3p.notify.windows.com/x','https://127.0.0.1/x'])assert.throws(()=>validateSubscription({endpoint,keys}),/não autorizado/);
+ let options;const send=async(s,p,o)=>{options=o;assert.equal(JSON.parse(p).kind,'vistoria-push-test');return {statusCode:201};};
+ const vapid={subject:'https://vistoria-instrumentacao.vercel.app',publicKey:'fixture',privateKey:'fixture'};
+ await sendNotification(win,{kind:'vistoria-push-test'},{vapid,send});assert.equal(options.headers['X-WNS-Type'],'wns/raw');assert.equal(options.headers['Content-Type'],'application/octet-stream');
+ for(const host of ['fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com']){const sub={endpoint:'https://'+host+'/fixture',keys};assert.equal(validateSubscription(sub).endpoint,sub.endpoint);await sendNotification(sub,{kind:'vistoria-push-test'},{vapid,send});assert.equal(options.headers,undefined);}
+ assert.throws(()=>validateSubscription({...win,keys:{...keys,auth:'invalid'}}),/Chaves/);
+});

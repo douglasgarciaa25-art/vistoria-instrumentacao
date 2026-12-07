@@ -84,7 +84,7 @@ export default async function handler(req,res){
   if(!vapid)return reply(503,{error:'Notificações em segundo plano ainda indisponíveis'});
   if(req.method==='GET')return reply(200,{publicKey:vapid.publicKey});
   if(!['POST','DELETE'].includes(req.method))return reply(405,{error:'Método inválido'});
-  let sub;try{sub=validateSubscription(req.body?.subscription)}catch{return reply(400,{error:'Inscrição de notificação inválida'})}
+  let sub;try{sub=validateSubscription(req.body?.subscription)}catch(e){const detail=e?.message==='Provedor de push não autorizado'?'Provedor de notificações não compatível. Tente Chrome, Edge ou Firefox atualizado.':e?.message==='Chaves de inscrição inválidas'?'Chaves de inscrição inválidas. Confira a permissão do navegador e reative as notificações.':'Inscrição de notificação inválida';return reply(400,{error:detail});}
   const hash=endpointHash(sub),scope='vistoria_push_subscriptions?endpoint_hash=eq.'+hash+'&owner_subject=eq.'+encodeURIComponent(m.google_subject);
   if(req.method==='DELETE'){await teamDb(scope,{method:'DELETE'});return reply(200,{ok:true});}
   // Consulta somente leitura: confirma a inscrição deste aparelho e da conta autenticada.

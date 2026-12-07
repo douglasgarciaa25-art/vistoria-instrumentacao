@@ -2,10 +2,12 @@ import webpush from 'web-push';
 import {createHash} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
 const providers=new Set(['fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com']);
+// Edge on Windows uses Microsoft WNS. Permit only the provider's exact DNS suffix, never arbitrary HTTPS endpoints.
+const microsoftPush=host=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.notify\.windows\.com$/.test(host);
 export function validateSubscription(input){
  if(!input||typeof input.endpoint!=='string'||input.endpoint.length>2048)throw Error('Inscrição inválida');
  const u=new URL(input.endpoint);
- if(u.protocol!=='https:'||u.username||u.password||u.port||u.hash||!providers.has(u.hostname))throw Error('Provedor de push não autorizado');
+ if(u.protocol!=='https:'||u.username||u.password||u.port||u.hash||!(providers.has(u.hostname)||microsoftPush(u.hostname)))throw Error('Provedor de push não autorizado');
  const {p256dh,auth}=input.keys||{};
  const b64=(v,n)=>typeof v==='string'&&/^[A-Za-z0-9_-]+$/.test(v)&&Buffer.from(v,'base64url').length===n;
  if(!b64(p256dh,65)||!b64(auth,16))throw Error('Chaves de inscrição inválidas');
@@ -21,7 +23,8 @@ export async function sendNotification(subscription,payload,{vapid=config(),send
  if(!vapid)throw Error('Push não configurado');
  const critical=payload.kind==='leader-critical',daily=payload.kind==='leader-daily',test=payload.kind==='vistoria-push-test';
  const identity=payload.noticeId||payload.jobId||payload.reportId;
- return send(validateSubscription(subscription),JSON.stringify(payload),{vapidDetails:vapid,TTL:test?60:daily?3600:critical?7200:86400,urgency:critical?'high':'normal',timeout:5000,...(identity?{topic:createHash('sha256').update(payload.kind+':'+identity).digest('base64url').slice(0,32)}:{})});
+ const validated=validateSubscription(subscription),windows=microsoftPush(new URL(validated.endpoint).hostname);
+ return send(validated,JSON.stringify(payload),{vapidDetails:vapid,TTL:test?60:daily?3600:critical?7200:86400,urgency:critical?'high':'normal',timeout:5000,...(windows?{headers:{'X-WNS-Type':'wns/raw','Content-Type':'application/octet-stream'}}:{}),...(identity?{topic:createHash('sha256').update(payload.kind+':'+identity).digest('base64url').slice(0,32)}:{})});
 }
 export async function drainPush(reportId=null,{db=teamDb,send=sendNotification,vapid=config(),now=new Date()}={}){
  if(!vapid)return {sent:0,configured:false};
