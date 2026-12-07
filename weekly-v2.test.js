@@ -631,7 +631,8 @@ test('não execução justificada exige status NÃO, identidade única e semana 
 
 
 test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confirmados',async()=>{
- const {readLiveManager}=await import('./api/weekly-v2.mjs');
+ const {readLiveManager,currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
+ const w=currentProgrammingWeek();
  const labels=['Total programado HH','Quantidade de ordens programadas','Ordens concluídas','HH Realizado','Não Programado N° Ordens','Não Programado HH','Aderência à programação','Utilização padrão','Disponível padrão','Aderência ao HH Programado'];
  for(const unit of ['BV','DW']){
   const p=Array.from({length:35},()=>Array(15).fill('')),c=Array.from({length:35},()=>Array(15).fill(''));
