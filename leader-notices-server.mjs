@@ -282,7 +282,10 @@ export async function drainPendingLaunchNotices({db=teamDb,send=sendNotification
  for(const unit of UNITS){
   if(Date.now()>=deadline)break;
   const group=p.groups.find(g=>g.unit===unit&&g.planned&&!g.read_only);
-  if(!group||p.week_transitions?.[unit]?.marker!=='SEMANA '+week+' | PRONTA'||!bindings?.some(b=>b.unit===unit&&b.week===week&&b.signature===C.directSignature(p.groups,unit)))continue;
+  const transition=p.week_transitions?.[unit];
+  if(!group||transition?.marker!=='SEMANA '+week+' | PRONTA'||!bindings?.some(b=>b.unit===unit&&b.week===week))continue;
+  // The ready marker and rows come from the same refresh. The binding can predate an edit within this week.
+  if(transition.signature!==C.directSignature(p.groups,unit))continue;
   const pending=await db('vistoria_weekly_direct_jobs?unit=eq.'+enc(unit)+'&week=eq.'+enc(week)+'&state=neq.synced&select=id&limit=1');
   if(!Array.isArray(pending)||pending.length)continue;
   const count=pendingLaunchRows(p.groups,unit,day,week).length;if(!count)continue;

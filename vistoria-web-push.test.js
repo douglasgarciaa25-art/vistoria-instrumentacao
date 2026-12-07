@@ -187,3 +187,25 @@ test('solicitação no cabeçalho para todo aprovado sem inscrição confirmada 
  assert.match(ui,/headerApprovedToken=member\?\.status==='approved'\?token:''/);assert.match(ui,/noticeActive&&noticeConfirmedToken===accessToken/);assert.match(ui,/headerNoticeButton\.hidden=mode==='hidden'/);assert.match(ui,/header\.append\(headerNoticeButton\)/);assert.match(ui,/void noticeButton\.onclick\(\)/);assert.match(ui,/vistoria-weekly-account',\(\)=>\{headerApprovedToken=''/);
  const css=readFileSync(new URL('./cloud-dashboard.css',import.meta.url),'utf8');assert.match(css,/\.vn-enable-notices\[hidden\]\{display:none!important\}/);
 });
+
+test('lembrete das 15h30 mantém as duas áreas após revisão da estimativa na mesma semana',async()=>{
+ const {drainPendingLaunchNotices}=await import('./leader-notices-server.mjs');
+ const C=globalThis.VistoriaWeeklyCore,week='2026-12-07',now=new Date(week+'T18:30:03Z');
+ const groups=['BV','DW'].map(unit=>({unit,planned:true,techs:[unit],items:[{os:unit+'01',description:'Teste',day:'SEGUNDA',tag:'PT',planned_minutes:120,total_minutes:0,technicians:[{minutes:0}]}]}));
+ const bindings=groups.map(({unit})=>({week,unit,signature:C.directSignature(groups,unit)}));
+ groups[0].items[0].planned_minutes=60;
+ const transitions=Object.fromEntries(groups.map(({unit})=>[unit,{marker:'SEMANA '+week+' | PRONTA',signature:C.directSignature(groups,unit)}]));
+ const notices=new Map();
+ async function db(path,options){
+  if(path.startsWith('vistoria_weekly_sheet_reference?'))return [{original_updated_at:now.toISOString(),original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups,week_transitions:transitions}}];
+  if(path.startsWith('vistoria_weekly_direct_binding?'))return bindings;
+  if(path.startsWith('vistoria_weekly_direct_jobs?'))return [];
+  if(path.startsWith('vistoria_members?'))return [{google_subject:'admin',status:'approved',role:'admin'}];
+  if(path.startsWith('vistoria_leader_notices?on_conflict=')){const e=JSON.parse(options.body);if(notices.has(e.event_id))return [];notices.set(e.event_id,e.unit);return [e];}
+  throw Error(path);
+ }
+ const run=()=>drainPendingLaunchNotices({now,db,vapid:null});
+ assert.equal((await run()).created,2);assert.deepEqual([...notices.values()],['BV','DW']);
+ assert.equal((await run()).created,0);
+ notices.clear();transitions.BV.signature='desatualizada';await run();assert.deepEqual([...notices.values()],['DW']);
+});
