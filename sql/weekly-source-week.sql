@@ -28,7 +28,11 @@ begin
   end if;
   if old.source_verified and not new.source_verified then new.source_verified:=true; end if;
  elsif not new.source_verified or new.confirmed_by is distinct from 'source:week-marker' then
-  raise exception 'Aguardando confirmação inicial da semana na planilha';
+  -- PostgreSQL invokes BEFORE INSERT before ON CONFLICT UPDATE. Permit only
+  -- existing same-week upserts; the UPDATE trigger still forbids rollover.
+  if not exists(select 1 from public.vistoria_weekly_direct_binding b where b.unit=new.unit and b.week=new.week) then
+   raise exception 'Aguardando confirmação inicial da semana na planilha';
+  end if;
  end if;
  return new;
 end;
