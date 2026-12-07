@@ -1322,7 +1322,7 @@
           // A lost local baseline may be recovered only from an account-scoped snapshot independently verified on the server.
           try{
             const cached=await idbReq(db.transaction('draft').objectStore('draft').get(teamSnapshotKey(member.google_subject,item.report_id)));
-            if(cached?.document&&Number.isSafeInteger(cached.revision)&&cached.revision>=1&&cached.revision<=item.revision&&typeof cached.hash==='string'&&await confirmedTeamBase(cached.document,cached.hash)){
+            if(cached?.document&&Number.isSafeInteger(cached.revision)&&cached.revision>=1&&cached.revision<=item.revision&&typeof cached.hash==='string'&&await confirmedTeamBase(cached.document,cached.hash)&& (localHash===cached.hash||queuedConflicts.some(j=>j.id===item.report_id&&j.subject===member.google_subject&&j.revision===cached.revision&&j.baseHash===cached.hash&&j.hash===localHash&&!j.integrityError))){
               const historical=await reportRequest('GET',item.report_id,null,false,false,cached.revision);
               if(historical.revision===cached.revision&&historical.document&&await confirmedTeamBase(historical.document,cached.hash)&&accessToken===runToken&&validToken()&&queueMember?.google_subject===member.google_subject){
                 previous={revision:cached.revision,hash:cached.hash};baseline[item.report_id]=previous;localStorage.setItem(key,JSON.stringify(baseline));
@@ -1338,7 +1338,7 @@
           const latest=await idbReq(db.transaction('reports').objectStore('reports').get(item.report_id));
           if(!latest||await digest(latest.document)!==localHash){teamDeferred++;continue;}
           const receivedHash=await digest(received.originalDocument||received.document);
-          if(receivedHash===localHash||await confirmedTeamBase(received.originalDocument||received.document,localHash)){
+          if(receivedHash===localHash){
             baseline[item.report_id]={revision:received.revision,hash:receivedHash};
             localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,item.report_id,received.revision,received.originalDocument||received.document);markTeamRenewed(item.report_id,received.revision);
             continue;
