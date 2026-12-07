@@ -644,8 +644,9 @@
     if(!line){line=document.createElement('p');line.dataset.reportSyncIndicator='1';line.style.cssText='font-size:12px;font-weight:700;margin:5px 0';card.querySelector('h3')?.after(line);}
     const error=syncRecordFailures.get(id),state=states.get(id)||'Aguardando confirmação';
     const confirmed=!error&&state.startsWith('Revisão confirmada');
-    line.style.color=error?'#b91c1c':confirmed?'#2456a6':'#9a580a';
-    line.textContent=error?'● Falha no envio · '+error:confirmed?'● Sincronizada · '+state:'● '+state;
+    const editorWaiting=Boolean(error&&editorSyncIssue(id+': '+error));
+    line.style.color=error&&!editorWaiting?'#b91c1c':confirmed?'#2456a6':'#9a580a';
+    line.textContent=editorWaiting?'● Recuperação do salvamento · dados preservados':error?'● Falha no envio · '+error:confirmed?'● Sincronizada · '+state:'● '+state;
    }
   }
   async function showPendingQueue(member){
@@ -672,10 +673,24 @@
     }catch{if(generation===queueGeneration){cloudPendingSnapshot=null;paintCloudPending();host.textContent='Não foi possível consultar as alterações locais.';}}finally{queueRunning=false;if(generation!==queueGeneration&&queueMember)void showPendingQueue(queueMember);}
   }
   // Não sobrescrever nem publicar dados digitados que ainda não foram salvos.
+  // Same JSON values, ignoring only object-property order, never array order.
+  function sameEditorDocument(a,b){
+    if(JSON.stringify(a)===JSON.stringify(b))return true;
+    const canonical=v=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':JSON.stringify(v);
+    return canonical(a)===canonical(b);
+  }
   async function activeMatchesSaved(id,savedHash) {
     if(typeof activeReportId==='undefined'||activeReportId!==id)return true;
     if(saveTimer||historyBusy||busy||!historyReady)return false;
-    return await digest(data())===savedHash;
+    const snapshot=JSON.stringify(data()),live=JSON.parse(snapshot);
+    const unchanged=()=>activeReportId===id&&!saveTimer&&!historyBusy&&!busy&&historyReady&&JSON.stringify(data())===snapshot;
+    if(await digest(live)===savedHash)return unchanged();
+    // A different key order is not an edit. The actual durable row must
+    // still match the expected hash and contain exactly the same values.
+    if(!unchanged()||typeof db==='undefined'||!db||typeof idbReq!=='function')return false;
+    const row=await idbReq(db.transaction('reports').objectStore('reports').get(id));
+    if(!row||await digest(row.document)!==savedHash)return false;
+    return unchanged()&&sameEditorDocument(live,row.document);
   }
   // Renovação atômica: uma única linha por ID; o rascunho atual acompanha a revisão.
   // Sem base comprovada, guarda o original na área de conflitos, não em outra vistoria.
@@ -686,7 +701,7 @@
     if(typeof persistQueue!=='undefined')await persistQueue.catch(()=>{});
     if(activeAtStart&&!await activeMatchesSaved(id,original?await digest(original.document):null))return false;
     const sessionOK=()=>queueMember?.google_subject===account&&validToken()&&accessToken===token;
-    const editorOK=()=>activeReportId!==id||(!saveTimer&&!historyBusy&&!busy&&historyReady&&expected!==null&&JSON.stringify(data())===expected);
+    const editorOK=()=>activeReportId!==id||(!saveTimer&&!historyBusy&&!busy&&historyReady&&expected!==null&&sameEditorDocument(data(),original.document));
     if(!sessionOK()||!editorOK())return false;
     const tx=db.transaction(['reports','draft','trash'],'readwrite'),done=txDone(tx),store=tx.objectStore('reports'),draft=tx.objectStore('draft'),trash=tx.objectStore('trash');
     let changed=false;
@@ -953,7 +968,9 @@
   }
   async function sendTeamRevision(account,row,previous,hash){
     const id=row.id,token=accessToken,patch=await prepareTeamPatch(account,id,previous,row.document);
-    if(queueMember?.google_subject!==account||accessToken!==token||!validToken()||!await activeMatchesSaved(id,hash))throw Error('Edição ou sessão alterada durante preparação');
+    if(queueMember?.google_subject!==account||accessToken!==token||!validToken())throw Error('Sessão alterada durante preparação');
+    if(!await activeMatchesSaved(id,hash)){const error=Error('Edição ou sessão alterada durante preparação');error.editorPending=true;throw error;}
+    if(queueMember?.google_subject!==account||accessToken!==token||!validToken())throw Error('Sessão alterada durante preparação');
     let receipt;
     if(patch){
       try{receipt=await reportRequest('POST',id,patch);}
@@ -1044,7 +1061,7 @@
     const setResult=message=>{if(accessToken===runToken)setTeamSyncStatus(message);};
     let teamSent=0,teamReceived=0,teamConflicts=0,teamDeferred=0,teamRecovered=0,trashPending=0,trashFailures=0,trashChecked=false;const trashDetails=[];
     const conflictFields=[],failures=[],deferredDetails=[];
-    const defer=(id,reason)=>{teamDeferred++;deferredDetails.push(id+': '+reason);syncRecordFailures.set(id,reason);};
+    const defer=(id,reason)=>{const detail=id+': '+reason;if(deferredDetails.includes(detail))return;teamDeferred++;deferredDetails.push(detail);syncRecordFailures.set(id,reason);};
     const failed=(id,e)=>{teamDeferred++;failures.push(id+': '+(e?.message||'Falha na sincronização'));if(typeof syncRecordFailures!=='undefined')syncRecordFailures.set(id,e?.message||'Falha na sincronização');};
     const trashFailed=(id,e)=>{trashFailures++;trashPending++;trashDetails.push(id+': '+(e?.message||'Falha na lixeira'));failed(id,e);};
     if(typeof syncRecordFailures!=='undefined')syncRecordFailures.clear();
@@ -1279,7 +1296,7 @@
           localStorage.setItem(key,JSON.stringify(baseline));teamSent++;
           await rememberTeamSnapshot(member.google_subject,item.report_id,d.revision,row.document);
           markTeamRenewed(item.report_id,d.revision);
-        }catch(e){failed(item.report_id,e);if(e?.status===409&&typeof scheduleTeamSync==='function')scheduleTeamSync(500);}
+        }catch(e){if(e?.editorPending)defer(item.report_id,'Editor aberto ou alteração ainda não salva; salve e feche a vistoria para sincronizar.');else failed(item.report_id,e);if(e?.status===409&&typeof scheduleTeamSync==='function')scheduleTeamSync(500);}
       }
       if(accessToken!==runToken||!validToken())return;
       await showPendingQueue(member);
@@ -1298,6 +1315,7 @@
         (conflictFields.length?' Campos em conflito: '+conflictFields.join(' | ')+'. Versões preservadas.':''));
       const outcome={member,pending:teamDeferred,failures:failures.length,conflicts:teamConflicts,missing,details:[...failures,...deferredDetails,...conflictFields].slice(0,5),trash:{checked:trashChecked,pending:trashPending,failures:trashFailures,details:trashDetails.slice(0,8)}};
       if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(outcome,runToken);
+      if(typeof scheduleEditorRecovery==='function')scheduleEditorRecovery(outcome,runToken);
       return outcome;
     }catch(e){setResult('Equipe: sincronização pendente — '+e.message);if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(null,runToken);}
     finally{teamRunning=false;}
@@ -1617,7 +1635,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v218';
+  const SYNC_DIAGNOSTIC_VERSION='v248';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
@@ -1677,6 +1695,18 @@
   function editorSyncIssue(detail){
    const match=/^([A-Za-z0-9_-]{1,100}): Editor aberto ou alteração ainda não salva; salve e feche a vistoria para sincronizar\.$/.exec(String(detail||''));
    return match?match[1]:null;
+  }
+  // Three quick retries, isolated by authenticated account and report IDs.
+  // The ordinary poll and saved-event queue continue afterwards.
+  let editorRecoveryState=null;
+  function scheduleEditorRecovery(team,token){
+    if(!editorOnlyPending(team)){editorRecoveryState=null;return;}
+    if(token!==accessToken||!validToken()||navigator.onLine===false)return;
+    const key=queueMember?.google_subject+':'+team.details.map(editorSyncIssue).sort().join(',');
+    if(!editorRecoveryState||editorRecoveryState.key!==key)editorRecoveryState={key,attempts:0};
+    if(editorRecoveryState.attempts>=3)return;
+    editorRecoveryState.attempts++;
+    scheduleTeamSync(1500*editorRecoveryState.attempts);
   }
   function editorOnlyPending(team){
    return Boolean(team&&team.pending>0&&team.failures===0&&team.conflicts===0&&team.missing===0&&frontTrashOK(team)&&Array.isArray(team.details)&&team.details.length===team.pending&&team.details.every(editorSyncIssue));
@@ -1742,7 +1772,7 @@
    frontTeamOutcome={team,token,at:Date.now()};
    if(fullSyncRunning)return;
    markTeamStages(team);
-   if(!frontTeamOK(team)||team?.trash&&!frontTrashOK(team)){fullSyncState='pending';fullSyncDetail=frontTeamDescription(team);return;}
+   if(!frontTeamOK(team)||team?.trash&&!frontTrashOK(team)){fullSyncState='pending';fullSyncDetail=frontTeamDescription(team);if(editorOnlyPending(team)&&frontOtherConfirmation?.ok){frontFailureGate.reset();fullSyncDetail='Vistoria aguardando recuperação automática do salvamento; dados preservados.';}return;}
    const other=frontOtherConfirmation;
    if(other&&other.token===token&&other.epoch===fullSyncEpoch&&Date.now()-other.at<=300000&&other.ok){confirmFrontSync();paintFrontSyncAlert();}
   }

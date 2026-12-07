@@ -188,7 +188,7 @@ test('renovação transacional preserva ID, rascunho, originais e edição conco
      if(changed)reports.set(id,{id,document:{meta:{title:'Outra edição'},records:[]}});
      return tx;
    }};
-   const context={db,txDone:t=>t.promise,activeReportId:active?id:'outra',accessToken:'token',queueMember:member,validToken:()=>true,saveTimer:dirty?1:null,historyBusy:false,busy:0,historyReady:true,data:()=>old,digest:async d=>JSON.stringify(d),activeMatchesSaved:async()=>!dirty,persistQueue:Promise.resolve(),reset(){},fill(d){filled=d;},$:()=>null,structuredClone,crypto:{randomUUID:()=> 'archive-001'},canRestoreTeamTrash:()=>false};
+   const context={db,txDone:t=>t.promise,activeReportId:active?id:'outra',accessToken:'token',queueMember:member,validToken:()=>true,saveTimer:dirty?1:null,historyBusy:false,busy:0,historyReady:true,data:()=>old,digest:async d=>JSON.stringify(d),activeMatchesSaved:async()=>!dirty,sameEditorDocument:(a,b)=>JSON.stringify(a)===JSON.stringify(b),persistQueue:Promise.resolve(),reset(){},fill(d){filled=d;},$:()=>null,structuredClone,crypto:{randomUUID:()=> 'archive-001'},canRestoreTeamTrash:()=>false};
    const replace=vm.runInNewContext('('+found[0].trim()+')',context);
    const result=await replace({report_id:id,updated_at:'2026-11-24T00:00:00Z'},row,next,member,archive);
    return {result,reports,draft,filled};
@@ -883,4 +883,31 @@ test('diagnóstico alterado não fica preso no intervalo de 30 segundos e envios
  fields.filterArea.value='';fields.filterPriority.value='';assert.equal(fn({records:[]},'__all'),true);
  assert.doesNotMatch(src,/\bmatchesFilters\(r\.document/);
  assert.match(file('sw.js'),/return await cache\.match\(url.pathname\)\|\|response/);
+ });
+
+ test('editor checks exact durable values and rejects changes during asynchronous hashing',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  function sameEditorDocument('),src.indexOf('  // Renovação atômica:'));
+ let live={a:1,b:[2,3]},row={id:'a',document:{b:[2,3],a:1}};
+ const context={activeReportId:'a',saveTimer:null,historyBusy:false,busy:0,historyReady:true,data:()=>live,digest:async d=>JSON.stringify(d),db:{transaction:()=>({objectStore:()=>({get:()=>row})})},idbReq:async x=>x};
+ const guard=vm.runInNewContext(block+';activeMatchesSaved',context);
+ assert.equal(await guard('a',JSON.stringify(row.document)),true);
+ live={a:1,b:[3,2]};assert.equal(await guard('a',JSON.stringify(row.document)),false);
+ live={a:1,b:[2,3]};assert.equal(await guard('a','wrong hash'),false);
+ context.digest=async d=>{context.saveTimer=1;return JSON.stringify(d);};
+ assert.equal(await guard('a',JSON.stringify(live)),false);
+ context.saveTimer=null;context.digest=async d=>{live={a:9,b:[2,3]};return JSON.stringify(d);};
+ const before=JSON.stringify(live);assert.equal(await guard('a',before),false);
+ });
+ test('recuperação automática tem limite e preserva a classificação de conflito real',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  let editorRecoveryState=null;'),src.indexOf('  function syncReportLabel('));
+ const retries=[],context={accessToken:'t',validToken:()=>true,navigator:{onLine:true},queueMember:{google_subject:'tech'},editorSyncIssue:s=>s==='editor'?'a':null,frontTrashOK:t=>t.trash?.checked===true,scheduleTeamSync:d=>retries.push(d)};
+ const retry=vm.runInNewContext(block+';scheduleEditorRecovery',context),team={pending:1,failures:0,conflicts:0,missing:0,details:['editor'],trash:{checked:true}};
+ for(let i=0;i<5;i++)retry(team,'t');
+ assert.deepEqual(retries,[1500,3000,4500]);
+ retry({...team,conflicts:1},'t');assert.equal(retries.length,3);
+ retry(team,'t');assert.equal(retries.length,4);
+ context.queueMember.google_subject='other';retry(team,'t');assert.equal(retries.length,5);
+ context.navigator.onLine=false;retry(team,'t');assert.equal(retries.length,5);
  });
