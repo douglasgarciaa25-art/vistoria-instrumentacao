@@ -146,7 +146,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
       const periods=Object.fromEntries(await Promise.all([...new Set(direct.groups.map(g=>g.unit))].map(async unit=>{const b=direct.bindings.find(x=>x.unit===unit);return [unit,{week:b?.week||null,ready:await periodReady(b,direct.groups,unit,direct.week_transitions)}];})));
       // A selected historical week must never reuse the currently programmed spreadsheet.
       const visibleGroups=[];for(const [unit,period] of Object.entries(periods)){const groups=direct.groups.filter(g=>g.unit===unit);
-       if(week<(period.week||currentProgrammingWeek())){
+       if(period.week&&week<period.week){
         const boundWeek=period.week;let saved;
         try{const rows=await db('vistoria_weekly_manager_archive?unit=eq.'+eq(unit)+'&week=eq.'+eq(week)+'&select=groups,captured_at&limit=1');saved=rows?.[0];}catch{return reply(503,{error:'Histórico temporariamente indisponível. Tente atualizar a semana.'});}
         const pair=saved?.groups;
