@@ -2186,17 +2186,17 @@
    }
    panel.refreshSyncSummary=refresh;button.onclick=refresh;void refresh();
   }
-  function attachTeamAvailability(box,member){
+  function attachTeamAvailability(box,member,{personal=false}={}){
     const labels={active:'Ativo',vacation:'Férias',day_off:'Folga',leave:'Licença',absence:'Afastamento'};
     const el=(tag,t)=>{const e=document.createElement(tag);if(t)e.textContent=t;return e;};
-    const panel=el('details');panel.className='cloud-disclosure';panel.id='team-availability';panel.append(el('summary','Férias e disponibilidade da equipe'));
+    const panel=el('details');panel.className='cloud-disclosure';panel.id=personal?'vn-team-availability':'team-availability';panel.append(el('summary',personal?'Minha disponibilidade · férias e ausências':'Férias e disponibilidade da equipe'));
     const body=el('div');body.style.cssText='display:grid;gap:12px;padding:12px;min-width:0';panel.append(body);box.append(panel);
     let pending=false;
     const say=el('p');say.setAttribute('role','status');say.setAttribute('aria-live','polite');
     const btn=el('button','Atualizar situação');btn.type='button';btn.className='secondary';
     const content=el('div');content.style.cssText='display:grid;gap:10px;min-width:0';
     body.append(el('p','Registre sua ausência. A equipe pode consultar as datas; a administração pode ajustar qualquer técnico. Não altera horas ou cadastro da planilha.'),btn,say,content);
-    const req=(operation,data={})=>teamRequest('POST',{action:'availability',operation,...data});
+    const req=async(operation,data={})=>{const account=weeklyOfflineSubject();if(account!==member.google_subject||!panel.isConnected)throw Error('Conta alterada. Abra a disponibilidade novamente.');await ensureGoogleSession();if(weeklyOfflineSubject()!==account||!panel.isConnected)throw Error('Conta alterada.');const result=await teamRequest('POST',{action:'availability',operation,...data});if(weeklyOfflineSubject()!==account||!panel.isConnected)throw Error('Conta alterada.');if(operation!=='list')document.dispatchEvent(new CustomEvent('vistoria-availability-changed',{detail:{subject:account}}));return result;};
     const fmt=d=>String(d||'').split('-').reverse().join('/');
     const control=(title,node)=>{const label=el('label',title);label.style.cssText='display:grid;gap:5px;min-width:0';node.style.cssText='width:100%;min-width:0;min-height:42px;box-sizing:border-box';label.append(node);return label;};
     async function load(){
@@ -2206,16 +2206,17 @@
         const data=await req('list');if(!panel.isConnected)return;if(!Array.isArray(data.members)||!data.today)throw Error('Resposta de disponibilidade inválida.');
         content.replaceChildren();
         const form=el('form');form.style.cssText='display:grid;gap:8px;padding:12px;border:1px solid currentColor;border-radius:10px';form.append(el('strong','Cadastrar ausência'));
-        const who=el('select');for(const m of data.members.filter(x=>x.editable)){const opt=new Option(m.name+(m.own?' (você)':''),m.subject);opt.selected=m.own;who.add(opt);}
+        const who=el('select');for(const m of data.members.filter(x=>x.editable&&(!personal||x.own))){const opt=new Option(m.name+(m.own?' (você)':''),m.subject);opt.selected=m.own;who.add(opt);}
         const kind=el('select');for(const k of ['vacation','day_off','leave','absence'])kind.add(new Option(labels[k],k));
         const start=el('input'),end=el('input');start.type=end.type='date';start.required=end.required=true;start.value=end.value=data.today;end.min=data.today;if(member.role!=='admin')start.min=data.today;
         start.addEventListener('change',()=>{end.min=start.value>data.today?start.value:data.today;if(end.value<end.min)end.value=end.min;});
-        const save=el('button','Salvar período');save.type='submit';
-        form.append(control('Técnico',who),control('Situação',kind),control('Início',start),control('Último dia',end),el('small','O retorno é automático no dia seguinte ao último dia.'),save);
+        const save=el('button','Salvar período');save.type='submit';const duration=el('small');duration.setAttribute('aria-live','polite');
+        const preview=()=>{const a=Date.parse(start.value),b=Date.parse(end.value);duration.textContent=Number.isFinite(a)&&Number.isFinite(b)&&b>=a?((b-a)/86400000+1)+' dia(s) · retorno em '+fmt(new Date(b+86400000).toISOString().slice(0,10)):'Selecione um período válido.';};start.addEventListener('change',preview);end.addEventListener('change',preview);preview();
+        form.append(control('Técnico',who),control('Situação',kind),control('Início',start),control('Último dia',end),duration,el('small','A situação volta automaticamente a Ativo ao término do período.'),save);
         form.onsubmit=async e=>{e.preventDefault();if(pending||!who.value)return;if(!confirm('Confirmar '+labels[kind.value]+' de '+fmt(start.value)+' até '+fmt(end.value)+'?'))return;pending=true;save.disabled=true;try{await req('add',{subject:who.value,kind:kind.value,start_date:start.value,end_date:end.value});pending=false;await load();}catch(err){say.textContent=err.message;}finally{pending=false;save.disabled=false;}};
         if(who.options.length)content.append(form);
-        content.append(el('strong','Situação da equipe · '+fmt(data.today)));
-        for(const m of data.members.sort((a,b)=>Number(b.own)-Number(a.own)||a.name.localeCompare(b.name,'pt-BR'))){
+        content.append(el('strong',(personal?'Meus períodos':'Situação da equipe')+' · '+fmt(data.today)));
+        for(const m of data.members.filter(m=>!personal||m.own).sort((a,b)=>Number(b.own)-Number(a.own)||a.name.localeCompare(b.name,'pt-BR'))){
           const row=el('div');row.style.cssText='display:grid;gap:6px;padding:10px;border:1px solid #a2a2a280;border-radius:10px;overflow-wrap:anywhere';
           row.append(el('strong',m.name+(m.own?' (você)':'')),el('span',(m.state==='active'?'● ':'◉ ')+(labels[m.state]||'Situação desconhecida')));
           for(const p of [...m.periods].sort((a,b)=>b.start_date.localeCompare(a.start_date))){
@@ -2229,7 +2230,7 @@
         say.textContent='Situação consultada na nuvem.';
       }catch(e){say.textContent=e.message+' · Atualize para tentar novamente.';}finally{pending=false;btn.disabled=false;}
     }
-    btn.onclick=()=>void load();panel.addEventListener('toggle',()=>{if(panel.open)void load();});
+    btn.onclick=()=>void load();panel.addEventListener('toggle',()=>{if(panel.open)void load();});return panel;
   }
   let teamViewGeneration=0,adminPanelOpen=false;
   async function showTeam(){
@@ -2862,6 +2863,15 @@
     let currentSmartHoursView=null,smartRequest=0,smartLoading=false,smartLast=0,searchText='',snoozed={},diagnosticRequest=0;
     let profileCurrent=null,profileRequest=0,profileLoading=false,profileLast=0;
     let opsCurrent=null,opsRequest=0,opsLoading=false,opsLast=0;
+    const personalAvailabilityHost=make('div');const personalAvailabilityButton=make('button','Minha disponibilidade · cadastrar ausência','vn-inline');personalAvailabilityButton.type='button';personalAvailabilityHost.append(personalAvailabilityButton);toolbar.after(personalAvailabilityHost);
+    let availabilityOpening=false;
+    async function openPersonalAvailability(){
+      account();if(availabilityOpening)return;const current=subject,version=epoch;if(!current||!navigator.onLine){message='Conecte sua conta Google para cadastrar ausências.';paint();return;}
+      const existing=personalAvailabilityHost.querySelector('details');if(existing){existing.open=true;existing.scrollIntoView({block:'nearest'});return;}
+      availabilityOpening=true;personalAvailabilityButton.disabled=true;
+      try{await ensureGoogleSession();const {member}=await teamRequest();if(epoch!==version||weeklyOfflineSubject()!==current)return;if(member?.status!=='approved'||member.google_subject!==current)throw Error('Acesso à equipe não aprovado.');const panel=attachTeamAvailability(personalAvailabilityHost,member,{personal:true});panel.open=true;panel.scrollIntoView({block:'nearest'});}catch(e){if(epoch===version){message=e.message;paint();}}finally{availabilityOpening=false;personalAvailabilityButton.disabled=false;}
+    }
+    personalAvailabilityButton.onclick=()=>void openPersonalAvailability();
     const isLeaderEvent=e=>['leader_daily','leader_critical'].includes(e?.kind);
     const search=make('input');search.type='search';search.placeholder='Buscar OS, TAG, área ou técnico';search.setAttribute('aria-label','Buscar notificações');search.className='vn-search';toolbar.after(search);search.oninput=()=>{searchText=search.value;limit=30;if(searchText.trim())resetNoticeGroups(true);body.scrollTop=0;paint();};
     const matchesSearch=(...values)=>{const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();return norm(searchText).trim().split(/\s+/).every(term=>norm(values.join(' ')).includes(term));};
@@ -3018,7 +3028,7 @@
     async function checkDevice(){account();const current=subject,version=epoch,req=++diagnosticRequest;const currentCheck=()=>req===diagnosticRequest&&version===epoch&&weeklyOfflineSubject()===current;diagButton.disabled=true;diagnostic.textContent='Verificando aparelho…';try{if(!current||!validToken())throw Error('Conecte a conta Google da equipe.');if(navigator.onLine===false)throw Error('Sem internet: não é possível confirmar a inscrição.');if(!('Notification' in window)||!('PushManager' in window)||!navigator.serviceWorker)throw Error('Este aparelho não oferece Web Push.');if(Notification.permission!=='granted')throw Error(Notification.permission==='denied'?'Permissão bloqueada no aparelho.':'Permissão ainda não concedida.');const reg=await navigator.serviceWorker.getRegistration(),sub=await reg?.pushManager?.getSubscription();if(!sub)throw Error('Inscrição ausente. Ative as notificações na aba Nuvem.');await ensureGoogleSession();if(!currentCheck())return;const token=accessToken,generation=sessionGeneration;const res=await fetch('/api/team-push',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'status',subscription:sub.toJSON()})});const d=await res.json();if(!currentCheck()||token!==accessToken||generation!==sessionGeneration)return;if(!res.ok)throw Error('Servidor não confirmou a inscrição.');diagnostic.textContent=d.active===true?'Inscrição ativa e confirmada no servidor. Isso não comprova entrega: use o teste na aba Nuvem.':'Inscrição não confirmada. Reative as notificações na aba Nuvem.';}catch(e){if(currentCheck())diagnostic.textContent=e.message||'Não foi possível verificar.';}finally{if(currentCheck())diagButton.disabled=false;}}
     diagButton.onclick=()=>void checkDevice();
     function store(){if(subject)try{localStorage.setItem(cacheKey(),JSON.stringify({events,pending:[...pending],snoozed}));}catch{}}
-    function account(){const next=weeklyOfflineSubject();if(next===subject)return;resetNoticeGroups();radarRequest++;radarData=null;radarLoading=false;radarError='';reliabilityQuery='';maintenanceRadarPanel.open=false;const initial=!subject&&!!next;epoch++;subject=next;events=[];pending=new Set();acknowledging.clear();snoozed={};diagnosticRequest++;diagButton.disabled=false;diagnostic.textContent='Verifique a inscrição deste aparelho.';toolsPanel.open=false;last=0;message='';techFilter='';searchText='';search.value='';noticeAdmin=false;noticeRoster=[];currentFollowup=null;smartLast=0;smartLoading=false;focusedNotice='';currentSmartHoursView=null;smartRequest++;profileCurrent=null;profileRequest++;profileLoading=false;profileLast=0;opsCurrent=null;opsRequest++;opsLoading=false;opsLast=0;if(subject)try{const c=JSON.parse(localStorage.getItem(cacheKey())||'{}');events=Array.isArray(c.events)?c.events:[];pending=new Set(Array.isArray(c.pending)?c.pending:[]);snoozed=Object.fromEntries(Object.entries(c.snoozed||{}).filter(([id,t])=>typeof id==='string'&&Number.isFinite(t)&&t>Date.now()&&t<=Date.now()+24*3600000));}catch{}if(initial&&startupNotice){focusedNotice=startupNotice.id;filter=startupNotice.filter;startupNotice=null;}else if(!initial)startupNotice=null;paint();}
+    function account(){const next=weeklyOfflineSubject();if(next===subject)return;resetNoticeGroups();radarRequest++;radarData=null;radarLoading=false;radarError='';reliabilityQuery='';maintenanceRadarPanel.open=false;const initial=!subject&&!!next;epoch++;subject=next;personalAvailabilityHost.querySelector('details')?.remove();events=[];pending=new Set();acknowledging.clear();snoozed={};diagnosticRequest++;diagButton.disabled=false;diagnostic.textContent='Verifique a inscrição deste aparelho.';toolsPanel.open=false;last=0;message='';techFilter='';searchText='';search.value='';noticeAdmin=false;noticeRoster=[];currentFollowup=null;smartLast=0;smartLoading=false;focusedNotice='';currentSmartHoursView=null;smartRequest++;profileCurrent=null;profileRequest++;profileLoading=false;profileLast=0;opsCurrent=null;opsRequest++;opsLoading=false;opsLast=0;if(subject)try{const c=JSON.parse(localStorage.getItem(cacheKey())||'{}');events=Array.isArray(c.events)?c.events:[];pending=new Set(Array.isArray(c.pending)?c.pending:[]);snoozed=Object.fromEntries(Object.entries(c.snoozed||{}).filter(([id,t])=>typeof id==='string'&&Number.isFinite(t)&&t>Date.now()&&t<=Date.now()+24*3600000));}catch{}if(initial&&startupNotice){focusedNotice=startupNotice.id;filter=startupNotice.filter;startupNotice=null;}else if(!initial)startupNotice=null;paint();}
     const isUnread=n=>!n.resolved_at&&!n.read_at&&!pending.has(n.event_id);
     const acknowledging=new Set();
     async function acknowledgeCritical(e){
@@ -3148,6 +3158,7 @@
     const selectFilter=value=>{filter=value;resetNoticeGroups(value==='pending');limit=30;body.scrollTop=0;paint();};all.onclick=()=>selectFilter('all');unread.onclick=()=>selectFilter('unread');reportsFilter.onclick=()=>selectFilter('report');hoursFilter.onclick=()=>selectFilter('hours');leaderFilter.onclick=()=>selectFilter('leader');criticalFilter.onclick=()=>selectFilter('critical');pendingFilter.onclick=()=>{selectFilter('pending');void refreshSmartCurrent();};const loadMore=()=>{if(more.hidden)return;limit+=30;paint();};more.onclick=loadMore;body.addEventListener('scroll',()=>{if(dialog.open&&!more.hidden&&body.scrollTop>0&&body.scrollHeight-body.clientHeight-body.scrollTop<120)loadMore();},{passive:true});markAll.onclick=()=>mark(events.filter(e=>isUnread(e)&&(!noticeAdmin||!techFilter||e.technician===techFilter)).map(e=>e.event_id));
     document.addEventListener('vistoria-followup-current',e=>{account();const d=e.detail;if(d?.subject!==subject||!Array.isArray(d.notices))return;currentFollowup=d; if(dialog.open)paint();});
     window.addEventListener('vistoria-weekly-account',()=>{account();void refresh(true);});window.addEventListener('online',()=>{void refresh(true);if(dialog.open)void refreshSmartCurrent(true);});window.addEventListener('offline',()=>{smartRequest++;smartLoading=false;currentSmartHoursView=null;profileRequest++;profileLoading=false;profileCurrent=null;opsRequest++;opsLoading=false;opsCurrent=null;paint();});
+    document.addEventListener('vistoria-availability-changed',e=>{if(e.detail?.subject===weeklyOfflineSubject())void refresh(true);});
     document.addEventListener('vistoria-google-status',()=>void refresh());document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh(true);});
     function openLeaderNotice(id){if(!/^leader:[0-9a-f]{64}$/.test(String(id||'')))return;bell.click();filter='leader';focusedNotice=id;if(!subject)startupNotice={id,filter:'leader'};paint();void refresh(true);}
     function openHoursNotice(id){if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(String(id||'')))return;bell.click();filter='hours';focusedNotice='hours:'+id;if(!subject)startupNotice={id:focusedNotice,filter:'hours'};const existing=events.find(e=>e.event_id===focusedNotice);if(existing&&isSnoozed(existing))restoreEvent(existing);paint();void refresh(true);}
