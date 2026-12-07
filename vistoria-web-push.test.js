@@ -179,3 +179,11 @@ test('Edge Windows admite WNS sem abrir o servidor a destinos arbitrários',asyn
  for(const host of ['fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com']){const sub={endpoint:'https://'+host+'/fixture',keys};assert.equal(validateSubscription(sub).endpoint,sub.endpoint);await sendNotification(sub,{kind:'vistoria-push-test'},{vapid,send});assert.equal(options.headers,undefined);}
  assert.throws(()=>validateSubscription({...win,keys:{...keys,auth:'invalid'}}),/Chaves/);
 });
+
+
+test('lembrete de ativação é por conta aprovada, não bloqueia trabalho e permite adiar',()=>{
+ const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8'),api=readFileSync(new URL('./api/team-push.mjs',import.meta.url),'utf8');
+ assert.match(api,/req.query\?\.activation==='1'/);assert.match(api,/owner_subject=eq\.'\+encodeURIComponent\(m.google_subject\)\+'\&select=endpoint_hash\&limit=1'/);
+ const reminder=ui.slice(ui.indexOf('// Account-level reminder:'),ui.indexOf("    $('gdrive-now').addEventListener"));
+ assert.match(reminder,/queueMember\?\.status!=='approved'/);assert.match(reminder,/data.subject!==subject/);assert.match(reminder,/reminder.hidden=data.registered\|\|noticeActive\|\|isSnoozed\(subject\)/);assert.match(reminder,/Date.now\(\)\+86400000/);assert.match(reminder,/await noticeButton.onclick\(\)/);assert.doesNotMatch(reminder,/Notification.requestPermission\(/);assert.match(reminder,/A ativação é opcional/);
+});
