@@ -735,3 +735,18 @@ test('virada do calendário preserva semana confirmada e impede nova justificati
  const result=await invoke(handler,'POST',{week,action:'direct-not-executed',unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Teste'});
  assert.equal(result.status,409);assert.equal(writes,0);assert.match(result.body.error,/Aguardando atualização/);
 });
+
+test('semana vinculada editável depois da virada; outra área pode avançar separadamente',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');const current=currentProgrammingWeek(),old=C.addDays(current,-7);
+ const groups=[{unit:'BV',planned:true,techs:['Gabriel'],items:[]}],sig=C.directSignature(groups,'BV');let writes=0;
+ const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit:'BV',week:old,signature:sig}]:p.includes('select=original_payload')?[{original_payload:{source_id:rosterSheetId,groups}}]:[],notExecuted:async()=>{writes++;return {state:'synced'}}});
+ const body={week:old,action:'direct-not-executed',unit:'BV',row_key:'row',signature:sig,technician:'Gabriel',reason:'Teste'};
+ assert.equal((await invoke(handler,'POST',body)).status,200);assert.equal(writes,1);
+ assert.equal((await invoke(handler,'POST',{...body,week:current})).status,409);assert.equal(writes,1);
+ groups[0].items.push({os:'NOVA'});assert.equal((await invoke(handler,'POST',body)).status,409);assert.equal(writes,1);
+ const fresh={current_week:current,periods:{BV:{week:old,ready:true},DW:{week:current,ready:true}}};
+ assert.equal(C.directPeriodReady(fresh,'BV',old),true);assert.equal(C.directPeriodReady(fresh,'BV',current),false);assert.equal(C.directPeriodReady(fresh,'DW',current),true);
+});
+
+test('limpa geral de HH com mesmas OS não permite gravar semana antiga',()=>{const old=[{unit:'BV',planned:true,items:[{total_minutes:60},{total_minutes:120}]}],empty=[{unit:'BV',planned:true,items:[{total_minutes:0},{total_minutes:0}]}];assert.equal(C.directMassReset(old,empty,'BV'),true);assert.equal(C.directMassReset(old,empty,'DW'),false);assert.equal(C.directMassReset(old,[{unit:'BV',planned:true,items:[{total_minutes:60},{total_minutes:0}]}],'BV'),false);});
+test('Gabriel lança na semana vinculada e nunca na semana seguinte sem confirmação',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs'),current=currentProgrammingWeek(),week=C.addDays(current,-7);const group={unit:'BV',planned:true,techs:['Gabriel'],items:[{os:'101',description:'Teste',day:'SEGUNDA',tag:'TAG',planned_minutes:60,technicians:[{name:'Gabriel',start:'',end:''}]}]};const signature=C.directSignature([group],'BV');let jobs=[];const db=async(p,o)=>{if(p.includes('select=original_payload'))return [{original_payload:{source_id:rosterSheetId,groups:[group]}}];if(p.startsWith('vistoria_weekly_direct_binding?'))return [{unit:'BV',week,signature}];if(p==='vistoria_weekly_direct_jobs'&&o?.method==='POST'){jobs.push(JSON.parse(o.body));return [];}return [];};const handler=makeHandler({auth:async()=>({...tech,technician_name:'Gabriel'}),db,hoursSync:async()=>({state:'synced'})});const b={action:'direct-log',week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit:'BV',planned:true,signature,row_key:C.directRowKey(group.items[0]),start:'08:00',end:'09:00',technician:'Gabriel'};assert.equal((await invoke(handler,'POST',b)).status,200);assert.equal(jobs[0].week,week);assert.equal((await invoke(handler,'POST',{...b,week:current})).status,409);group.items.push({os:'NEW'});assert.equal((await invoke(handler,'POST',b)).status,409);assert.equal(jobs.length,1);});

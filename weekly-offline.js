@@ -11,7 +11,7 @@ async function tx(store,mode,fn){const db=await open();try{return await new Prom
 const notify=()=>{if(typeof root.document!=='undefined')root.dispatchEvent(new Event('vistoria-weekly-offline'));};
 async function register(){try{if(root.navigator?.serviceWorker){const reg=await root.navigator.serviceWorker.ready;await reg.sync?.register('vistoria-weekly-offline');}}catch{}}
 async function saveSnapshot(subject,week,data){
- if(!validSubject(subject)||!C().validDate(week)||data?.member?.subject!==subject||!data.direct||data.direct.current_week!==week)return;
+ if(!validSubject(subject)||!C().validDate(week)||data?.member?.subject!==subject||!data.direct||!(data.direct.periods?Object.entries(data.direct.periods).some(([unit])=>C().directPeriodReady(data.direct,unit,week)):data.direct.current_week===week))return;
  await tx(SNAP,'readwrite',s=>s.put({key:key(subject,week),subject,week,data:structuredClone(data),savedAt:new Date().toISOString()}));
 }
 async function snapshot(subject,week){if(!validSubject(subject))return null;return tx(SNAP,'readonly',(s,done)=>{const q=s.get(key(subject,week));q.onsuccess=()=>done(q.result||null);});}
