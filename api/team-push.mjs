@@ -18,6 +18,13 @@ export default async function handler(req,res){
    return reply(200,{...(reports.status==='fulfilled'?reports.value:{}),hours:hours.status==='fulfilled'?hours.value:{error:'Fila HH indisponível'},availability:availability.status==='fulfilled'?availability.value:{error:'Fila de disponibilidade indisponível'}});
   }
   const m=await approvedMember(req);if(!m)return reply(403,{error:'Acesso não aprovado'});
+  // Self-only check; no device credentials or other team members are exposed.
+  if(req.query?.activation==='1'){
+   if(req.method!=='GET')return reply(405,{error:'Método inválido'});
+   const rows=await teamDb('vistoria_push_subscriptions?owner_subject=eq.'+encodeURIComponent(m.google_subject)+'&select=endpoint_hash&limit=1');
+   if(!Array.isArray(rows))throw Error('Estado indisponível');
+   return reply(200,{subject:m.google_subject,registered:rows.length>0});
+  }
   if(req.query?.availabilityDispatch==='1'){
    if(req.method!=='POST')return reply(405,{error:'Método inválido'});
    return reply(200,await drainAvailabilityPush(m.google_subject));
