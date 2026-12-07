@@ -5,6 +5,7 @@ function weeklyLayout(header,planned){const start=planned?6:5,str=v=>String(v??'
 async function syncDirectInstrumentation(tools,C){
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',project_id='qwfsvyqyxpraulmwkfdb';
  const q=v=>"'"+String(v).replace(/'/g,"''")+"'",str=v=>String(v??'').trim();
+ const markerAhead=(marker,week)=>{const m=str(marker).toUpperCase().match(/^SEMANA (\d{4}-\d{2}-\d{2}) \| (PRONTA|EM PREPARAÇÃO)$/);return !!m&&C.validDate(m[1])&&C.monday(m[1])===m[1]&&m[1]>week;};
  async function sql(query){const r=await tools.mcp__Supabase__execute_sql({project_id,query});const a=typeof r.text==='string'?JSON.parse(r.text):r;const x=a.result;if(Array.isArray(x))return x;const m=typeof x==='string'&&x.match(/(?:^|\n)<untrusted-data-[^>\n]+>\r?\n([\s\S]*?)\r?\n<\/untrusted-data-[^>\n]+>/);if(!m)throw Error('SQL sem confirmação');return JSON.parse(m[1]);}
  const p=(await sql("select original_payload from public.vistoria_weekly_sheet_reference where id=1"))[0]?.original_payload;
  if(p?.source_id!==spreadsheet_id)throw Error('Fonte incorreta. Escrita suspensa.');
@@ -22,6 +23,7 @@ async function syncDirectInstrumentation(tools,C){
  async function finish(j,state,detail){await sql("update public.vistoria_weekly_direct_jobs set state="+q(state)+",detail="+q(detail)+",synced_at=now() where id="+q(j.id)+"::uuid and state='pending' returning id");}
  for(const j of jobs){try{
   const bind=bindings.find(b=>b.unit===j.unit),sig=C.directSignature(p.groups,j.unit);
+  if(markerAhead(p.week_transitions?.[j.unit]?.marker,j.week))throw Error('Nova semana em preparação. Apontamento anterior preservado para revisão.');
   if(!bind||bind.week!==j.week||bind.signature!==sig||j.signature!==sig)throw Error('Semana ou programação alterada. Reconfirme antes de lançar.');
   const [id,name]=specs[j.unit]?.[String(j.planned)]||[];const props=meta.sheets.find(s=>s.properties.sheetId===id)?.properties;if(!props||props.title!==name)throw Error('Aba original alterada');
   const g=p.groups.find(x=>x.name===name),n=g?.techs.indexOf(j.technician);if(n<0||n===undefined)throw Error('Coluna do técnico não encontrada');
@@ -72,7 +74,7 @@ async function syncDirectInstrumentation(tools,C){
   const resetStatus=resetting&&j.planned&&g.techs.every((_,i)=>{const k=firstCol+i*3;return k===ix||(isBlank(c[k])&&isBlank(c[k+1]));});
   if(resetStatus&&val(c[5])==='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='NÃO'))throw Error('Status NÃO não permitido');write(5,['NÃO']);}
   if(j.planned&&j.executed&&val(c[5])!=='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='SIM'))throw Error('Status SIM não permitido');write(5,['SIM']);}
-  if(requests.length)await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});
+  if(requests.length){if(p.week_transitions){const liveMarker=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:'Programadas Instrumentação '+j.unit,range:'A1:A1'})).result?.values?.[0]?.[0];if(markerAhead(liveMarker,j.week))throw Error('Nova semana em preparação. Nenhum horário foi alterado.');}await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
   const verified=await cells(name,row,last);
   if((resetting?(!isBlank(verified[ix])||!isBlank(verified[ix+1])):(C.directTime(val(verified[ix]))!==a||C.directTime(val(verified[ix+1]))!==b))||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
   // A successful write is not sufficient: confirm calculated HH as well.
