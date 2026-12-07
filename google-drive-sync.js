@@ -2605,22 +2605,32 @@
     $('gdrive-connect').addEventListener('click',startConnection);
     $('gdrive-persistent').addEventListener('click',enablePersistent);
     frontEnableNotices=async()=>{if(!noticeActive&&!noticeBusy&&pushSupported()&&validToken())await noticeButton.onclick();};
-    // Account-level reminder: a device that is already registered anywhere is sufficient.
-    // Never request OS permission without a deliberate click; never block work or sync.
-    const activationHost=$('view-home');
-    if(activationHost&&!$('front-notice-activation')){
-      const reminder=document.createElement('section');reminder.id='front-notice-activation';reminder.className='front-sync-alert';reminder.hidden=true;
-      reminder.innerHTML='<div class="front-sync-head"><span class="front-sync-symbol" aria-hidden="true">!</span><div><strong>Ative suas notificações</strong><p data-activation-message role="status">Receba avisos de vistorias, apontamentos e pendências da sua equipe.</p></div></div><button type="button" data-activation-enable>Ativar notificações</button><button type="button" class="secondary" data-activation-later>Lembrar amanhã</button>';
-      activationHost.prepend(reminder);
-      const enable=reminder.querySelector('[data-activation-enable]'),later=reminder.querySelector('[data-activation-later]'),message=reminder.querySelector('[data-activation-message]');
-      let reminderSubject='',reminderSeq=0,reminderBusy=false,reminderLast=0,reminderToken='';
-      const snoozeKey=subject=>'vistoria-notice-reminder-until:'+subject;
-      function isSnoozed(subject){try{return Number(localStorage.getItem(snoozeKey(subject))||0)>Date.now();}catch{return false;}}
+    // Account-level reminder: never dismiss until the authenticated server confirms a registered device.
+    // Permission is requested only on the user's deliberate click; work and sync remain independent.
+    const activationHost=document.querySelector('body>header');
+    if(activationHost&&!$('header-notice-activation')){
+      const reminder=document.createElement('button');reminder.id='header-notice-activation';reminder.type='button';reminder.hidden=true;
+      reminder.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><strong>Ativar notificações</strong>';
+      reminder.setAttribute('aria-label','Ativar notificações da equipe');
+      const css=document.createElement('style');css.textContent=`
+        body>header:has(#header-notice-activation:not([hidden])){flex-wrap:wrap}
+        body>header #header-notice-activation{display:flex;align-items:center;justify-content:center;gap:7px;flex:0 0 100%;width:100%;min-height:36px;margin:0;padding:7px 12px;border-radius:9px;border:1px solid #ffe7a3;background:#fff1c6;color:#502b00;font:inherit;font-size:13px;line-height:1.2;text-align:center}
+        body>header #header-notice-activation[hidden]{display:none!important}
+        body>header #header-notice-activation:focus-visible{outline:3px solid white;outline-offset:2px}
+        body>header #header-notice-activation svg{flex:none}
+        @media print{body>header #header-notice-activation{display:none!important}}
+      `;document.head.append(css);activationHost.append(reminder);
+      let reminderSubject='',reminderSeq=0,reminderBusy=false,reminderLast=0,reminderToken='',activationPending=false;
       async function refreshActivationReminder(force=false){
         const token=accessToken,subject=queueMember?.google_subject||'';
-        if(!validToken()||!subject||queueMember?.status!=='approved'||navigator.onLine===false||noticeActive){++reminderSeq;reminder.hidden=true;reminderSubject='';return;}
-        if(reminderSubject&&reminderSubject!==subject){reminder.hidden=true;reminderSubject='';}
-        if(isSnoozed(subject)){reminder.hidden=true;return;}
+        if(!validToken()||!subject||queueMember?.status!=='approved'){
+          ++reminderSeq;reminderBusy=false;reminder.hidden=true;reminderSubject='';activationPending=false;return;
+        }
+        if(reminderSubject!==subject){
+          ++reminderSeq;reminderBusy=false;reminder.hidden=true;reminderSubject=subject;activationPending=false;reminderLast=0;
+        }
+        // Keep the last confirmed pending state during a temporary network interruption.
+        if(navigator.onLine===false){++reminderSeq;reminderBusy=false;return;}
         if(!force&&reminderToken===token&&Date.now()-reminderLast<60000)return;
         if(reminderBusy&&!force)return;
         reminderBusy=true;reminderToken=token;reminderLast=Date.now();const seq=++reminderSeq;
@@ -2628,33 +2638,28 @@
         try{
           const res=await fetch('/api/team-push?activation=1',{method:'GET',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token}});
           const data=await res.json();
-          if(!current())return;
-          if(!res.ok||data.subject!==subject||typeof data.registered!=='boolean'){reminder.hidden=true;return;}
-          reminderSubject=subject;reminder.hidden=data.registered||noticeActive||isSnoozed(subject);
-          if(!reminder.hidden){
-            const permission=typeof Notification==='undefined'?'unsupported':Notification.permission;
-            enable.textContent=appleNeedsInstall()?'Como instalar no iPhone':permission==='denied'?'Como liberar notificações':pushSupported()?'Ativar notificações':'Ver orientações';
-            message.textContent=appleNeedsInstall()?appleInstallText:permission==='denied'?'Notificações bloqueadas. Libere nas permissões deste site ou nas configurações do aparelho.':'Receba avisos de vistorias, apontamentos e pendências da sua equipe. A ativação é opcional e não interfere no seu trabalho.';
-          }
-        }catch{if(current())reminder.hidden=true;}
-        finally{if(seq===reminderSeq)reminderBusy=false;else if(!validToken()||navigator.onLine===false||noticeActive)reminderBusy=false;}
+          if(!current()||!res.ok||data.subject!==subject||typeof data.registered!=='boolean')return;
+          activationPending=!data.registered;reminder.hidden=!activationPending;
+        }catch{/* preserve last verified state; do not assert that permissions changed */}
+        finally{if(seq===reminderSeq)reminderBusy=false;}
       }
-      later.onclick=()=>{if(reminderSubject&&reminderSubject===queueMember?.google_subject){try{localStorage.setItem(snoozeKey(reminderSubject),String(Date.now()+86400000));}catch{}reminder.hidden=true;}};
-      enable.onclick=async()=>{
-        if(!validToken()||reminderSubject!==queueMember?.google_subject)return;
+      reminder.onclick=async()=>{
+        if(!validToken()||reminderSubject!==queueMember?.google_subject||!activationPending)return;
+        if(navigator.onLine===false){notify('Conecte-se à internet para ativar as notificações.');return;}
         if(!pushSupported()||Notification.permission==='denied'){
-          message.textContent=appleNeedsInstall()?appleInstallText:!pushSupported()?'Use um navegador compatível. No iPhone, instale pela Tela de Início.':'Abra as permissões de notificações deste site no navegador (ícone ao lado do endereço) ou os Ajustes de Notificações do aparelho, escolha Permitir e volte para ativar.';
+          notify(appleNeedsInstall()?appleInstallText:!pushSupported()?'Use um navegador compatível. No iPhone, instale pela Tela de Início.':'Abra as permissões de notificações deste site no navegador (ícone ao lado do endereço) ou os Ajustes de Notificações do aparelho, escolha Permitir e volte para ativar.');
           return;
         }
-        enable.disabled=true;
-        try{await noticeButton.onclick();await refreshActivationReminder(true);if(!noticeActive&&!reminder.hidden)message.textContent=noticeState.textContent||'Não foi possível ativar. Confira a permissão e tente novamente.';}
-        finally{enable.disabled=false;}
+        reminder.disabled=true;
+        try{await noticeButton.onclick();await refreshActivationReminder(true);}
+        finally{reminder.disabled=false;}
       };
       document.addEventListener('vistoria-google-status',()=>void refreshActivationReminder(true));
       document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void refreshActivationReminder(true);});
       addEventListener('online',()=>void refreshActivationReminder(true));
       addEventListener('offline',()=>void refreshActivationReminder(true));
-      setInterval(()=>{if(document.visibilityState==='visible'&&!activationHost.hidden)void refreshActivationReminder();},60000);
+      navigator.permissions?.query({name:'notifications'}).then(p=>p.addEventListener('change',()=>void refreshActivationReminder(true))).catch(()=>{});
+      setInterval(()=>{if(document.visibilityState==='visible')void refreshActivationReminder();},30000);
       void refreshActivationReminder(true);
     }
     $('gdrive-now').addEventListener('click',()=>void synchronizeFromButton());
