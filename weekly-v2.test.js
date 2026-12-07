@@ -795,3 +795,25 @@ test('seletor de semana anterior carrega arquivo de cada área, sem expor progra
  const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Histórico arquivado/);assert.match(ui,/sourcePeriod\(\)\?\.archived===true/);
 });
 test('detalhamento gerencial não programado preserva cada registro e distingue zero de indisponível',()=>{const group={unit:'BV',planned:false,items:[{os:'001',description:'Falha de bomba',tag:'TAG-1',day:'TERÇA',total_minutes:0,technicians:[{name:'A',start:'',end:'',minutes:0}]},{os:'001',description:'Reparo em outro dia',tag:'TAG-1',day:'QUINTA',total_minutes:90,technicians:[{name:'[INATIVO] B',start:'08:00',end:'09:30',minutes:90}]},{os:'003',description:'Sem informação',total_minutes:null,technicians:[]}]};const rows=C.managerUnplanned(group);assert.equal(rows.length,3);assert.equal(rows[0].os,'001');assert.equal(rows[0].total_minutes,0);assert.equal(rows[0].technicians.length,0);assert.equal(rows[1].technicians[0].name,'B');assert.equal(rows[1].total_minutes,90);assert.equal(rows[2].total_minutes,null);assert.equal(C.managerUnplanned(null),null);assert.deepEqual(C.managerUnplanned({planned:false,items:[]}),[]);assert.equal(C.managerUnplanned({planned:true,items:[]}),null);const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/reportPart='OS não programadas'/);assert.match(ui,/Atividade: '\+item.description/);assert.match(ui,/record\(\{lines,color:amber\}\)/);});
+
+test('fila do aparelho conserva a última consulta válida somente para a mesma conta',async()=>{
+ const ui=readFileSync('weekly-v2-ui.js','utf8');
+ const source=ui.slice(ui.indexOf(' let localJobsSubject='),ui.indexOf(' async function loadWeeklySnapshot('));
+ let subject='conta-a';
+ const reads=[];
+ const offline={list:()=>new Promise((resolve,reject)=>reads.push({resolve,reject})),reportPending:row=>row};
+ const queue=vm.runInNewContext('let localJobs=[];'+source+';({readLocalJobs,rows:()=>localJobs.join(),unavailable:()=>localJobsUnavailable})',{offlineSubject:()=>subject,O:offline});
+ const slow=queue.readLocalJobs(),fresh=queue.readLocalJobs();
+ reads[1].resolve(['OS-2']);await fresh;
+ reads[0].resolve(['OS-1']);await slow;
+ assert.equal(queue.rows(),'OS-2');
+ const failed=queue.readLocalJobs();reads[2].reject(Error('Falha de leitura'));await failed;
+ assert.equal(queue.rows(),'OS-2');assert.equal(queue.unavailable(),true);
+ const previous=queue.readLocalJobs();subject='conta-b';
+ const next=queue.readLocalJobs();assert.equal(queue.rows(),'');
+ reads[4].reject(Error('Falha de leitura'));await next;
+ reads[3].resolve(['OS-3']);await previous;
+ assert.equal(queue.rows(),'');assert.equal(queue.unavailable(),true);
+ const recovered=queue.readLocalJobs();reads[5].resolve([]);await recovered;
+ assert.equal(queue.unavailable(),false);
+});
