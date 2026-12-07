@@ -1,7 +1,7 @@
 import {currentSmartHours,currentProfileOperations} from '../smart-current-server.mjs';
 import {availabilityHistory,markAvailabilityRead,drainAvailabilityPush} from '../team-availability-notices.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
-import {drainLeaderNotices,leaderHistory,markLeaderRead,acknowledgeLeaderNotice} from '../leader-notices-server.mjs';
+import {drainLeaderNotices,drainWeeklyReadyNotices,leaderHistory,markLeaderRead,acknowledgeLeaderNotice} from '../leader-notices-server.mjs';
 import {config,validateSubscription,endpointHash,sendNotification,drainPush,drainHoursPush} from '../vistoria-push-server.mjs';
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
@@ -13,9 +13,9 @@ export default async function handler(req,res){
   }
   if(req.query?.retry==='1'){
    if(req.method!=='GET'||!process.env.CRON_SECRET||req.headers.authorization!=='Bearer '+process.env.CRON_SECRET)return reply(403,{error:'Acesso não aprovado'});
-   const [reports,hours,availability]=await Promise.allSettled([drainPush(),drainHoursPush(),drainAvailabilityPush()]);
+   const [reports,hours,availability,weekly]=await Promise.allSettled([drainPush(),drainHoursPush(),drainAvailabilityPush(),drainWeeklyReadyNotices()]);
    if(reports.status==='rejected'&&hours.status==='rejected')return reply(503,{error:'Filas de notificação indisponíveis'});
-   return reply(200,{...(reports.status==='fulfilled'?reports.value:{}),hours:hours.status==='fulfilled'?hours.value:{error:'Fila HH indisponível'},availability:availability.status==='fulfilled'?availability.value:{error:'Fila de disponibilidade indisponível'}});
+   return reply(200,{...(reports.status==='fulfilled'?reports.value:{}),hours:hours.status==='fulfilled'?hours.value:{error:'Fila HH indisponível'},availability:availability.status==='fulfilled'?availability.value:{error:'Fila de disponibilidade indisponível'},weekly:weekly.status==='fulfilled'?weekly.value:{error:'Fila semanal indisponível'}});
   }
   const m=await approvedMember(req);if(!m)return reply(403,{error:'Acesso não aprovado'});
   if(req.query?.availabilityDispatch==='1'){
