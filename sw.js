@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v262-header-notice-activation';
+const CACHE='vistoria-shell-v263-weekly-notices';
 importScripts('/background-sync.js','/weekly-v2-core.js','/weekly-offline.js');
 const FILES=['/work-hours.js','/weekly-v2-core.js','/weekly-offline.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -47,9 +47,9 @@ self.addEventListener('push',event=>{
    const id=String(payload.noticeId||'');if(!/^availability:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id))return;
    await self.registration.showNotification('Disponibilidade da equipe',{body:'Há uma atualização. Consulte a central do Vistoria Técnica.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-availability-'+id,renotify:false,silent:!admInHours(),data:{noticeId:id}});return;
   }
-  if(['leader-daily','leader-critical','weekly-ready'].includes(payload?.kind)){
+  if(['leader-daily','leader-critical','weekly-ready','weekly-pending'].includes(payload?.kind)){
    const id=String(payload.noticeId||'');if(!/^leader:[0-9a-f]{64}$/.test(id))return;
-   await self.registration.showNotification(payload.kind==='weekly-ready'?'Nova programação semanal disponível':payload.kind==='leader-daily'?'Resumo diário da equipe':'Pendência crítica identificada',{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-leader-'+id,renotify:false,silent:!admInHours(),actions:[{action:'open',title:'Consultar'}],data:{noticeId:id}});return;
+   await self.registration.showNotification(payload.kind==='weekly-pending'?'Pendências de lançamento de horas':payload.kind==='weekly-ready'?'Nova programação semanal disponível':payload.kind==='leader-daily'?'Resumo diário da equipe':'Pendência crítica identificada',{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-leader-'+id,renotify:false,silent:!admInHours(),actions:[{action:'open',title:'Consultar'}],data:{noticeId:id}});return;
   }
   if(payload?.kind==='hours-confirmed'){
    const id=String(payload.jobId||'');
