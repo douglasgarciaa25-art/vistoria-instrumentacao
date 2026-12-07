@@ -643,9 +643,9 @@ test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confi
   const names=['Programadas','Corretivas'].map(s=>s+' Instrumentação '+unit);
   const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:names.map(title=>({properties:{title,gridProperties:{columnCount:15,rowCount:35}}}))}}),mcp__Google_Drive__get_spreadsheet_range:async({sheet_name})=>({result:{values:sheet_name===names[0]?p:c}}),mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[]}})};
   const result=await readLiveManager(unit,tools);assert.match(result.justifications[0],/teste atualizado/);assert.equal(result.daily.rows.find(r=>r.day==='QUINTA').cells[0].value,'1:00');assert.equal(result.metrics[4].value,'1');assert.equal(result.metrics[5].value,'1:00');
-  const handler=makeHandler({auth:async()=>tech,db:async()=>[],liveManager:async u=>{assert.equal(u,unit);return result;}});
+  const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit,week:w}]:[],liveManager:async u=>{assert.equal(u,unit);return result;}});
   const r=await invoke(handler,'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(r.status,200);assert.deepEqual(r.body.manager.justifications,result.justifications);
-  const fail=await invoke(makeHandler({auth:async()=>tech,db:async()=>[],liveManager:async()=>{throw Error('offline')}}),'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(fail.status,503);
+  const fail=await invoke(makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit,week:w}]:[],liveManager:async()=>{throw Error('offline')}}),'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(fail.status,503);
   assert.equal((await invoke(makeHandler({auth:async()=>null}),'POST',{action:'direct-manager-pdf',unit,week:w})).status,403);
  }
  const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/action:'direct-manager-pdf'/);assert.match(ui,/downloadManagerPdf\(unit,fresh.manager/);
@@ -726,4 +726,11 @@ test('não mistura diferentes técnicos, semanas, dias, TAGs, tipos ou registros
  const base='Semana 2026-11-30 | OS 123 | TAG | QUINTA | Técnico: Douglas | Motivo: Teste';
  const list=[base,base.replace('Douglas','Alexandre'),base.replace('QUINTA','SEXTA'),base.replace('2026-11-30','2026-12-07'),base.replace('TAG','TAG2'),base.replace('Técnico:','Diferença HH | Técnico:'),base.replace('QUINTA','Remanejamento programada'), 'OS 123 | Motivo: Manual','OS 123 | Motivo: Manual'];
  assert.equal(C.groupManagerJustifications(list).length,list.length);
+});
+
+test('virada do calendário preserva semana confirmada e impede nova justificativa sem renovação da origem',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');const week=currentProgrammingWeek(),old=C.addDays(week,-7);let writes=0;
+ const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit:'BV',week:old,signature:'sig'}]:[],notExecuted:async()=>{writes++;return {state:'synced'};}});
+ const result=await invoke(handler,'POST',{week,action:'direct-not-executed',unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Teste'});
+ assert.equal(result.status,409);assert.equal(writes,0);assert.match(result.body.error,/Aguardando atualização/);
 });
