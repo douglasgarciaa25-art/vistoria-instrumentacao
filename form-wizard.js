@@ -107,10 +107,11 @@
    list.replaceChildren();
    const query=document.createElement('input');query.type='search';query.placeholder='Pesquisar TAG, área ou equipamento';query.setAttribute('aria-label','Pesquisar TAG cadastrada');query.value=filter;
    const results=document.createElement('div');results.className='corrective-tag-results';
+   let limit=60;
    function matches(){
     results.replaceChildren();
     const q=normalize(filter),items=rows.filter(row=>normalize([row.tag,row.area,row.equipment].join(' ')).includes(q));
-    for(const row of items.slice(0,60)){
+    for(const row of items.slice(0,limit)){
      const button=document.createElement('button');button.type='button';button.className='secondary';
      const name=document.createElement('strong');name.textContent=row.tag;
      const detail=document.createElement('small');detail.textContent=[row.area,row.equipment].filter(Boolean).join(' · ');
@@ -122,9 +123,15 @@
       tag.dispatchEvent(new Event('input',{bubbles:true}));save();
      };results.append(button);
     }
+    if(items.length){
+     const count=document.createElement('p');count.setAttribute('role','status');count.textContent=Math.min(limit,items.length)+' de '+items.length+' TAGs';results.prepend(count);
+     if(items.length>limit){
+      const more=document.createElement('button');more.type='button';more.textContent='Mostrar mais TAGs';more.onclick=()=>{const first=limit;limit+=60;matches();results.querySelectorAll('button')[first]?.focus();};results.append(more);
+     }
+    }
     if(!items.length){const message=document.createElement('p');message.className='muted';message.textContent=loading?'Carregando cadastro…':loaded?'Nenhuma TAG encontrada.':'Cadastro indisponível. Digite a TAG manualmente.';results.append(message);}
    }
-   query.oninput=()=>{filter=query.value;matches();};list.append(query,results);matches();
+   query.oninput=()=>{filter=query.value;limit=60;matches();};list.append(query,results);matches();
   }
   async function load(){
    const id=++request;loading=true;draw();

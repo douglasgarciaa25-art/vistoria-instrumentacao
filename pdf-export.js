@@ -44,7 +44,11 @@ async function previewGeneratedPdf(blob,name){
    renderTask=null;view.replaceChildren(canvas);view.scrollTop=0;view.scrollLeft=0;page.cleanup?.();
   }catch(e){if(closed||token!==revision||e?.name==='RenderingCancelledException')return;showError()}
  }
- dialog.addEventListener('close',()=>{closed=true;revision++;try{renderTask?.cancel()}catch{}try{const cleanup=loadingTask?.destroy();cleanup?.catch?.(()=>{})}catch{}dialog.remove();URL.revokeObjectURL(url)},{once:true});
+ let lastWidth=view.clientWidth,resizeFrame=0;
+ const refit=()=>{const width=view.clientWidth;if(closed||!width||width===lastWidth)return;lastWidth=width;cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>void render());};
+ const observer=typeof ResizeObserver==='function'?new ResizeObserver(refit):null;
+ observer?.observe(view);window.addEventListener('resize',refit);
+ dialog.addEventListener('close',()=>{closed=true;observer?.disconnect();window.removeEventListener('resize',refit);cancelAnimationFrame(resizeFrame);revision++;try{renderTask?.cancel()}catch{}try{const cleanup=loadingTask?.destroy();cleanup?.catch?.(()=>{})}catch{}dialog.remove();URL.revokeObjectURL(url)},{once:true});
  update();dialog.showModal();
  try{
   const lib=await loadPdfPreviewEngine();if(closed)return;

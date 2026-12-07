@@ -69,7 +69,9 @@
    const tags=item?.tags?.length?item.tags:localTags,title=item?.title||doc?.meta?.title||'',number=item?.number||doc?.meta?.number||'';
    const date=item?.deleted_at||row?.deletedAt,days=remaining(date),count=item?.point_count??doc?.records?.length;
    const heading=tags.length?tags.join(' · '):title||number||'Vistoria sem identificação';
-   const description=[title!==heading?title:'',number!==heading?number:''].filter(Boolean).join(' · ');
+   const orders=[...new Set([...(item?.work_orders||[]),doc?.meta?.workOrder,doc?.pending?.fields?.pointWorkOrder,...(doc?.records||[]).map(p=>p.pointWorkOrder)].filter(Boolean))];
+   const inspected=item?.inspection_date||doc?.meta?.date;
+   const description=[orders.length?'OS '+orders.join(', '):'',inspected?'Vistoria em '+inspected.split('-').reverse().join('/'):'',title!==heading?title:'',number!==heading?number:''].filter(Boolean).join(' · ');
    return '<div class="entry"><h3>'+esc(heading)+'</h3>'+(description?'<p>'+esc(description)+'</p>':'')+(!team&&row?.draftExpired?'<p class="muted">Rascunho arquivado automaticamente após 24h sem alteração. Dados preservados para restauração.</p>':'')+'<p class="muted">'+(team?'Lixeira da equipe':'Lixeira deste aparelho')+' · '+(Number.isInteger(count)?count+' ponto(s) · ':'')+'Excluída em '+format(date)+'</p>'+(team?'<p class="muted">Excluída por: '+esc(item?.deleted_by||'Não registrado')+'</p>':'')+'<p><strong>'+days+' dia(s) para exclusão definitiva</strong></p>'+((!team||index.admin)&&days>0?'<button type="button" data-restore-trash="'+esc(id)+'">'+(team?'Restaurar na equipe':'Restaurar formulário')+'</button>':'<p class="muted">Restauração indisponível ou prazo encerrado.</p>')+(team&&item&&index.canPurge?'<button type="button" class="danger" data-purge-team-trash="'+esc(id)+'">Excluir definitivamente</button>':'')+'</div>';
   };
   $('trashCount').textContent=local.length+shared.size+cached.length;$('emptyTrash').disabled=local.length===0;const emptyTeam=$('emptyTeamTrash');emptyTeam.hidden=!index.canPurge;emptyTeam.disabled=!index.canPurge||shared.size===0||teamPurgeBusy;

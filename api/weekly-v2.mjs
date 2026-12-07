@@ -193,7 +193,7 @@ if(period.week&&!period.ready){try{const saved=(await db('vistoria_weekly_manage
        const oldStart=C.directTime(slot.start),oldEnd=C.directTime(slot.end);
        if(!oldStart||!oldEnd||oldStart!==b.previous_start||oldEnd!==b.previous_end)return reply(409,{error:'Os horários anteriores mudaram ou são inválidos. Atualize antes de editar.'});
        target.previous_start=oldStart;target.previous_end=oldEnd;target.edit=true;if(resetting)target.reset=true;
-       if(!resetting&&b.start===oldStart&&b.end===oldEnd)return reply(400,{error:'Nenhum horário foi alterado.'});
+       if(!resetting&&b.start===oldStart&&b.end===oldEnd&&!(g.planned&&b.executed===true&&x.executed!=='SIM'))return reply(400,{error:'Nenhum horário foi alterado.'});
       }else if(slot.start||slot.end)return reply(409,{error:'Já existem horários nesta coluna. Use Editar horas.'});
      }
      const date=C.directDay(week,target.day);if(!date)return reply(400,{error:'Dia da atividade inválido'});

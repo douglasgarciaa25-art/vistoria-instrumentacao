@@ -23,6 +23,9 @@ export async function trashSummary(row,{db=teamDb,read=readPrivateReport}={}){
   const points=Array.isArray(d.records)?d.records:[];
   const removed=Array.isArray(d.deletedPoints)?d.deletedPoints.map(x=>x?.point):[];
   result.tags=[...new Set([...points,...removed].map(p=>clean(p?.tag,80)).filter(Boolean))].slice(0,20);
+  result.work_orders=[...new Set([d.meta?.workOrder,d.pending?.fields?.pointWorkOrder,...points.map(p=>p?.pointWorkOrder),...removed.map(p=>p?.pointWorkOrder)].map(v=>clean(v,100)).filter(Boolean))];
+  result.inspection_date=clean(d.meta?.date,10);
+  if(d.pending?.fields?.tag&&!result.tags.includes(d.pending.fields.tag))result.tags.push(clean(d.pending.fields.tag,80));
   result.point_count=points.length;
  }
  if(audit.status==='fulfilled'&&audit.value?.[0]){

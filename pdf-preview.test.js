@@ -18,7 +18,7 @@ function fixture({fail=false}={}){
   getContext(){return {}}
  }
  const document={createElement:t=>new Element(t),body:new Element('body')};
- const context=vm.createContext({document,window:{devicePixelRatio:2},Uint8Array,URL:{createObjectURL:()=> 'blob:sample',revokeObjectURL:u=>revoked.push(u)},download:(b,n)=>downloads.push([b,n])});
+ const context=vm.createContext({document,window:{devicePixelRatio:2,addEventListener(){},removeEventListener(){}},cancelAnimationFrame(){},Uint8Array,URL:{createObjectURL:()=> 'blob:sample',revokeObjectURL:u=>revoked.push(u)},download:(b,n)=>downloads.push([b,n])});
  vm.runInContext(preview,context);
  const lib={GlobalWorkerOptions:{},getDocument(o){options=o;return {destroy:async()=>{destroyed++},promise:fail?Promise.reject(Error('bad pdf')):Promise.resolve({numPages:3,async getPage(n){pages.push(n);return {getViewport:({scale})=>({width:595*scale,height:842*scale}),render:()=>({promise:Promise.resolve(),cancel(){}}),cleanup(){}}}})}}};
  context.loadPdfPreviewEngine=async()=>lib;

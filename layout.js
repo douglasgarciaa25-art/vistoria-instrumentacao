@@ -108,7 +108,7 @@
  function homeDraftEligible(doc){
   if(!doc||doc.meta?.finalizedAt)return false;
   const p=doc.pending;
-  const meaningful=!!(p?.fields?.tag||p?.fields?.problem||p?.fields?.pointWorkOrder||p?.photos?.length);
+  const meaningful=!!(!doc.records?.length&&doc.meta?.title?.trim()&&doc.meta.title.trim()!=='Relatório de vistoria técnica'||p?.fields?.tag||p?.fields?.problem||p?.fields?.pointWorkOrder||p?.photos?.length);
   return p?.editing!=null||meaningful||(!doc.records?.length&&!!(doc.meta?.workOrder||doc.meta?.objective||doc.meta?.conclusion||doc.meta?.number&&!/^RV-\d{4}-[A-F0-9]+$/i.test(doc.meta.number)));
  }
  function updateHomeDraft(){

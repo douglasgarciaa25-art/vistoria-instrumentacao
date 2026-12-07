@@ -465,6 +465,23 @@ test('remanejamento conserva nota manual, semana e dia original mesmo após nova
  assert.match(ui,/data-remanejada="true"/);assert.match(ui,/Remanejada · Original:/);
  assert.match(sync,/fields:'userEnteredValue,note'/);assert.match(sync,/verified\[2\]\?\.note!==moveNote/);
 });
+test('conclusão com os mesmos horários cria uma edição somente para OS programada ainda aberta',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
+ const week=currentProgrammingWeek(),unit='BV';
+ const row={os:'101',description:'Atividade',tag:'TAG',day:'QUINTA',planned_minutes:60,executed:'NÃO',technicians:[{name:'Roger',start:'07:00',end:'08:00'}]};
+ const group={unit,planned:true,techs:['Roger'],items:[row]},signature=C.directSignature([group],unit),jobs=[];
+ const db=async(path,opts)=>{
+  if(path.includes('select=original_payload'))return [{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:[group]}}];
+  if(path.startsWith('vistoria_weekly_direct_binding?'))return [{unit,week,signature}];
+  if(path==='vistoria_weekly_direct_jobs'&&opts?.method==='POST')jobs.push(JSON.parse(opts.body));
+  return [];
+ };
+ const handler=makeHandler({auth:async()=>tech,db,hoursSync:async()=>({state:'synced'})});
+ const body={action:'direct-log',week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit,planned:true,signature,row_key:C.directRowKey(row),start:'07:00',end:'08:00',previous_start:'07:00',previous_end:'08:00',technician:'Roger',edit:true,executed:true};
+ assert.equal((await invoke(handler,'POST',body)).status,200);
+ assert.equal(jobs.length,1);assert.equal(jobs[0].executed,true);assert.equal(jobs[0].target.previous_start,'07:00');
+ row.executed='SIM';assert.equal((await invoke(handler,'POST',body)).status,400);
+});
 test('programação acima de 12 HH não bloqueia apontamento real após remanejamento',async()=>{
  const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
  const week=currentProgrammingWeek(),slot=(start='',end='')=>({name:'Roger',start,end}),item=(os,day,planned_minutes,start,end)=>({os,description:'Atividade '+os,tag:'TAG',day,planned_minutes,technicians:[slot(start,end)]});
@@ -495,7 +512,13 @@ test('seletor semanal ISO reinicia no ano correto e mantém data ISO da segunda-
  const label=vm.runInNewContext(fn+';weekLabel',{C,Date,Math,String});
  for(const [day,expected] of [['2026-11-30','Semana 49/2026'],['2026-12-28','Semana 53/2026'],['2027-01-01','Semana 53/2026'],['2027-01-04','Semana 01/2027'],['2021-01-01','Semana 53/2020'],['2024-12-30','Semana 01/2025']])assert.equal(label(day),expected);
  assert.match(ui,/<select id="wvWeek"/);
- assert.match(ui,/o\.value=v;o\.textContent=weekLabel\(v\)/);
+ const select={replaceChildren(...options){this.options=options;}};
+ const chooser=ui.slice(ui.indexOf(' function chooseWeek('),ui.indexOf(' async function refreshWeekIndex('));
+ const ctx={C,weekLabel:label,knownWeeks:new Map([['2026-11-30',new Set(['BV','DW'])]]),currentWeek:()=>'2026-12-07',allWeeks:false,$:()=>select,Option:class{constructor(label,value){Object.assign(this,{label,value});}}};
+ vm.runInNewContext(chooser+";chooseWeek('2026-11-30')",ctx);
+ assert.equal(select.value,'2026-11-30');
+ assert.deepEqual(select.options.map(o=>o.value),['2026-12-07','2026-11-30','other']);
+ assert.match(select.options[1].label,/BV.*DW/);
  assert.match(ui,/followCurrentWeek&&week\(\)===observedWeek/);
  assert.match(ui,/America\/Sao_Paulo/);
  assert.match(ui,/manualRefreshBusy\|\|loadingWeek\|\|pollBusy/);
