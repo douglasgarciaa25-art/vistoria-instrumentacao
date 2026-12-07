@@ -47,9 +47,9 @@ self.addEventListener('push',event=>{
    const id=String(payload.noticeId||'');if(!/^availability:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id))return;
    await self.registration.showNotification('Disponibilidade da equipe',{body:'Há uma atualização. Consulte a central do Vistoria Técnica.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-availability-'+id,renotify:false,silent:!admInHours(),data:{noticeId:id}});return;
   }
-  if(['leader-daily','leader-critical'].includes(payload?.kind)){
+  if(['leader-daily','leader-critical','weekly-ready'].includes(payload?.kind)){
    const id=String(payload.noticeId||'');if(!/^leader:[0-9a-f]{64}$/.test(id))return;
-   await self.registration.showNotification(payload.kind==='leader-daily'?'Resumo diário da equipe':'Pendência crítica identificada',{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-leader-'+id,renotify:false,silent:!admInHours(),actions:[{action:'open',title:'Consultar'}],data:{noticeId:id}});return;
+   await self.registration.showNotification(payload.kind==='weekly-ready'?'Nova programação semanal disponível':payload.kind==='leader-daily'?'Resumo diário da equipe':'Pendência crítica identificada',{body:'Abra o Vistoria Técnica para consultar.',icon:'/vistoria-notification-icon-v2.png',badge:'/vistoria-notification-badge-v2.png',tag:'vistoria-leader-'+id,renotify:false,silent:!admInHours(),actions:[{action:'open',title:'Consultar'}],data:{noticeId:id}});return;
   }
   if(payload?.kind==='hours-confirmed'){
    const id=String(payload.jobId||'');
