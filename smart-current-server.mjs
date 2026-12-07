@@ -72,7 +72,7 @@ export function profileSyncItems(member,profile,members,health,now){
   for(const [kind,count] of [['sync',sum(['pending','failures','missing'])],['conflict',sum(['conflicts'])]]){
    if(!count||!p.notices[kind])continue;
    if(!own&&!canReceiveProfileNotice(member,p,{kind,area,subject:target.google_subject}))continue;
-   rows.push({kind,unit:area,technician:String(target.technician_name||'Usuário da equipe').slice(0,100),count,detail:kind==='sync'?'Aparelho informou pendências, falhas ou registros não recebidos nos últimos 5 minutos.':'Aparelho informou conflitos nos últimos 5 minutos. Confira a situação atual.'});
+   rows.push({kind,unit:area,own,technician:String(target.technician_name||'Usuário da equipe').slice(0,100),count,detail:kind==='sync'?'Aparelho informou pendências, falhas ou registros não recebidos nos últimos 5 minutos.':'Aparelho informou conflitos nos últimos 5 minutos. Confira a situação atual.'});
   }
  }
  return rows;
