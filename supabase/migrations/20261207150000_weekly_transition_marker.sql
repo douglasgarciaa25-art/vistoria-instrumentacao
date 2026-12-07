@@ -20,6 +20,7 @@ $check$;
 REVOKE ALL ON FUNCTION public.vistoria_weekly_transition_payload_valid(jsonb,jsonb,text,text,date) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.vistoria_weekly_transition_payload_valid(jsonb,jsonb,text,text,date) TO service_role;
 
+
 CREATE OR REPLACE FUNCTION public.vistoria_capture_weekly_manager_archive()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -42,75 +43,19 @@ begin
    marker:=coalesce(ref.original_payload->'week_transitions'->b.unit->>'marker','');
    transition_signature:=ref.original_payload->'week_transitions'->b.unit->>'signature';
    marked_week:=null;
-   if marker ~ '^SEMANA [0-9]{4}-[0-9]{2}-[0-9]{2} [|] (PRONTA|EM PREPARAÇÃO)
-   exception when invalid_text_representation then continue;
-   end;
-   -- Do not overwrite the old archive if an identical programme is reused with all HH reset.
-   if b.week<w then
-    select groups into prior_groups from public.vistoria_weekly_manager_archive where week=b.week and unit=b.unit;
-    select count(*) into previous_worked from jsonb_array_elements(coalesce(prior_groups,'[]'::jsonb)) g cross join lateral jsonb_array_elements(g->'items') i where g->>'planned'='true' and coalesce((i->>'total_minutes')::numeric,0)>0;
-    select count(*) into live_worked from jsonb_array_elements(planned->'items') i where coalesce((i->>'total_minutes')::numeric,0)>0;
-    if previous_worked>=1 and live_worked=0 then continue; end if;
-   end if;
-   insert into public.vistoria_weekly_manager_archive(week,unit,captured_at,groups)
-   values(b.week,b.unit,ref.original_updated_at,jsonb_build_array(planned,corrective))
-   on conflict (week,unit) do update set captured_at=excluded.captured_at,groups=excluded.groups
-   where public.vistoria_weekly_manager_archive.captured_at<=excluded.captured_at
-     and (public.vistoria_weekly_manager_archive.groups #- '{0,manager,captured_at}') is distinct from (excluded.groups #- '{0,manager,captured_at}');
-   if found then
-    insert into public.vistoria_weekly_manager_drive_queue(week,changed_at,pending) values(b.week,clock_timestamp(),true)
-    on conflict(week) do update set changed_at=excluded.changed_at,pending=true;
-   end if;
- end loop;
- return new;
-exception when others then
- -- Falha de arquivo nunca deve impedir sincronização de horas; nova leitura tentará novamente.
- raise warning 'Falha no arquivo gerencial semanal: %', SQLSTATE;
- return new;
-end;
-$function$
- then
+   if marker ~ '^SEMANA [0-9]{4}-[0-9]{2}-[0-9]{2} [|] (PRONTA|EM PREPARAÇÃO)$' then
     begin
      marked_week:=substring(marker from 8 for 10)::date;
      if extract(isodow from marked_week)<>1 then marked_week:=null; end if;
     exception when others then marked_week:=null;
     end;
    end if;
-   -- A legacy reader without marker support may never confirm a week or overwrite
-   -- the old archive while a previously observed future marker is still active.
    if not (ref.original_payload ? 'week_transitions') and TG_OP='UPDATE' then
     legacy_marker:=coalesce(OLD.original_payload->'week_transitions'->b.unit->>'marker','');
-    if legacy_marker ~ '^SEMANA [0-9]{4}-[0-9]{2}-[0-9]{2} [|] (PRONTA|EM PREPARAÇÃO)
-   exception when invalid_text_representation then continue;
-   end;
-   -- Do not overwrite the old archive if an identical programme is reused with all HH reset.
-   if b.week<w then
-    select groups into prior_groups from public.vistoria_weekly_manager_archive where week=b.week and unit=b.unit;
-    select count(*) into previous_worked from jsonb_array_elements(coalesce(prior_groups,'[]'::jsonb)) g cross join lateral jsonb_array_elements(g->'items') i where g->>'planned'='true' and coalesce((i->>'total_minutes')::numeric,0)>0;
-    select count(*) into live_worked from jsonb_array_elements(planned->'items') i where coalesce((i->>'total_minutes')::numeric,0)>0;
-    if previous_worked>=2 and live_worked=0 then continue; end if;
-   end if;
-   insert into public.vistoria_weekly_manager_archive(week,unit,captured_at,groups)
-   values(b.week,b.unit,ref.original_updated_at,jsonb_build_array(planned,corrective))
-   on conflict (week,unit) do update set captured_at=excluded.captured_at,groups=excluded.groups
-   where public.vistoria_weekly_manager_archive.captured_at<=excluded.captured_at
-     and (public.vistoria_weekly_manager_archive.groups #- '{0,manager,captured_at}') is distinct from (excluded.groups #- '{0,manager,captured_at}');
-   if found then
-    insert into public.vistoria_weekly_manager_drive_queue(week,changed_at,pending) values(b.week,clock_timestamp(),true)
-    on conflict(week) do update set changed_at=excluded.changed_at,pending=true;
-   end if;
- end loop;
- return new;
-exception when others then
- -- Falha de arquivo nunca deve impedir sincronização de horas; nova leitura tentará novamente.
- raise warning 'Falha no arquivo gerencial semanal: %', SQLSTATE;
- return new;
-end;
-$function$
- and substring(legacy_marker from 8 for 10)>to_char(b.week,'YYYY-MM-DD') then continue; end if;
+    if legacy_marker ~ '^SEMANA [0-9]{4}-[0-9]{2}-[0-9]{2} [|] (PRONTA|EM PREPARAÇÃO)$' and substring(legacy_marker from 8 for 10)>to_char(b.week,'YYYY-MM-DD') then continue; end if;
    end if;
    if marked_week is not null and marked_week>b.week then
-    -- Preparing, future, incomplete or dirty snapshots must not replace last week's archive.
+    -- Never replace the previous archive during preparation, even with an identical plan.
     if marked_week<>w or not public.vistoria_weekly_transition_payload_valid(planned,corrective,marker,transition_signature,w) then continue; end if;
     if not exists(select 1 from public.vistoria_weekly_fast_control where id=1 and mode='active' and lease is not null and lease_until>now()) then continue; end if;
     if exists(select 1 from public.vistoria_weekly_direct_jobs where unit=b.unit and state<>'synced') or exists(select 1 from public.vistoria_weekly_roster_jobs where unit=b.unit and state='pending') then continue; end if;
@@ -139,7 +84,7 @@ $function$
     select groups into prior_groups from public.vistoria_weekly_manager_archive where week=b.week and unit=b.unit;
     select count(*) into previous_worked from jsonb_array_elements(coalesce(prior_groups,'[]'::jsonb)) g cross join lateral jsonb_array_elements(g->'items') i where g->>'planned'='true' and coalesce((i->>'total_minutes')::numeric,0)>0;
     select count(*) into live_worked from jsonb_array_elements(planned->'items') i where coalesce((i->>'total_minutes')::numeric,0)>0;
-    if previous_worked>=2 and live_worked=0 then continue; end if;
+    if previous_worked>=1 and live_worked=0 then continue; end if;
    end if;
    insert into public.vistoria_weekly_manager_archive(week,unit,captured_at,groups)
    values(b.week,b.unit,ref.original_updated_at,jsonb_build_array(planned,corrective))
@@ -157,5 +102,4 @@ exception when others then
  raise warning 'Falha no arquivo gerencial semanal: %', SQLSTATE;
  return new;
 end;
-$function$
-
+$function$;
