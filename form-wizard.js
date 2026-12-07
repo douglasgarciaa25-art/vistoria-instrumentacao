@@ -44,11 +44,58 @@
 
  // Agrupa visualmente sem recriar controles, valores ou eventos.
  const quickHeadings=[];
- const quickSections=[['Identificação do equipamento','tag'],['Condição e situação','condition'],['Impacto e consequências','impact'],['Ação e acompanhamento','action']];
+ const quickSections=[['1. Identificação do equipamento','tag'],['2. Problema e diagnóstico','condition'],['3. Impacto e consequências','impact'],['4. Ação e acompanhamento','action']];
  for(const [title,id] of quickSections){
   const label=document.getElementById(id)?.closest('label');
   if(!label||label.parentElement!==fields)continue;
   const heading=document.createElement('h3');heading.className='quick-section-title';heading.textContent=title;heading.hidden=true;label.before(heading);quickHeadings.push(heading);
+ }
+ // Catálogo único: a corretiva mantém os textos técnicos livres e o campo equipment persistido.
+ let correctiveEquipmentUI=null,correctiveEquipmentLast=null;
+ function installCorrectiveEquipment(){
+  const equipment=$('equipment'),label=equipment.closest('label');
+  const box=document.createElement('div');box.className='corrective-equipment-picker';
+  box.innerHTML='<label>Grandeza / família<select id="correctiveGroup"></select></label><label>Tipo de instrumento / equipamento<select id="correctiveProfile"></select></label><p class="muted">Selecione o tipo ou use a descrição manual para informar modelo e detalhes específicos.</p>';
+  label.before(box);group.set(box,{step:0,optional:false});
+  const family=box.querySelector('#correctiveGroup'),profile=box.querySelector('#correctiveProfile');
+  family.append(new Option('Selecionar grandeza',''),...routineGroups.map(row=>new Option(row[0],row[0])));
+  const manual='__manual__';
+  function options(selected=''){
+   const row=routineGroups.find(row=>row[0]===family.value);
+   profile.replaceChildren(new Option('Selecionar tipo',''),...(row?.[2]||[]).map(p=>new Option(p,p)),new Option('Outro / descrição manual',manual));
+   profile.value=selected;
+  }
+  label.classList.add('corrective-equipment-manual');
+  // Preserva descrições legadas e só altera o valor mediante seleção explícita.
+  family.addEventListener('change',()=>{options();label.dataset.manual='true';});
+  profile.addEventListener('change',()=>{
+   if(profile.value===manual){label.dataset.manual='true';equipment.focus();return;}
+   if(!profile.value)return;
+   equipment.value=profile.value;correctiveEquipmentLast=equipment.value;label.dataset.manual='false';
+   equipment.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  function sync(){
+   const value=equipment.value.trim();
+   if(value===correctiveEquipmentLast)return;
+   correctiveEquipmentLast=value;
+   const row=routineGroups.find(row=>row[2].includes(value));
+   const inferred=value?inferRoutineProfile(value):'';
+   const suggested=row||routineGroups.find(row=>row[2].includes(inferred));
+   family.value=suggested?.[0]||'';
+   options(row?value:value?manual:'');
+   label.dataset.manual=String(Boolean(value&&!row));
+  }
+  equipment.addEventListener('input',()=>{if(!routine&&label.dataset.manual==='true'){correctiveEquipmentLast=equipment.value.trim();profile.value=manual;}});
+  form.querySelector('.tag-fill')?.addEventListener('click',()=>sync());
+  $('tag').addEventListener('change',()=>sync());
+  correctiveEquipmentUI={box,sync};
+  sync();
+ }
+ function showCorrectiveEquipment(){
+  if(!correctiveEquipmentUI)return;
+  correctiveEquipmentUI.box.hidden=routine;
+  if(routine)correctiveEquipmentLast=null;
+  else correctiveEquipmentUI.sync();
  }
  const analysis=document.getElementById('analysisDraft')?.closest('details');
  const editor=document.getElementById('view-editor');
@@ -494,6 +541,7 @@
   $('routineMode').setAttribute('aria-pressed',String(routine));
   $('correctiveMode').setAttribute('aria-pressed',String(!routine));
   if(routine){wizard.hidden=true;footer.hidden=true;more.hidden=true;for(const node of group.keys())node.dataset.wizardHidden='false';for(const h of quickHeadings)h.hidden=true;}
+  showCorrectiveEquipment();
  }
  function switchInspectionMode(next,{restore=false}={}){
   if(!restore&&next===routine)return;
@@ -770,6 +818,7 @@
  }
  function render(){
   syncRoutineIdentification();
+  showCorrectiveEquipment();
   if(routine){showRoutineUI();return;}
   form.dataset.inspectionMode='corrective';$('problem').required=true;routinePanel.hidden=true;modeBar.hidden=false;$('routineMode').setAttribute('aria-pressed','false');$('correctiveMode').setAttribute('aria-pressed','true');
   form.dataset.fillMode=quickMode?'quick':'guided';
@@ -965,5 +1014,7 @@
  },true);
  if(quickMode&&analysis&&!document.getElementById('analysisDraft')?.value.trim())analysis.open=false;
  window.VistoriaScaleChecklist={current(){if(!routine||!profileSelect.value.startsWith('Balança')||access.value==='blocked')throw Error('Selecione uma balança disponível na vistoria de rotina.');updateRoutineFields();if(!scaleState().valid)throw Error('Confira peso padrão, indicação, erro e limite.');const details=readScaleDetails();if(Object.entries(details).some(([k,v])=>!['name','model','activity'].includes(k)&&v!==''&&!Number.isFinite(decimal(v))))throw Error('Confira as constantes e indicações de zero.');return {meta:Object.fromEntries(metaKeys.map(k=>[k,$(k).value])),point:{...Object.fromEntries(itemKeys.map(k=>[k,$(k).value])),photos:structuredClone(photos)},editing};}};
+ installCorrectiveEquipment();
+ style.textContent+="\n #form .corrective-equipment-picker[hidden]{display:none!important}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;grid-column:1/-1}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker label{margin:0;min-width:0}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker p{grid-column:1/-1;margin:0;font-size:12px}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-manual[data-manual=\"false\"]{display:none!important}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-manual[data-manual=\"true\"]{grid-column:1/-1}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker select{min-height:44px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields{gap:9px 12px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#area),#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#pointWorkOrder){grid-column:span 3}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"] .quick-section-title{background:#f3eef9;border:0;border-radius:8px;padding:10px 12px;margin:12px 0 3px;font-size:15px}\n #form[data-inspection-mode=\"corrective\"] textarea{min-height:110px;resize:vertical;line-height:1.5}\n #form[data-inspection-mode=\"corrective\"] #problem,#form[data-inspection-mode=\"corrective\"] #action,#form[data-inspection-mode=\"corrective\"] #completionWork,#form[data-inspection-mode=\"corrective\"] #analysisDraft{min-height:145px}\n #form[data-inspection-mode=\"corrective\"] .tag-fill{min-height:42px}\n #form[data-inspection-mode=\"corrective\"] .photo .filebtn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row{flex-wrap:wrap}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row #submit{flex:1 0 100%;min-height:48px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row #deleteEditingPoint{flex:1 0 100%;background:transparent;color:#9c3729;border:0;min-height:40px;font-size:12px}\n @media(max-width:750px){#form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker{grid-template-columns:minmax(0,1fr)}#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#area),#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#pointWorkOrder){grid-column:1/-1}}\n ";
  render();
 })();
