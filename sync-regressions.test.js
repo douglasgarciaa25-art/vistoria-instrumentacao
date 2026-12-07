@@ -1021,3 +1021,27 @@ test('v254: campos opcionais legados vazios nao reabrem pendencia, sem relaxar r
  live=structuredClone(rendered);ctx.saveTimer=1;assert.equal(await f.activeMatchesSaved('a',hash),false);ctx.saveTimer=null;
  row={document:structuredClone(stored)};row.document.records[0].tag='revisao de outro tecnico';assert.equal(await f.activeMatchesSaved('a',hash),false);
 });
+
+test('v256: lixeira legada ausente equivale somente a lista vazia sem perder pontos ou fotos',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js'),code=src.slice(src.indexOf('  function sameEditorDocument('),src.indexOf('  // Renovação atômica:'));
+ const stored={version:1,meta:{number:'40538289'},records:[{tag:'FL05-MC4530-CF14B',photos:[]}],pending:{editing:null,fields:{tag:''},photos:[]}};
+ const rendered=structuredClone(stored);rendered.deletedPoints=[];
+ for(const key of ['sourcePdf','sourcePdfName','sourcePdfRecovered'])rendered.meta[key]='';
+ let row={document:stored},live=structuredClone(stored);
+ const ctx={activeReportId:'a',historyReady:true,historyBusy:false,busy:0,saveTimer:null,structuredClone,data:()=>live,db:{transaction:()=>({objectStore:()=>({get:()=>row})})},idbReq:async x=>x,digest:async x=>JSON.stringify(x)};
+ const f=vm.runInNewContext(code+';({activeMatchesSaved,consultationSource})',ctx),hash=JSON.stringify(stored);
+ assert.equal(await f.activeMatchesSaved('a',hash),true);
+ live=structuredClone(rendered);assert.equal(await f.activeMatchesSaved('a',hash),true);
+ assert.equal(JSON.stringify(f.consultationSource('a',live)),hash);
+ const trash={point:{tag:'OLD',photos:[{caption:'evidence',src:'fixture'}]},deletedAt:'2026-12-07T00:00:00Z'};
+ for(const value of [[trash],null,{},'']){live=structuredClone(rendered);live.deletedPoints=value;assert.equal(await f.activeMatchesSaved('a',hash),false);}
+ live=structuredClone(rendered);live.meta.sourcePdf='real';assert.equal(await f.activeMatchesSaved('a',hash),false);
+ live=structuredClone(rendered);live.pending.fields.tag='real';assert.equal(await f.activeMatchesSaved('a',hash),false);
+ const withTrash=structuredClone(stored);withTrash.deletedPoints=[trash];row={document:withTrash};
+ live=structuredClone(rendered);assert.equal(await f.activeMatchesSaved('a',JSON.stringify(withTrash)),false);
+ live.deletedPoints=structuredClone([trash]);assert.equal(await f.activeMatchesSaved('a',JSON.stringify(withTrash)),true);
+ live.deletedPoints[0].point.photos[0].caption='changed';assert.equal(await f.activeMatchesSaved('a',JSON.stringify(withTrash)),false);
+ live=structuredClone(rendered);assert.equal(await f.activeMatchesSaved('a',hash),false);
+ row={document:stored};ctx.saveTimer=1;assert.equal(await f.activeMatchesSaved('a',hash),false);
+ assert.equal(Object.hasOwn(stored,'deletedPoints'),false);
+});

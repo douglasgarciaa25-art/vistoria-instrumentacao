@@ -693,6 +693,9 @@
     const normalize=doc=>{
       if(!object(doc))return doc;
       const copy={...doc};
+      // The point-trash renderer initializes a missing legacy array to [].
+      // Never equate null, invalid entries or a nonempty trash with an empty array.
+      if(doc.deletedPoints===undefined)copy.deletedPoints=[];
       if(object(doc.meta))copy.meta=withDefaults(doc.meta,['sourcePdf','sourcePdfName','sourcePdfRecovered']);
       if(object(doc.pending)&&object(doc.pending.fields))copy.pending={...doc.pending,fields:withDefaults(doc.pending.fields,['completionDate','completionWork','completionBy','analysisHistory','analysisDraft'])};
       return copy;
@@ -1763,7 +1766,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v255';
+  const SYNC_DIAGNOSTIC_VERSION='v256';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
