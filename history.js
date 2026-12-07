@@ -41,22 +41,24 @@ function transactionDone(t){return new Promise((resolve,reject)=>{t.oncomplete=r
 function requestResult(r){return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
 /* Gravações sequenciais: uma conclusão atrasada nunca sobrescreve a edição seguinte. */
 let persistQueue=Promise.resolve();
-async function persistCurrent(){
+async function persistCurrent(recovery=null){
+ if(recovery&&(!historyReady||!db||saveTimer||historyBusy||busy||activeReportId!==recovery.id||JSON.stringify(data())!==recovery.snapshot))return false;
  clearTimeout(saveTimer);saveTimer=null;
  if(!historyReady||!db)throw Error('Armazenamento indisponível. Baixe uma cópia antes de sair.');
  // Captura o formulário e seu ID juntos, antes de qualquer operação assíncrona.
  const snapshot=structuredClone(data()),savingId=activeReportId;
  const consultation=window.VistoriaEditorView?.source?.(savingId,snapshot);
- if(!consultation&&snapshot.meta.finalizedAt&&(!vistoriaAllPointsClosed(snapshot)||vistoriaHasNewDraft(snapshot))){snapshot.meta.finalizedAt='';$('finalizedAt').value='';}
+ if(!consultation&&snapshot.meta.finalizedAt&&(!vistoriaAllPointsClosed(snapshot)||vistoriaHasNewDraft(snapshot))){if(recovery)return false;snapshot.meta.finalizedAt='';$('finalizedAt').value='';}
  const task=async()=>{
   const t=db.transaction(['draft','reports'],'readwrite'),draft=t.objectStore('draft'),store=t.objectStore('reports');
-  let changed=false,viewOnly=false,newer=null,blocked=false;
+  let changed=false,viewOnly=false,newer=null,blocked=false,recoverySkipped=false;
   const deletion=draft.get('deleted-report:'+savingId);
   deletion.onsuccess=()=>{
    if(deletion.result){blocked=true;return;}
    const prior=store.get(savingId);
    prior.onsuccess=()=>{
     const row=prior.result;
+    if(recovery&&(!row||JSON.stringify(row.document)!==recovery.expected||activeReportId!==savingId||saveTimer||historyBusy||busy||JSON.stringify(data())!==recovery.snapshot||!hasContent(snapshot))){recoverySkipped=true;return;}
     // A consultation never republishes reconstructed fields or overwrites a newer local revision.
     if(row&&(consultation||JSON.stringify(row.document)===JSON.stringify(snapshot))){
      viewOnly=true;
@@ -70,7 +72,9 @@ async function persistCurrent(){
    };
   };
   await transactionDone(t);
+  if(recoverySkipped||(recovery&&blocked))return false;
   if(blocked)throw Error('Vistoria na lixeira. Restaure antes de editar.');
+  if(changed&&savingId===activeReportId&&!saveTimer&&JSON.stringify(data())===JSON.stringify(snapshot))window.VistoriaEditorView?.rememberSaved?.(savingId,snapshot);
   if(newer&&savingId===activeReportId&&!saveTimer&&JSON.stringify(data())===JSON.stringify(snapshot)&&window.VistoriaEditorView?.source?.(savingId,data())){
    reset();fill(newer);
   }
@@ -79,6 +83,7 @@ async function persistCurrent(){
   if(changed)savedEvent();
   updateWeeklyVistoriaReturn();
   if(!viewOnly)maybeReturnFinalizedWeekly(savingId,snapshot);
+  return changed;
  };
  const pending=persistQueue.catch(()=>{}).then(task);
  persistQueue=pending;

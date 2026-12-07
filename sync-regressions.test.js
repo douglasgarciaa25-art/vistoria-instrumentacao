@@ -868,7 +868,7 @@ test('diagnóstico alterado não fica preso no intervalo de 30 segundos e envios
  test('sincronização inteligente conclui autosave antes de consultar a equipe, sem remover guarda',()=>{
  const src=file('google-drive-sync.js'),start=src.indexOf('  async function syncTeam('),end=src.indexOf('const {member}=await teamRequest();',start),block=src.slice(start,end);
  assert.match(block,/if\(saveTimer\)await persistCurrent\(\);else await persistQueue/);
- assert.match(src,/if\(saveTimer\|\|historyBusy\|\|busy\|\|!historyReady\)return false/);
+ assert.match(src,/if\(saveTimer\|\|historyBusy\|\|busy\|\|!historyReady\)\{reason\(/);
  assert.match(src,/if\(active&&!await activeMatchesSaved\(item.report_id,localHash\)\)\{defer/);
  assert.match(src,/não é falha de envio/);
  });
@@ -969,4 +969,18 @@ test('selecionar ponto salvo para olhar não cria alteração; recuperação leg
  live.pending.fields.status='Pendente';live.pending.photos[0].caption='alterada';assert.equal(f.unchangedPointConsultation(live,stored),false);
  live.pending.photos=structuredClone(point.photos);live.meta.workOrder='OUTRA';assert.equal(f.unchangedPointConsultation(live,stored),false);
  assert.match(file('edit-saved.js'),/if\(!window\.VistoriaEditorView\?\.finishPoint/);
+});
+
+test('recovery saves a verified editor only and never overwrites a newer local row',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js'),code=src.slice(src.indexOf('  function sameEditorDocument('),src.indexOf('  // Renovação atômica:'));
+ const origin={meta:{number:'OS'},records:[{tag:'CF14B'}],pending:{editing:null,fields:{tag:''},photos:[]}};
+ let row={id:'a',document:structuredClone(origin)},live=structuredClone(origin),calls=[];
+ const ctx={activeReportId:'a',historyReady:true,historyBusy:false,busy:0,saveTimer:null,structuredClone,data:()=>live,db:{transaction:()=>({objectStore:()=>({get:()=>row})})},idbReq:async x=>x,persistCurrent:async o=>{calls.push(o);return true;}};
+ const f=vm.runInNewContext(code+';({rememberEditorProjection,rememberDurableEditor,recoverEditorCheckpoint})',ctx);
+ f.rememberEditorProjection('a',origin,origin);assert.equal(await f.recoverEditorCheckpoint(),false);
+ live=structuredClone(origin);live.records[0].tag='EDITADO';assert.equal(await f.recoverEditorCheckpoint(),true);assert.equal(calls.length,1);assert.equal(calls[0].expected,JSON.stringify(origin));
+ row={id:'a',document:{...origin,records:[{tag:'OUTRO'}]}};assert.equal(await f.recoverEditorCheckpoint(),false);assert.equal(calls.length,1);
+ row={id:'a',document:origin};ctx.saveTimer=1;assert.equal(await f.recoverEditorCheckpoint(),false);ctx.saveTimer=null;ctx.activeReportId='b';assert.equal(await f.recoverEditorCheckpoint(),false);
+ assert.match(file('history.js'),/JSON\.stringify\(row\.document\)!==recovery\.expected/);
+ assert.match(file('history.js'),/if\(recoverySkipped\|\|\(recovery&&blocked\)\)return false/);
 });

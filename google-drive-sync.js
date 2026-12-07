@@ -681,9 +681,11 @@
   }
   // A rotina can derive presentation fields on fill. Trust that projection only
   // for the same ID, exact source revision and unchanged rendered snapshot.
-  let editorProjection=null;
+  let editorProjection=null,editorOrigin=null;
+  const editorGuardReasons=new Map();
   function rememberEditorProjection(id,source,rendered){
     editorProjection=id?{id,source:JSON.stringify(source),rendered:JSON.stringify(rendered)}:null;
+    editorOrigin=id?{id,source:JSON.stringify(source)}:null;
   }
   function consultationSource(id,live){
     if(!editorProjection||editorProjection.id!==id||JSON.stringify(live)!==editorProjection.rendered)return null;
@@ -723,24 +725,43 @@
       sameEditorDocument(JSON.parse(editorProjection.source),stored)&&
       JSON.stringify(live)===editorProjection.rendered;
   }
+  function rememberDurableEditor(id,doc){
+    if(activeReportId===id)editorOrigin={id,source:JSON.stringify(doc)};
+  }
+  // Retry actual persistence, not just a network check, when the local
+  // editor's source is verified. The transaction checks this source again.
+  async function recoverEditorCheckpoint(){
+    if(!historyReady||historyBusy||busy||saveTimer||!activeReportId||!editorOrigin)return false;
+    const id=activeReportId,origin=editorOrigin;
+    if(origin.id!==id)return false;
+    const live=structuredClone(data()),snapshot=JSON.stringify(live);
+    const row=await idbReq(db.transaction('reports').objectStore('reports').get(id));
+    if(activeReportId!==id||historyBusy||busy||saveTimer||editorOrigin!==origin||JSON.stringify(data())!==snapshot)return false;
+    if(!row||JSON.stringify(row.document)!==origin.source)return false;
+    if(editorMatchesStoredDocument(id,live,row.document)||unchangedPointConsultation(live,row.document))return false;
+    return await persistCurrent({id,expected:origin.source,snapshot})===true;
+  }
   async function activeMatchesSaved(id,savedHash) {
     if(typeof activeReportId==='undefined'||activeReportId!==id)return true;
-    if(saveTimer||historyBusy||busy||!historyReady)return false;
+    const reason=message=>{if(typeof editorGuardReasons!=='undefined')editorGuardReasons.set(id,message);};
+    if(saveTimer||historyBusy||busy||!historyReady){reason(saveTimer?'Salvamento local agendado':historyBusy?'Operação no histórico em andamento':busy?'Processamento de arquivo ou formulário em andamento':'Armazenamento local ainda indisponível');return false;}
     const snapshot=JSON.stringify(data()),live=JSON.parse(snapshot);
     const unchanged=()=>activeReportId===id&&!saveTimer&&!historyBusy&&!busy&&historyReady&&JSON.stringify(data())===snapshot;
-    if(await digest(live)===savedHash)return unchanged();
+    if(await digest(live)===savedHash){const ok=unchanged();reason(ok?'Conteúdo confirmado':'Formulário mudou durante a conferência');return ok;}
     // A different key order is not an edit. The actual durable row must
     // still match the expected hash and contain exactly the same values.
-    if(!unchanged()||typeof db==='undefined'||!db||typeof idbReq!=='function')return false;
+    if(!unchanged()||typeof db==='undefined'||!db||typeof idbReq!=='function'){reason('Formulário alterado ou armazenamento indisponível durante a conferência');return false;}
     const row=await idbReq(db.transaction('reports').objectStore('reports').get(id));
-    if(!row||await digest(row.document)!==savedHash)return false;
-    if(!unchanged())return false;
+    if(!row||await digest(row.document)!==savedHash){reason('Revisão local mudou durante a conferência');return false;}
+    if(!unchanged()){reason('Formulário mudou durante a leitura local');return false;}
     if(typeof editorMatchesStoredDocument==='function'&&editorMatchesStoredDocument(id,live,row.document))return true;
     if(typeof unchangedPointConsultation==='function'&&unchangedPointConsultation(live,row.document)){
       rememberEditorProjection(id,row.document,live);
       return true;
     }
-    return typeof sameEditorDocument==='function'&&sameEditorDocument(live,row.document);
+    const equal=typeof sameEditorDocument==='function'&&sameEditorDocument(live,row.document);
+    if(!equal)reason('Formulário e registro local divergem; recuperação exige origem comprovada');
+    return equal;
   }
   // Renovação atômica: uma única linha por ID; o rascunho atual acompanha a revisão.
   // Sem base comprovada, guarda o original na área de conflitos, não em outra vistoria.
@@ -1119,6 +1140,7 @@
       // Finish the existing local autosave before taking the team snapshot. Never force-close an editor.
       if(typeof historyReady!=='undefined'&&historyReady&&!historyBusy&&!busy&&typeof persistQueue!=='undefined'){
         if(saveTimer)await persistCurrent();else await persistQueue;
+        if(typeof recoverEditorCheckpoint==='function')await recoverEditorCheckpoint();
       }
       if(accessToken!==runToken||!validToken())return;
       const {member}=await teamRequest();
@@ -1685,7 +1707,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v251';
+  const SYNC_DIAGNOSTIC_VERSION='v252';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
@@ -1808,7 +1830,8 @@
       line.textContent='O aplicativo tenta salvar e sincronizar automaticamente. Se continuar aguardando, abra a vistoria indicada. Não é uma falha de rede.';
       const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
       for(const [caption,save] of [['Abrir vistoria',false],['Salvar e sincronizar',true]]){if(save&&activeReportId!==reportId)continue;const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=caption;b.style.cssText='flex:1 1 130px;min-height:44px;margin:0';b.disabled=editorSyncActionBusy||busy||historyBusy||!historyReady;b.onclick=()=>void resolveEditorSync(reportId,save);actions.append(b);}
-      card.append(title,line,actions);issues.append(card);
+      const cause=document.createElement('p');cause.className='sync-stage';cause.textContent='Diagnóstico local: '+(editorGuardReasons.get(reportId)||'aguardando nova conferência');
+      card.append(title,line,cause,actions);issues.append(card);
     }}
    }
   }
@@ -3029,6 +3052,6 @@
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupNotificationCenter,{once:true});else setupNotificationCenter();
   document.addEventListener('vistoria-dirty',()=>{editorProjection=null;});
-  window.VistoriaEditorView={remember:rememberEditorProjection,source:consultationSource,beginPoint:beginPointConsultation,finishPoint:finishPointConsultation};
+  window.VistoriaEditorView={remember:rememberEditorProjection,rememberSaved:rememberDurableEditor,source:consultationSource,beginPoint:beginPointConsultation,finishPoint:finishPointConsultation};
   window.VistoriaGoogleDrive={teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();
