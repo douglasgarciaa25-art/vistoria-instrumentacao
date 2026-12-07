@@ -48,7 +48,9 @@
     if (target) { target.textContent = message; target.style.color = isError ? '#a23c28' : ''; }
     document.dispatchEvent(new CustomEvent('vistoria-google-status'));
   };
-  const logError = e => { console.warn('[Vistoria / Google Drive]', e); display(`Falha no Google Drive: ${e.message}`, true); hadErrors = true; };
+  const quotaError=e=>e?.name==='QuotaExceededError';
+  const storageFailure=e=>quotaError(e)?'Armazenamento do navegador cheio. Libere espaço no dispositivo e tente sincronizar novamente.':e?.message||e?.name||'O navegador não informou o motivo.';
+  const logError = e => { console.warn('[Vistoria / Google Drive]', e); display(`Falha no Google Drive: ${storageFailure(e)}`, true); hadErrors = true; };
   const sessionMessage = message => { const target = $('gdrive-session-status'); if(target) target.textContent = message; };
   const validToken = () => Boolean(accessToken && Date.now() < expiresAt - 120000);
   function loadScope(id) {
@@ -65,13 +67,45 @@
     if (typeof db === 'undefined' || !db || !historyReady) throw Error('Aguarde o carregamento das vistorias locais.');
   }
   function idbReq(request) { return new Promise((resolve, reject) => { request.onsuccess=()=>resolve(request.result); request.onerror=()=>reject(request.error); }); }
-  function txDone(tx) { return new Promise((resolve, reject) => { tx.oncomplete=()=>resolve(); tx.onerror=()=>reject(tx.error); tx.onabort=()=>reject(tx.error); }); }
+  function txDone(tx) { return new Promise((resolve, reject) => { tx.oncomplete=()=>resolve(); tx.onerror=event=>reject(event?.target?.error||tx.error||Error('Falha ao gravar no aparelho.')); tx.onabort=()=>reject(tx.error||Error('Gravação local interrompida.')); }); }
+  let reducedSnapshotCache=false;
+  async function releaseDuplicateBases(account){
+    if(!account||queueMember?.google_subject!==account)return 0;
+    const prefix='team-sync-base:'+account+':';
+    const keys=await idbReq(db.transaction('draft').objectStore('draft').getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff')));
+    let released=0;
+    for(const key of keys){
+      if(queueMember?.google_subject!==account)break;
+      // Compare both stored documents inside the same transaction as the cache replacement.
+      const tx=db.transaction(['draft','reports'],'readwrite'),done=txDone(tx),draft=tx.objectStore('draft');
+      const cached=draft.get(key),saved=tx.objectStore('reports').get(key.slice(prefix.length));
+      saved.onsuccess=()=>{
+        const base=cached.result,doc=saved.result?.document;
+        if(!doc||!base?.document||queueMember?.google_subject!==account)return;
+        if(JSON.stringify(base.document)!==JSON.stringify(doc))return;
+        draft.put({revision:base.revision,hash:base.hash},key);
+        released++;
+      };
+      await done;
+    }
+    return released;
+  }
+  async function withStorageRecovery(write){
+    try{return await write();}catch(error){
+      if(!quotaError(error))throw error;
+      reducedSnapshotCache=true;
+      if(!await releaseDuplicateBases(queueMember?.google_subject))throw error;
+      return write();
+    }
+  }
   async function reports() { ensureDb(); return idbReq(db.transaction('reports').objectStore('reports').getAll()); }
   async function putReport(row) {
     ensureDb();
-    const tx = db.transaction('reports', 'readwrite');
-    tx.objectStore('reports').put(row);
-    await txDone(tx);
+    await withStorageRecovery(async()=>{
+      const tx=db.transaction('reports','readwrite'),done=txDone(tx);
+      tx.objectStore('reports').put(row);
+      await done;
+    });
     if (typeof refreshHistory === 'function') await refreshHistory();
   }
   async function digest(value) {
@@ -873,7 +907,12 @@
         };
       };
     };
-    await done;
+    try{await done;}catch(error){
+      if(!quotaError(error)||!sessionOK())throw error;
+      reducedSnapshotCache=true;
+      if(!await releaseDuplicateBases(account))throw error;
+      return sessionOK()&&replaceTeamLocal(item,original,document,member,archive,legacyRestore);
+    }
     if(!changed)return false;
     // Se o usuário digitou durante o commit, a edição ativa prevalece e será conciliada no próximo ciclo.
     if(activeReportId===id&&sessionOK()&&editorOK()){
@@ -1019,7 +1058,7 @@
   }
   const teamSnapshotKey=(account,id)=>'team-sync-base:'+account+':'+id;
   async function rememberTeamSnapshot(account,id,revision,document){
-    try{if(queueMember?.google_subject!==account)return;const hash=await digest(document);if(queueMember?.google_subject!==account)return;const tx=db.transaction('draft','readwrite'),done=txDone(tx);tx.objectStore('draft').put({revision,hash,document},teamSnapshotKey(account,id));await done;}catch{}
+    try{if(reducedSnapshotCache||queueMember?.google_subject!==account)return;const hash=await digest(document);if(queueMember?.google_subject!==account)return;const tx=db.transaction('draft','readwrite'),done=txDone(tx);tx.objectStore('draft').put({revision,hash,document},teamSnapshotKey(account,id));await done;}catch{}
   }
   // A base local somente é confiável quando conta, revisão e hash original coincidem.
   async function recoverVerifiedTeamBase(account,id,previous){
@@ -1204,7 +1243,7 @@
     const conflictFields=[],failures=[],deferredDetails=[],conflictRecords=[];
     const recordConflict=(id,doc,reason)=>conflictRecords.push({id,label:conflictReportLabel(id,doc),reason:String(reason||'Revisão não confirmada').slice(0,600)});
     const defer=(id,reason)=>{const detail=id+': '+reason;if(deferredDetails.includes(detail))return;teamDeferred++;deferredDetails.push(detail);syncRecordFailures.set(id,reason);};
-    const failed=(id,e)=>{teamDeferred++;failures.push(id+': '+(e?.message||'Falha na sincronização'));if(typeof syncRecordFailures!=='undefined')syncRecordFailures.set(id,e?.message||'Falha na sincronização');};
+    const failed=(id,e)=>{teamDeferred++;failures.push(id+': '+(e?.message||storageFailure(e)));if(typeof syncRecordFailures!=='undefined')syncRecordFailures.set(id,e?.message||storageFailure(e));};
     const trashFailed=(id,e)=>{trashFailures++;trashPending++;trashDetails.push(id+': '+(e?.message||'Falha na lixeira'));failed(id,e);};
     if(typeof syncRecordFailures!=='undefined')syncRecordFailures.clear();
     try{
