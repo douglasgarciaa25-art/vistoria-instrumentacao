@@ -2507,9 +2507,45 @@
       assertReady();const r=await fetch('/api/team-push',{method,cache:'no-store',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
       const data=await r.json();if(!r.ok)throw Error(data.error||'Notificações indisponíveis');return data;
     }
-    let noticeActive=false,noticeBusy=false,noticeCheck=0,lastNoticeCheck=0,lastNoticeToken='';
+    // A solicitação é por aparelho e conta aprovada; não é uma barreira ao trabalho offline.
+    let headerNoticeButton=null,headerApprovedToken='',headerApprovalAt=0,headerApprovalRequest=0,headerApprovalInFlight='';
+    function headerNoticeMode({approved,confirmed,permission,install,supported}){
+      if(!approved)return 'hidden';
+      if(confirmed&&permission==='granted')return 'hidden';
+      if(install)return 'install';
+      if(!supported)return 'unsupported';
+      if(permission==='denied')return 'blocked';
+      return 'activate';
+    }
+    function paintHeaderNotice(){
+      if(!headerNoticeButton)return;
+      const permission=typeof Notification==='undefined'?'unsupported':Notification.permission;
+      const mode=headerNoticeMode({approved:validToken()&&headerApprovedToken===accessToken,confirmed:noticeActive&&noticeConfirmedToken===accessToken,permission,install:appleNeedsInstall(),supported:pushSupported()});
+      headerNoticeButton.hidden=mode==='hidden';headerNoticeButton.dataset.mode=mode;
+      headerNoticeButton.disabled=noticeBusy;
+      headerNoticeButton.textContent=noticeBusy?'Ativando avisos…':mode==='install'?'Instalar para ativar avisos':mode==='blocked'?'Liberar notificações':mode==='unsupported'?'Como ativar notificações':'Ativar notificações';
+      headerNoticeButton.setAttribute('aria-label',headerNoticeButton.textContent);
+    }
+    async function verifyHeaderNoticeApproval(force=false){
+      if(!headerNoticeButton)return;
+      const token=accessToken,generation=sessionGeneration;
+      if(!validToken()){headerApprovedToken='';headerApprovalInFlight='';++headerApprovalRequest;paintHeaderNotice();return;}
+      if(headerApprovedToken!==token)paintHeaderNotice();
+      if(navigator.onLine===false)return;
+      if(headerApprovalInFlight===token||(!force&&headerApprovedToken===token&&Date.now()-headerApprovalAt<60000))return;
+      const seq=++headerApprovalRequest;headerApprovalInFlight=token;
+      try{
+        const {member}=await teamRequest();
+        if(seq!==headerApprovalRequest||token!==accessToken||generation!==sessionGeneration||!validToken())return;
+        headerApprovedToken=member?.status==='approved'?token:'';headerApprovalAt=Date.now();
+        paintHeaderNotice();
+        if(headerApprovedToken===token)void refreshNoticeState(true);
+      }catch{if(seq===headerApprovalRequest&&token===accessToken){paintHeaderNotice();}}
+      finally{if(seq===headerApprovalRequest)headerApprovalInFlight='';}
+    }
+    let noticeActive=false,noticeBusy=false,noticeCheck=0,lastNoticeCheck=0,lastNoticeToken='',noticeConfirmedToken='';
     function noticeButtonState(active=false,message=''){
-      noticeActive=Boolean(active);
+      noticeActive=Boolean(active);noticeConfirmedToken=noticeActive?accessToken:'';
       const supported=pushSupported();
       noticeButton.disabled=!supported||noticeBusy;
       noticeButton.textContent=!supported?'Notificações do sistema indisponíveis':noticeActive?'✓ Notificações ativas':'Ativar notificações em segundo plano';
@@ -2519,6 +2555,7 @@
       noticeButton.style.color=noticeActive?'#fff':'';
       testNotice.disabled=!supported||noticeBusy||!noticeActive;
       if(message)noticeState.textContent=message;
+      if(typeof paintHeaderNotice==='function')paintHeaderNotice();
     }
     const vapidKey=publicKey=>Uint8Array.from(atob(publicKey.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(publicKey.length/4)*4,'=')),c=>c.charCodeAt(0));
     function matchesVapid(sub,publicKey){
@@ -2553,7 +2590,7 @@
       ++noticeCheck;noticeBusy=true;noticeButtonState(false);
       let success=false;
       try{
-        if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')throw Error('Permita notificações nas configurações do celular.');
+        if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')throw Error('Permita notificações nas configurações do navegador ou aparelho.');
         const token=accessToken,{member}=await teamRequest();if(member?.status!=='approved')throw Error('Conta ainda não aprovada.');
         const {publicKey}=await pushRequest(),reg=await navigator.serviceWorker.ready;
         let sub=await reg.pushManager.getSubscription();
@@ -2579,7 +2616,7 @@
     addEventListener('online',()=>void refreshNoticeState(true));
     addEventListener('offline',()=>void refreshNoticeState(true));
     navigator.permissions?.query({name:'notifications'}).then(permission=>{permission.addEventListener('change',()=>void refreshNoticeState(true));}).catch(()=>{});
-    setInterval(()=>{if(document.visibilityState==='visible'&&!$('view-cloud')?.hidden)void refreshNoticeState();},30000);
+    setInterval(()=>{if(document.visibilityState==='visible'){void refreshNoticeState();void verifyHeaderNoticeApproval();}},30000);
     setInterval(()=>{if(document.visibilityState==='visible'&&!$('view-cloud')?.hidden)void $('gdrive-team-health')?.refreshSyncSummary?.();},30000);
     void refreshNoticeState(true);
     const noticeActions=document.createElement('div');
@@ -2598,6 +2635,29 @@
       iosHelp.append(heading,instructions);noticeDetails.insertBefore(iosHelp,noticeActions);if(appleNeedsInstall())noticeDetails.open=true;
     }
     team.append(noticeDetails);
+    const header=document.querySelector('body>header');
+    if(header){
+      headerNoticeButton=document.createElement('button');headerNoticeButton.type='button';headerNoticeButton.id='vistoria-header-enable-notices';headerNoticeButton.className='vn-enable-notices';headerNoticeButton.hidden=true;
+      headerNoticeButton.textContent='Ativar notificações';header.append(headerNoticeButton);
+      headerNoticeButton.onclick=()=>{
+        if(!validToken()||headerApprovedToken!==accessToken||noticeBusy)return;
+        const mode=headerNoticeButton.dataset.mode;
+        if(mode==='install'){notify(appleInstallText);return;}
+        if(mode==='unsupported'){notify('Use um navegador atualizado com suporte a notificações. No iPhone/iPad, instale pela Tela de Início.');return;}
+        if(mode==='blocked'){notify(appleMobile()?'Abra Ajustes → Notificações → Vistoria Técnica e permita os alertas.':'Abra as permissões deste site no navegador, permita Notificações e confira as configurações de notificações do sistema.');return;}
+        if(navigator.onLine===false){notify('Conecte-se à internet para confirmar as notificações deste aparelho.');return;}
+        if(noticeConfirmedToken!==accessToken)noticeButtonState(false);
+        // A chamada ocorre dentro do clique, preservando a autorização exigida pelo navegador.
+        void noticeButton.onclick();
+      };
+      const refreshHeader=()=>{paintHeaderNotice();void verifyHeaderNoticeApproval();};
+      document.addEventListener('vistoria-google-status',refreshHeader);
+      window.addEventListener('vistoria-weekly-account',()=>{headerApprovedToken='';headerApprovalInFlight='';++headerApprovalRequest;paintHeaderNotice();void verifyHeaderNoticeApproval(true);});
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshHeader();});
+      addEventListener('online',refreshHeader);addEventListener('offline',paintHeaderNotice);
+      addEventListener('pageshow',refreshHeader);
+      refreshHeader();
+    }
     $('gdrive-team-refresh').onclick=async()=>{await syncTeam();await showTeam();};
     $('gdrive-team-local-sync').onclick=async()=>{const button=$('gdrive-team-local-sync'),status=$('gdrive-team-sync-result');if(teamRunning||historyBusy||busy)return notify('Aguarde a operação atual.');if(!validToken())return notify('Conecte sua conta Google antes de sincronizar com a equipe.');if(!navigator.onLine)return notify('Sem internet. As vistorias locais permanecem salvas.');if(!confirm('Enviar as vistorias locais ainda não compartilhadas para a equipe aprovada? As vistorias abertas serão preservadas e poderão ser enviadas após fechar a edição.'))return;button.disabled=true;try{await persistCurrent();const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Sua conta precisa estar aprovada na equipe.');localStorage.setItem('vistoria-team-auto:'+member.google_subject,'1');status.textContent='Sincronizando vistorias locais com a equipe…';await syncTeam();await showTeam();}catch(e){status.textContent='Não foi possível sincronizar: '+e.message;}finally{button.disabled=false;}};
     $('gdrive-client-id').value=localStorage.getItem(CLIENT_KEY)||'176075378816-q3bad015gckijtjocifmod48al6m1e8q.apps.googleusercontent.com';

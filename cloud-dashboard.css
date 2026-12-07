@@ -226,3 +226,10 @@
 #cloud-version-status[data-state=available]{color:#795411;font-weight:700}
 .cloud-dashboard [hidden]{display:none!important}
 @media(max-width:760px){.cloud-dashboard .cloud-overview,.cloud-dashboard .cloud-app-version{margin-inline:13px}}
+
+/* Solicitação persistente no cabeçalho, sem bloquear as atividades. */
+body>header>.vn-enable-notices{order:3;flex:none;min-height:36px;max-width:100%;margin:0;padding:7px 12px;border:1px solid #fed7aa;border-radius:10px;background:#ffedd5;color:#78350f;font-size:12px;font-weight:750;white-space:normal;line-height:1.25;box-shadow:none}
+body>header>.vn-enable-notices[hidden]{display:none!important}
+body>header>.vn-enable-notices:focus-visible{outline:2px solid #fff;outline-offset:3px}
+@media(max-width:750px){body>header:has(>.vn-enable-notices:not([hidden])){flex-wrap:wrap;row-gap:6px}body>header>.vn-enable-notices{flex:1 0 100%;width:100%;min-height:36px;text-align:center}}
+@media print{body>header>.vn-enable-notices{display:none!important}}
