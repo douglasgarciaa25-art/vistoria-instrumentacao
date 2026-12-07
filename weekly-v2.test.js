@@ -710,3 +710,20 @@ test('retirada segura bloqueia profissional com horas sem escrever na planilha',
  f.tools.mcp__Google_Drive__get_spreadsheet_cells=async()=>({result:{sheets:[{properties:{sheetId:0},data:[{startColumn:6,rowData:[{values:[{formattedValue:'07:00',userEnteredValue:{numberValue:7/24}},{formattedValue:'08:00',userEnteredValue:{numberValue:8/24}}]}]},{startColumn:5,rowData:[{values:[{formattedValue:'SIM',userEnteredValue:{stringValue:'SIM'}}]}]}]}]}});
  const result=await syncWeeklyRoster(f.tools,f.refresh,f.db,rosterTestId);assert.equal(result.rosterConflicts.length,1);assert.equal(f.writes.length,0);assert.match(result.rosterConflicts[0].reason,/possui horas/);
 });
+
+test('justificativas da mesma OS/técnico/dia/semana agrupam sem perder histórico',()=>{
+ const base='Semana 2026-11-30 | OS 20181343 | FL05-MC4530-BB72C | QUINTA | Técnico: Douglas | Registrado por: Douglas Rodrigues | Motivo: ';
+ const lines=[base+'Falha do programador, foi pedido montagem de andaime, porém não entrou na programação deles.',base+'Falha na programação de andaime pelo PCM.'];
+ const records=C.groupManagerJustifications(lines);
+ assert.equal(records.length,1);assert.equal(records[0].fields.Motivo,'Falha na programação de andaime pelo PCM.');assert.equal(records[0].history[0].raw,lines[0]);assert.equal(records[0].orderBasis,'source');assert.equal(lines.length,2);
+});
+test('data explícita determina versão vigente, sem depender da ordem da planilha',()=>{
+ const base='Semana 2026-11-30 | OS 20181343 | TAG | QUINTA | Técnico: Douglas | Data/hora: ';
+ const records=C.groupManagerJustifications([base+'04/12/2026, 16:00:00 | Motivo: Novo',base+'03/12/2026, 16:00:00 | Motivo: Antigo']);
+ assert.equal(records[0].fields.Motivo,'Novo');assert.equal(records[0].history[0].fields.Motivo,'Antigo');assert.equal(records[0].orderBasis,'timestamp');
+});
+test('não mistura diferentes técnicos, semanas, dias, TAGs, tipos ou registros incompletos',()=>{
+ const base='Semana 2026-11-30 | OS 123 | TAG | QUINTA | Técnico: Douglas | Motivo: Teste';
+ const list=[base,base.replace('Douglas','Alexandre'),base.replace('QUINTA','SEXTA'),base.replace('2026-11-30','2026-12-07'),base.replace('TAG','TAG2'),base.replace('Técnico:','Diferença HH | Técnico:'),base.replace('QUINTA','Remanejamento programada'), 'OS 123 | Motivo: Manual','OS 123 | Motivo: Manual'];
+ assert.equal(C.groupManagerJustifications(list).length,list.length);
+});
