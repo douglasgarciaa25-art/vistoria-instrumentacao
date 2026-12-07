@@ -59,3 +59,25 @@ test('versão vem do cache do service worker ativo sem número fixo no painel',(
  listener({data:{type:'GET_VISTORIA_APP_VERSION'},ports:[{postMessage:m=>result.push(m.version)}]});
  assert.equal(result[0],worker.match(/vistoria-shell-(v\d+)-/)[1]);
 });
+
+test('abertura usa a cópia do aplicativo em falha temporária e preserva os erros de acesso',async()=>{
+ const handlers=new Map(),stored=new Response('<html>Vistoria</html>');
+ let status=503;
+ const worker=readFileSync(new URL('./sw.js',import.meta.url),'utf8');
+ vm.runInNewContext(worker,{
+  self:{location:{origin:'https://app.test'},addEventListener:(name,handler)=>handlers.set(name,handler)},
+  importScripts(){},URL,Response,
+  caches:{match:async()=>stored.clone()},
+  fetch:async()=>new Response(null,{status})
+ });
+ function navigate(path){
+  let result;
+  handlers.get('fetch')({request:{url:'https://app.test'+path,method:'GET',mode:'navigate'},respondWith(value){result=value}});
+  return result;
+ }
+ assert.equal(await (await navigate('/')).text(),'<html>Vistoria</html>');
+ status=403;
+ assert.equal((await navigate('/index.html')).status,403);
+ assert.equal(navigate('/api/weekly-sheet'),undefined);
+ assert.equal(navigate('/relatorio-externo'),undefined);
+});

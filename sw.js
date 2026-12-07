@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v267-historical-base-recovery-pdf-corretivas';
+const CACHE='vistoria-shell-v268-estado-do-salvamento-local';
 importScripts('/background-sync.js','/weekly-v2-core.js','/weekly-offline.js');
 const FILES=['/work-hours.js','/weekly-v2-core.js','/weekly-offline.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -11,11 +11,20 @@ self.addEventListener('fetch',event=>{
  if(PDF_ASSETS.includes(url.pathname)){event.respondWith((async()=>{const cache=await caches.open(PDF_ASSET_CACHE);const saved=await cache.match(url.pathname);if(saved)return saved;const response=await fetch(event.request);if(response.ok)await cache.put(url.pathname,response.clone());return response})());return}
  if(url.pathname.startsWith('/api/')||['/apontamento.html','/privacidade.html','/termos.html','/sobre.html','/google2fd58006cf13a852.html'].includes(url.pathname))return;
  if(event.request.mode==='navigate'){
-  // Online-first for the application shell; still available without network.
-  event.respondWith(fetch(event.request).then(response=>{
-   if(response.ok){const saved=response.clone();event.waitUntil(caches.open(CACHE).then(cache=>cache.put('/index.html',saved)))}
+  if(url.pathname!=='/'&&url.pathname!=='/index.html')return;
+  event.respondWith((async()=>{
+   let response;
+   try{response=await fetch(event.request)}catch{
+    return await caches.match('/index.html',{cacheName:CACHE})||Response.error();
+   }
+   if(response.ok&&!response.redirected){
+    const saved=response.clone();
+    event.waitUntil(caches.open(CACHE).then(cache=>cache.put('/index.html',saved)));
+   }else if(response.status>=500){
+    return await caches.match('/index.html',{cacheName:CACHE})||response;
+   }
    return response;
-  }).catch(async()=>await(await caches.open(CACHE)).match('/index.html')));
+  })());
   return;
  }
  if(!FILES.includes(url.pathname))return;

@@ -1,5 +1,5 @@
 (()=>{
- const selected=new Set();let protectionRevision=0,dirty=false;
+ const selected=new Set();
  const main=document.querySelector('main');
  const protection=document.createElement('section');protection.className='protection-strip';protection.setAttribute('aria-live','polite');protection.innerHTML='<span id="localProtection">Carregando salvamento…</span><span id="cloudProtection">Conferindo última cópia…</span>';main.prepend(protection);
  const overdue=document.createElement('div');overdue.innerHTML='<span class="metric-label">Prazos vencidos</span><strong id="metricOverdue">0</strong><small>Pontos que precisam de atenção</small>';document.querySelector('.metrics').append(overdue);
@@ -97,8 +97,19 @@
    'Google Drive: conecte na aba Nuvem para sincronizar';
  }
  document.addEventListener('vistoria-google-status',()=>cloudStatus().catch(()=>{}));
- document.addEventListener('vistoria-dirty',()=>{dirty=true;protectionRevision++;$('localProtection').textContent='Salvando no aparelho…';$('cloudProtection').textContent='Alterações locais: aguardando sincronização com Google Drive'});
- document.addEventListener('vistoria-saved',()=>{dirty=false;$('localProtection').textContent='Salvo no aparelho · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});cloudStatus().catch(()=>{$('cloudProtection').textContent='Não foi possível conferir a cópia na nuvem'});if(!trash.open&&$('trashList').childElementCount===0)window.refreshTrash().catch(()=>{})});
- new MutationObserver(()=>{if(/indisponível|Falha|Não foi/i.test($('saveState').textContent))$('localProtection').textContent=$('saveState').textContent}).observe($('saveState'),{childList:true});
- if(historyReady){$('localProtection').textContent='Salvo no aparelho';cloudStatus().catch(()=>{});window.refreshTrash().catch(()=>{})}
+ document.addEventListener('vistoria-dirty',()=>{$('cloudProtection').textContent='Alterações locais: aguardando sincronização com Google Drive'});
+ document.addEventListener('vistoria-saved',()=>{cloudStatus().catch(()=>{$('cloudProtection').textContent='Não foi possível conferir a cópia na nuvem'});if(!trash.open&&$('trashList').childElementCount===0)window.refreshTrash().catch(()=>{})});
+ const saveState=$('saveState');
+ function showLocalSaveState(){
+  const status=saveState.textContent;
+  const labels={
+   'Formulário salvo automaticamente neste navegador.':'Salvo no aparelho',
+   'Alterações pendentes de salvamento…':'Salvando no aparelho…',
+   'Vistoria consultada · nenhuma alteração pendente.':'Vistoria aberta · sem alterações pendentes'
+  };
+  $('localProtection').textContent=labels[status]||status;
+ }
+ new MutationObserver(showLocalSaveState).observe(saveState,{childList:true,characterData:true,subtree:true});
+ showLocalSaveState();
+ if(historyReady){cloudStatus().catch(()=>{});window.refreshTrash().catch(()=>{})}
 })();
