@@ -984,3 +984,17 @@ test('recovery saves a verified editor only and never overwrites a newer local r
  assert.match(file('history.js'),/JSON\.stringify\(row\.document\)!==recovery\.expected/);
  assert.match(file('history.js'),/if\(recoverySkipped\|\|\(recovery&&blocked\)\)return false/);
 });
+
+test('consulta comprovadamente intacta acompanha nova revisão local sem gravar nem perder edição',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js'),code=src.slice(src.indexOf('  function sameEditorDocument('),src.indexOf('  // Renovação atômica:'));
+ const original={meta:{number:'OS'},records:[{tag:'CF14B',problem:'Original',photos:[]}],pending:{editing:null,fields:{tag:''},photos:[]}};
+ const newer=structuredClone(original);newer.records[0].problem='Atualizado por outro técnico';
+ let row={id:'a',document:newer},live=structuredClone(original),reloads=0,writes=0;
+ const ctx={activeReportId:'a',historyReady:true,historyBusy:false,busy:0,saveTimer:null,structuredClone,data:()=>live,db:{transaction:()=>({objectStore:()=>({get:()=>row})})},idbReq:async x=>x,validate:()=>true,persistCurrent:async()=>{writes++;return true;},reset(){},fill(d){reloads++;live=d;},$:()=>null};
+ const f=vm.runInNewContext(code+';({rememberEditorProjection,rememberDurableEditor,recoverEditorCheckpoint,editorDifferencePaths,canRefreshUneditedEditor})',ctx);
+ f.rememberEditorProjection('a',original,live);
+ assert.equal(await f.recoverEditorCheckpoint(),true);assert.equal(reloads,1);assert.equal(writes,0);assert.deepEqual(live,newer);
+ live=structuredClone(original);live.records[0].problem='Minha edição';f.rememberEditorProjection('a',original,original);assert.equal(await f.recoverEditorCheckpoint(),false);assert.equal(reloads,1);assert.equal(writes,0);
+ assert.deepEqual(Array.from(f.editorDifferencePaths(live,newer)),['records.1.problem']);
+ live=structuredClone(original);f.rememberDurableEditor('a',original);ctx.saveTimer=1;assert.equal(await f.recoverEditorCheckpoint(),false);ctx.saveTimer=null;ctx.activeReportId='b';assert.equal(await f.recoverEditorCheckpoint(),false);
+});

@@ -726,7 +726,28 @@
       JSON.stringify(live)===editorProjection.rendered;
   }
   function rememberDurableEditor(id,doc){
-    if(activeReportId===id)editorOrigin={id,source:JSON.stringify(doc)};
+    if(activeReportId===id){const source=JSON.stringify(doc);editorOrigin={id,source};editorProjection={id,source,rendered:source};}
+  }
+  // Diagnostic names only: no field values, photos, or personal details.
+  function editorDifferencePaths(live,stored){
+    const paths=[];
+    const walk=(a,b,path)=>{
+      if(paths.length>=8||sameEditorDocument(a,b))return;
+      if(a&&b&&typeof a==='object'&&typeof b==='object'&&!Array.isArray(a)&&!Array.isArray(b)){
+        for(const k of new Set([...Object.keys(a),...Object.keys(b)]))walk(a[k],b[k],path.concat(k));
+      }else if(Array.isArray(a)&&Array.isArray(b)&&path[0]==='records'&&path.length===1&&a.length===b.length){
+        for(let i=0;i<a.length;i++)walk(a[i],b[i],path.concat(String(i+1)));
+      }else paths.push(path.join('.')||'documento');
+    };
+    walk(live,stored,[]);return paths;
+  }
+  // If the editor still contains precisely its known origin or its captured
+  // consultation projection, a newer durable row can be displayed safely.
+  // Never reload over an unproven edit; this operation does not write a row.
+  function canRefreshUneditedEditor(id,live,stored,origin){
+    if(!origin||origin.id!==id||!stored||sameEditorDocument(live,stored))return false;
+    const source=JSON.parse(origin.source),projected=consultationSource(id,live);
+    return sameEditorDocument(live,source)||!!projected&&sameEditorDocument(projected,source);
   }
   // Retry actual persistence, not just a network check, when the local
   // editor's source is verified. The transaction checks this source again.
@@ -737,7 +758,14 @@
     const live=structuredClone(data()),snapshot=JSON.stringify(live);
     const row=await idbReq(db.transaction('reports').objectStore('reports').get(id));
     if(activeReportId!==id||historyBusy||busy||saveTimer||editorOrigin!==origin||JSON.stringify(data())!==snapshot)return false;
-    if(!row||JSON.stringify(row.document)!==origin.source)return false;
+    if(!row)return false;
+    if(JSON.stringify(row.document)!==origin.source){
+      if(!canRefreshUneditedEditor(id,live,row.document,origin)||!validate(row))return false;
+      // No async operation between the last editor check and the reload.
+      reset();fill(structuredClone(row.document));
+      const status=$('saveState');if(status)status.textContent='Consulta atualizada com a revisão local mais recente.';
+      return true;
+    }
     if(editorMatchesStoredDocument(id,live,row.document)||unchangedPointConsultation(live,row.document))return false;
     return await persistCurrent({id,expected:origin.source,snapshot})===true;
   }
@@ -760,7 +788,11 @@
       return true;
     }
     const equal=typeof sameEditorDocument==='function'&&sameEditorDocument(live,row.document);
-    if(!equal)reason('Formulário e registro local divergem; recuperação exige origem comprovada');
+    if(!equal){
+      const fields=typeof editorDifferencePaths==='function'?editorDifferencePaths(live,row.document):[];
+      const originStatus=typeof editorOrigin==='undefined'||editorOrigin?.id!==id?'origem não registrada':editorOrigin.source===JSON.stringify(row.document)?'origem coincide com registro':'registro local diferente da origem';
+      reason('Formulário e registro local divergem; '+originStatus+(fields.length?'. Campos: '+fields.join(', '):''));
+    }
     return equal;
   }
   // Renovação atômica: uma única linha por ID; o rascunho atual acompanha a revisão.
@@ -1707,7 +1739,7 @@
    fullSyncState='pending';fullSyncDetail=detail;frontFailureGate.record();appendSyncJournal('failed',detail);paintFrontSyncAlert();
   }
   let frontTeamOutcome=null,frontOtherConfirmation=null;
-  const SYNC_DIAGNOSTIC_VERSION='v252';
+  const SYNC_DIAGNOSTIC_VERSION='v253';
   const frontServices=['Google / conexão automática','Vistorias','Áreas','TAGs / equipamentos','Google Drive / fotos','Apontamentos','Lixeira'];
   let frontStages=frontServices.map(name=>({name,state:'waiting'}));
   function syncJournalKey(){const subject=queueMember?.google_subject;return subject?'vistoria-sync-journal:'+subject:null;}
