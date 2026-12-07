@@ -230,6 +230,7 @@ export async function runHoursImmediate(jobId,{db=teamDb,canEdit=weeklyGoogleCan
  async function finish(s,detail){await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:s,p_detail:detail})});}
 }
 
+function verifyDelayedProgram(rows,unit,signature){const str=v=>String(v??'').trim(),layout=weeklyLayout(rows[0],true);const items=rows.slice(1).filter(r=>str(r[0])&&str(r[1])).map(r=>({os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),planned_minutes:str(r[4])?Math.round(Number(str(r[4]).replace(',','.'))*60):null}));if(C.directSignature([{unit,planned:true,techs:layout.techs,items}],unit)!==signature)throw Error('Programação original mudou. Aguarde confirmação da nova semana.');}
 /* Reprogramação de OS sem horas: uma única célula da programação original.
  * A mesma trava é usada pelo apontamento imediato e pelo sincronizador agendado. */
 export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature,actor,registeredBy,reason},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
@@ -238,7 +239,7 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
  const why=typeof reason==='string'?safe(reason):'';
  if(!why||reason.trim().length>1000)throw Error('Informe a justificativa obrigatória do remanejamento (até 1000 caracteres).');
  if(!['BV','DW'].includes(unit)||typeof planned!=='boolean'||!allowedDays.includes(day)||!C.validDate(week)||C.monday(week)!==week||!actor||typeof rowKey!=='string')throw Error('Solicitação de alteração inválida.');
- if(week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now())))throw Error('Selecione a semana atual.');
+ const delayedWeek=week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now()));
  const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();
  const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
  if(!lock?.length)throw Error('Sincronização em andamento. Tente novamente.');
@@ -253,6 +254,7 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
  try{
   if(!await canEdit())throw Error('Conta central sem permissão de edição.');
   await busyJobs();
+   if(delayedWeek){const binding=(await db('vistoria_weekly_direct_binding?unit=eq.'+unit+'&select=week,signature&limit=1'))?.[0];if(binding?.week!==week||binding.signature!==signature)throw Error('Programação vinculada alterada. Nenhum registro modificado.');}
   const original=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
   if(original?.source_id!==SOURCE||C.directSignature(original.groups,unit)!==signature)throw Error('Programação atualizada. Recarregue a lista.');
   const g=original.groups.find(x=>x.unit===unit&&x.planned===planned&&!x.read_only);
@@ -269,7 +271,8 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
   if(!prop||g.name!==name)throw Error('Aba original indisponível.');
   const all=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A2:'+weeklyCol(prop.gridProperties.columnCount-1)+prop.gridProperties.rowCount})).result.values;
   if(!Array.isArray(all)||all[0]?.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|'+(planned?'HH Estimado':'HH'))throw Error('Cabeçalho da planilha alterado.');
-  const layout=weeklyLayout(all[0],planned),last=weeklyCol(layout.total);
+  if(delayedWeek){if(planned)verifyDelayedProgram(all,unit,signature);else{const pn='Programadas Instrumentação '+unit,pp=meta.sheets.find(x=>x.properties.title===pn)?.properties;if(!pp)throw Error('Programação indisponível');const rows=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:pn,range:'A2:'+weeklyCol(pp.gridProperties.columnCount-1)+pp.gridProperties.rowCount})).result.values;verifyDelayedProgram(rows,unit,signature);}}
+   const layout=weeklyLayout(all[0],planned),last=weeklyCol(layout.total);
   if(JSON.stringify(layout.techs)!==JSON.stringify(g.techs))throw Error('Equipe alterada.');
   const matches=all.slice(1).map((r,i)=>({r,row:i+3})).filter(x=>key(x.r)===rowKey);
   if(matches.length!==1||all.slice(1).some(r=>key(r)===nextKey))throw Error('OS duplicada ou alterada. Atualize a lista.');
@@ -341,7 +344,7 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
  const clean=v=>String(v??'').trim().replace(/[\r\n\t]+/g,' ');
  const why=clean(reason);
  if(!why||why.length>1000||!actor||!['BV','DW'].includes(unit)||!rowKey||!signature)throw Error('Informe uma justificativa válida (até 1000 caracteres).');
- if(week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now())))throw Error('Selecione a semana atual.');
+ const delayedWeek=week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now()));
  const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();
  const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
  if(!lock?.length)throw Error('Sincronização em andamento. Tente novamente.');
@@ -351,6 +354,7 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
   const pending=await db('vistoria_weekly_direct_jobs?unit=eq.'+unit+'&state=eq.pending&select=id&limit=1');
   const roster=await db('vistoria_weekly_roster_jobs?unit=eq.'+unit+'&state=eq.pending&select=id&limit=1');
   if(!Array.isArray(pending)||!Array.isArray(roster)||pending.length||roster.length)throw Error('Existem envios em andamento. Tente novamente.');
+   if(delayedWeek){const binding=(await db('vistoria_weekly_direct_binding?unit=eq.'+unit+'&select=week,signature&limit=1'))?.[0];if(binding?.week!==week||binding.signature!==signature)throw Error('Programação vinculada alterada. Nenhum registro modificado.');}
   const original=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
   if(original?.source_id!==SOURCE||C.directSignature(original.groups,unit)!==signature)throw Error('Programação atualizada. Recarregue a lista.');
   const g=original.groups.find(x=>x.unit===unit&&x.planned&&!x.read_only);
@@ -363,7 +367,8 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
   if(!sheet)throw Error('Aba indisponível.');
   const v=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A1:'+weeklyCol(sheet.properties.gridProperties.columnCount-1)+sheet.properties.gridProperties.rowCount})).result.values;
   if(v?.[1]?.slice(0,6).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|HH Estimado|Executada')throw Error('Cabeçalho da planilha alterado.');
-  const layout=weeklyLayout(v[1],true),base=layout.total+1;
+  if(delayedWeek)verifyDelayedProgram(v.slice(1),unit,signature);
+   const layout=weeklyLayout(v[1],true),base=layout.total+1;
   if(!layout.active.includes(technician)||clean(v[27]?.[base]).toLowerCase()!=='justificativas')throw Error('Quadro de justificativas não localizado.');
   const merged=(sheet.merges||[]).filter(m=>m.startRowIndex===28&&m.startColumnIndex===base&&m.endRowIndex>28&&m.endColumnIndex>base);
   if(merged.length!==1)throw Error('Mesclagem do quadro de justificativas não confirmada.');

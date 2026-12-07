@@ -735,3 +735,15 @@ test('virada do calendário preserva semana confirmada e impede nova justificati
  const result=await invoke(handler,'POST',{week,action:'direct-not-executed',unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Teste'});
  assert.equal(result.status,409);assert.equal(writes,0);assert.match(result.body.error,/Aguardando atualização/);
 });
+
+test('semana vinculada editável depois da virada; outra área pode avançar separadamente',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');const current=currentProgrammingWeek(),old=C.addDays(current,-7);
+ const groups=[{unit:'BV',planned:true,techs:['Gabriel'],items:[]}],sig=C.directSignature(groups,'BV');let writes=0;
+ const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit:'BV',week:old,signature:sig}]:p.includes('select=original_payload')?[{original_payload:{source_id:rosterSheetId,groups}}]:[],notExecuted:async()=>{writes++;return {state:'synced'}}});
+ const body={week:old,action:'direct-not-executed',unit:'BV',row_key:'row',signature:sig,technician:'Gabriel',reason:'Teste'};
+ assert.equal((await invoke(handler,'POST',body)).status,200);assert.equal(writes,1);
+ assert.equal((await invoke(handler,'POST',{...body,week:current})).status,409);assert.equal(writes,1);
+ groups[0].items.push({os:'NOVA'});assert.equal((await invoke(handler,'POST',body)).status,409);assert.equal(writes,1);
+ const fresh={current_week:current,periods:{BV:{week:old,ready:true},DW:{week:current,ready:true}}};
+ assert.equal(C.directPeriodReady(fresh,'BV',old),true);assert.equal(C.directPeriodReady(fresh,'BV',current),false);assert.equal(C.directPeriodReady(fresh,'DW',current),true);
+});
