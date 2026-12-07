@@ -506,3 +506,22 @@ body>header .connection.sending{background:#e8efff;color:#234d91;border-color:#c
 @media(max-width:480px){body>header .connection{font-size:10px;padding:5px 6px;gap:3px}body>header .connection svg{width:14px;height:14px}}
 
 body>header .connection span{display:inline;border:0;padding:0;margin:0;color:inherit;font:inherit;white-space:nowrap}
+
+/* Rodapé da Nuvem — versão legível, menos altura, links legais preservados. */
+#view-cloud .cloud-dashboard .cloud-app-version{display:grid;gap:4px;text-align:left;margin:8px 12px 10px;padding:10px 12px;border:1px solid #e5deeb;border-radius:11px;background:#f8f6fb;color:#51465d}
+#view-cloud .cloud-app-version>strong{font-size:13px;color:#351463;line-height:1.25}
+#view-cloud .cloud-app-version p{margin:0;line-height:1.35;overflow-wrap:anywhere}
+#view-cloud #cloud-version-number{font-size:13px;font-weight:700;color:#351463}
+#view-cloud #cloud-version-status{font-size:11px;color:#625770}
+#view-cloud #cloud-version-status[data-state=available]{color:#795411;font-weight:700}
+#view-cloud .cloud-dashboard .cloud-recent-activity{margin:8px 12px}
+#view-cloud .cloud-dashboard .cloud-disclosure>summary{padding-block:8px;min-height:44px}
+#view-cloud .cloud-dashboard .cloud-sync-summary{padding:10px;margin-block:8px}
+#view-cloud .cloud-member-metrics>div{padding:6px 4px;gap:2px;align-content:center}
+#view-cloud .cloud-member-metrics strong{font-size:18px;line-height:1.2}
+#vistoria-legal{max-width:850px!important;margin:8px auto 0!important;padding:9px 12px 14px!important;font-size:11px!important;line-height:1.4!important;color:#625770!important}
+#vistoria-legal p{font-size:11px!important;line-height:1.4!important;margin:0 0 6px!important}
+#vistoria-legal nav{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px!important;max-width:540px;margin:0 auto!important}
+#vistoria-legal nav a{display:flex;align-items:center;justify-content:center;min-height:44px;margin:0!important;padding:3px 4px;font-size:11px!important;line-height:1.25;color:#51436a;overflow-wrap:anywhere;text-align:center}
+@media(min-width:760px){#vistoria-legal nav{grid-template-columns:repeat(4,minmax(0,1fr));max-width:820px}}
+@media print{#vistoria-legal{display:none!important}}

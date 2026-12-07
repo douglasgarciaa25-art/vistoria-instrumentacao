@@ -43,3 +43,19 @@ test('instalação fica visível abaixo do backup na aba Nuvem',()=>{
 
 test('atualização tem prioridade sobre a sincronização e salva antes de recarregar',async()=>{const s=setup({cloudBusy:true});const pending=s.click();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(s.events,['prioridade']);s.finishCloud();for(const cb of [...s.timers.values()])cb();await pending;assert.deepEqual(s.events,['prioridade','save','activate','reload']);});
 test('sincronização cede nos limites seguros de cada registro',()=>{const cloud=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.match(cloud,/setUpdatePriority:value=>/);assert.match(cloud,/for \(const row of local\) \{\s*if\(appUpdatePriority\)return/);assert.match(cloud,/for\(const item of remote\)\{\s*if\(appUpdatePriority\)return/);});
+
+test('versão vem do cache do service worker ativo sem número fixo no painel',()=>{
+ const worker=readFileSync(new URL('./sw.js',import.meta.url),'utf8');
+ assert.doesNotMatch(source,/Versão em uso: v\d+/);
+ assert.match(source,/const worker=sw\.controller/);
+ assert.match(source,/GET_VISTORIA_APP_VERSION/);
+ assert.match(source,/sw\.controller!==worker/);
+ assert.match(source,/Última verificação:/);
+ assert.match(worker,/GET_VISTORIA_APP_VERSION/);
+ assert.match(worker,/version:CACHE\.match/);
+ const line=worker.split('\n').find(s=>s.includes('GET_VISTORIA_APP_VERSION'));
+ const result=[];let listener;
+ vm.runInNewContext(worker.split('\n')[0]+'\n'+line,{self:{addEventListener:(name,fn)=>{listener=fn;}}});
+ listener({data:{type:'GET_VISTORIA_APP_VERSION'},ports:[{postMessage:m=>result.push(m.version)}]});
+ assert.equal(result[0],worker.match(/vistoria-shell-(v\d+)-/)[1]);
+});

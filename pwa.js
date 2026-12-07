@@ -13,13 +13,31 @@
  // Um único controle de atualização, independente do painel de instalação.
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(reg=>{
   const sw=navigator.serviceWorker;
-  let action=null,updating=false,shownController=null,shownWorker=null,observed=null,versionChecked=false,versionError=false;
+  let action=null,updating=false,shownController=null,shownWorker=null,observed=null,versionChecked=false,versionError=false,activeVersion='',checkedAt=0,versionWorker=null;
   function paintVersion(){
    const number=document.getElementById('cloud-version-number'),status=document.getElementById('cloud-version-status');
-   if(number)number.textContent='Versão em uso: v223';
-   if(status){const available=Boolean(reg.waiting||reg.installing);status.setAttribute('data-state',available?'available':versionChecked&&!versionError?'checked':'unknown');status.textContent=updating?'Atualizando aplicativo…':reg.waiting?'Nova versão disponível — use Atualizar aplicativo no topo.':reg.installing?'Preparando nova versão…':navigator.onLine===false?'Offline — verificação de atualização indisponível.':versionError?'Não foi possível verificar novas versões.':versionChecked?'Nenhuma atualização disponível na última verificação.':'Verificando novas versões…';}
+   if(number)number.textContent=activeVersion?'Versão do cache ativo: '+activeVersion:'Versão do cache ativo: não confirmada';
+   if(status){const available=Boolean(reg.waiting||reg.installing);status.setAttribute('data-state',available?'available':versionChecked&&!versionError?'checked':'unknown');status.textContent=updating?'Atualizando aplicativo…':reg.waiting?'Nova versão disponível — use Atualizar aplicativo no topo.':reg.installing?'Preparando nova versão…':navigator.onLine===false?'Offline — verificação de atualização indisponível.':versionError?'Não foi possível verificar novas versões.':versionChecked?'Nenhuma atualização disponível.':'Verificando novas versões…';if(checkedAt&&!updating&&!available)status.textContent+=' Última verificação: '+new Date(checkedAt).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})+'.';}
   }
-  async function checkVersion(){try{await reg.update();versionChecked=true;versionError=false;}catch{versionError=true;}paintVersion();}
+  function readActiveVersion(){
+   const worker=sw.controller;
+   if(worker===versionWorker)return;
+   versionWorker=worker;activeVersion='';paintVersion();
+   if(!worker||typeof MessageChannel!=='function')return;
+   const channel=new MessageChannel();
+   let timeout=setTimeout(()=>channel.port1.close(),2500);
+   channel.port1.onmessage=event=>{
+    clearTimeout(timeout);channel.port1.close();
+    if(sw.controller!==worker)return;
+    const version=event.data?.version;
+    if(event.data?.type==='VISTORIA_APP_VERSION'&&/^v[0-9]+$/.test(version))activeVersion=version;
+    paintVersion();
+   };
+   try{worker.postMessage({type:'GET_VISTORIA_APP_VERSION'},[channel.port2]);}catch{clearTimeout(timeout);channel.port1.close();}
+  }
+  async function checkVersion(){readActiveVersion();try{await reg.update();checkedAt=Date.now();versionChecked=true;versionError=false;}catch{versionError=true;}paintVersion();}
+  sw.addEventListener('controllerchange',readActiveVersion);
+  readActiveVersion();
   document.addEventListener('vistoria-cloud-version-ready',paintVersion);
   const message=text=>{help.textContent=text;if(typeof notify==='function')notify(text);};
   const ready=()=>{
