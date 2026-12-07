@@ -824,7 +824,7 @@ test('cabeçalho de apontamento usa HH da planilha sem inventar valores individu
  assert.doesNotThrow(()=>new vm.Script(source));
  const parse=new Function(source.slice(source.indexOf(' function wdHeaderParseHH('),source.indexOf(' function wdHeaderScope('))+';return wdHeaderParseHH;')();
  assert.equal(parse('168:00'),10080);assert.equal(parse('2:30:00'),150);assert.equal(parse('1,5'),90);assert.equal(parse('0:00'),0);assert.equal(parse(''),null);assert.equal(parse('—'),null);assert.equal(parse('1:99'),null);
- assert.match(source,/loadedWeek===w&&direct.current_week===w/);
+ assert.match(source,/loadedWeek===w&&sourcePeriod\(direct,unit\)\?\.week===w/);
  assert.match(source,/metrics\[0\]\?\.value/);assert.match(source,/metrics\[3\]\?\.value/);
  assert.match(source,/Planejado individual<\/small><strong>—/);
  assert.match(source,/Saldo individual<\/small><strong>—/);
