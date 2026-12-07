@@ -1669,19 +1669,69 @@
    const conflict=$('cloud-conflict-count');if(conflict){const outcome=frontTeamOutcome?.team;const known=connected&&online&&!working&&outcome&&Number.isFinite(outcome.conflicts);conflict.textContent=known?String(outcome.conflicts):'—';conflict.dataset.state=known?(outcome.conflicts?'pending':'clear'):'unknown';}
    paintCloudPending();paintCloudActivity();
   }
+  function editorSyncIssue(detail){
+   const match=/^([A-Za-z0-9_-]{1,100}): Editor aberto ou alteração ainda não salva; salve e feche a vistoria para sincronizar\.$/.exec(String(detail||''));
+   return match?match[1]:null;
+  }
+  function editorOnlyPending(team){
+   return Boolean(team&&team.pending>0&&team.failures===0&&team.conflicts===0&&team.missing===0&&frontTrashOK(team)&&Array.isArray(team.details)&&team.details.length===team.pending&&team.details.every(editorSyncIssue));
+  }
+  function syncReportLabel(id){
+   const saved=typeof historyItems!=='undefined'?historyItems.find(row=>row.id===id)?.document:null;
+   let doc=saved;
+   if(typeof activeReportId!=='undefined'&&activeReportId===id&&historyReady){try{doc=data();}catch{}}
+   const points=[...(doc?.records||[]),doc?.pending?.fields||{}];
+   const tags=[...new Set(points.map(p=>String(p.tag||'').trim()).filter(Boolean))];
+   const orders=[...new Set([doc?.meta?.workOrder,...points.map(p=>p.pointWorkOrder||p.workOrder)].map(v=>String(v||'').trim()).filter(Boolean))];
+   return [tags.length?tags.slice(0,2).join(' / ')+(tags.length>2?' +'+(tags.length-2):''):'TAG não informada',orders.length?'OS '+orders.slice(0,2).join(' / ')+(orders.length>2?' +'+(orders.length-2):''):'OS não informada',doc?.meta?.reportArea||'',!tags.length&&!orders.length?(doc?.meta?.number||id):''].filter(Boolean).join(' · ');
+  }
+  let editorSyncActionBusy=false;
+  async function resolveEditorSync(id,save){
+   if(editorSyncActionBusy||busy||historyBusy||!historyReady){notify('Aguarde a operação atual.');return;}
+   const token=accessToken,account=queueMember?.google_subject;
+   if(!account||!validToken()||frontTeamOutcome?.token!==token||!frontTeamOutcome.team?.details?.some(d=>editorSyncIssue(d)===id)){notify('Atualize o diagnóstico antes de continuar.');return;}
+   editorSyncActionBusy=true;paintFrontSyncAlert();
+   try{
+    if(save){
+     if(activeReportId!==id)throw Error('Abra a vistoria indicada antes de salvar.');
+     await persistCurrent();
+     if(accessToken!==token||queueMember?.google_subject!==account||!validToken())throw Error('Conta alterada. Confira os dados salvos.');
+     const saved=await idbReq(db.transaction('reports').objectStore('reports').get(id));
+     if(!saved||!await activeMatchesSaved(id,await digest(saved.document)))throw Error('Ainda existem alterações em edição. Revise e salve novamente.');
+     if(navigator.onLine===false){notify('Vistoria salva neste aparelho. O envio será retomado com internet.');return;}
+     scheduleTeamSync(100);
+     if(!fullSyncRunning&&!frontCheckRunning)void synchronizeEverything(false);
+     notify('Vistoria salva. Sincronização solicitada; confira a confirmação no diagnóstico.');
+    }else{
+     if(activeReportId!==id){await openSavedReportReview(id);if(activeReportId!==id)throw Error('Não foi possível abrir a vistoria.');}
+     document.querySelector('button[data-view="editor"]')?.click();
+    }
+   }catch(e){notify(e.message||'Não foi possível concluir. Os dados foram preservados.');}
+   finally{editorSyncActionBusy=false;paintFrontSyncAlert();}
+  }
   function paintFrontDiagnostics(){
    for(const id of ['front-sync-diagnostics','gdrive-sync-diagnostics']){const el=$(id);if(!el)continue;const last=lastFrontConfirmation();el.querySelector('[data-sync-last]').textContent=last?(fullSyncState==='confirmed'&&frontStages.every(x=>x.state==='ok')?'Última sincronização completa: ':'Última confirmação anterior: ')+new Date(last).toLocaleString('pt-BR'):'Sem confirmação completa neste aparelho.';
     const versionLine=el.querySelector('[data-sync-version]');if(versionLine){let verifiedVersion='';try{if(queueMember?.google_subject)verifiedVersion=localStorage.getItem('vistoria-sync-version:'+queueMember.google_subject)||'';}catch{}versionLine.textContent=verifiedVersion===SYNC_DIAGNOSTIC_VERSION&&fullSyncState==='confirmed'&&frontStages.every(x=>x.state==='ok')?'Verificação desta versão concluída.':'Verificação atual aguardando confirmação de todos os serviços.';}
     const done=frontStages.filter(x=>x.state==='ok').length;el.querySelector('[data-sync-progress]').value=done;el.querySelector('[data-sync-progress-label]').textContent=done+' de '+frontStages.length+' serviços confirmados';
-    const host=el.querySelector('[data-sync-stages]');host.replaceChildren();for(const stage of frontStages){const line=document.createElement('p');line.className='sync-stage';line.dataset.state=stage.state;line.textContent=({ok:'✓ Confirmado',running:'Verificando',pending:'Pendente',waiting:'A verificar'}[stage.state]||'A verificar')+' — '+stage.name;host.append(line);}
-    const issues=el.querySelector('[data-sync-issues]');if(issues){issues.replaceChildren();const team=frontTeamOutcome?.team;for(const [label,details] of [['Vistorias e equipe',team?.details],['Lixeira',team?.trash?.details]])for(const detail of details||[]){const line=document.createElement('p');line.className='sync-stage';line.dataset.state='pending';line.textContent=label+': '+detail;issues.append(line);}}
+    const host=el.querySelector('[data-sync-stages]');host.replaceChildren();for(const stage of frontStages){const line=document.createElement('p');line.className='sync-stage';line.dataset.state=stage.state;line.textContent=({ok:'✓ Confirmado',running:'Verificando',pending:'Pendente',editing:'Aguardando salvar edição',waiting:'A verificar'}[stage.state]||'A verificar')+' — '+stage.name;host.append(line);}
+    const issues=el.querySelector('[data-sync-issues]');if(issues){issues.replaceChildren();const team=frontTeamOutcome?.token===accessToken?frontTeamOutcome.team:null;for(const [label,details] of [['Vistorias e equipe',team?.details],['Lixeira',team?.trash?.details]])for(const detail of details||[]){
+      const reportId=label==='Vistorias e equipe'?editorSyncIssue(detail):null;
+      const line=document.createElement('p');line.className='sync-stage';line.dataset.state=reportId?'editing':'pending';
+      if(!reportId){line.textContent=label+': '+detail;issues.append(line);continue;}
+      const card=document.createElement('div');card.style.cssText='border:1px solid #e4d6b6;border-radius:10px;padding:10px;margin:8px 0;background:#fffbf2;color:#694b16';
+      const title=document.createElement('strong');title.textContent=syncReportLabel(reportId);
+      line.textContent='Edição aguardando salvamento ou conferência local. Não é uma falha de rede.';
+      const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+      for(const [caption,save] of [['Abrir vistoria',false],['Salvar e sincronizar',true]]){if(save&&activeReportId!==reportId)continue;const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=caption;b.style.cssText='flex:1 1 130px;min-height:44px;margin:0';b.disabled=editorSyncActionBusy||busy||historyBusy||!historyReady;b.onclick=()=>void resolveEditorSync(reportId,save);actions.append(b);}
+      card.append(title,line,actions);issues.append(card);
+    }}
    }
   }
   const frontTeamOK=team=>Boolean(team&&[team.pending,team.failures,team.conflicts,team.missing].every(n=>n===0));
   function frontTeamDescription(team){return team?'Equipe: '+team.pending+' pendência(s), '+team.failures+' falha(s), '+team.conflicts+' conflito(s), '+team.missing+' não recebida(s).'+(team.details?.length?' '+team.details.join(' | '):''):'Equipe: confirmação ainda indisponível. Confira a Nuvem.';}
   function frontTrashOK(team){return Boolean(team?.trash?.checked&&team.trash.pending===0&&team.trash.failures===0);}
   function frontReportsOK(team){return Boolean(team&&Math.max(0,team.pending-(team.trash?.pending||0))===0&&Math.max(0,team.failures-(team.trash?.failures||0))===0&&team.conflicts===0&&team.missing===0);}
-  function markTeamStages(team){markFrontStage(1,frontReportsOK(team)?'ok':'pending');markFrontStage(6,frontTrashOK(team)?'ok':'pending');}
+  function markTeamStages(team){markFrontStage(1,frontReportsOK(team)?'ok':editorOnlyPending(team)?'editing':'pending');markFrontStage(6,frontTrashOK(team)?'ok':'pending');}
   function rememberFrontTeamOutcome(team,token){
    if(token!==accessToken||!validToken())return;
    frontTeamOutcome={team,token,at:Date.now()};
@@ -1840,6 +1890,7 @@
     if(retryTeamOnly){
      markFrontStage(1,'running');markFrontStage(6,'running');const team=await syncTeam();markTeamStages(team);
      if(token!==accessToken||previousOther.epoch!==fullSyncEpoch||!validToken())return;
+     if(editorOnlyPending(team)){fullSyncState='pending';fullSyncDetail='Vistoria aguardando salvamento ou conferência local.';frontFailureGate.reset();return;}
      if(!frontTeamOK(team)||!frontTrashOK(team))throw Error(frontTeamDescription(team));
      confirmFrontSync();return;
     }
@@ -1879,6 +1930,7 @@
     frontOtherConfirmation={token,epoch,at:Date.now(),ok:!!(persistentSessionConfirmed&&areas&&equipment&&drive&&weeklyOk)};
     const missing=[!persistentSessionConfirmed?'Ativar conexão automática com Google':null,!teamOk?frontTeamDescription(team):null,!areas?'Áreas'+(areaSyncError?' — '+areaSyncError:''):null,!equipment?'TAGs/equipamentos'+(equipmentSyncError?' — '+equipmentSyncError:''):null,!drive?'Google Drive/fotos':null,!weeklyOk?'Apontamentos: '+(weekly.available?'':'referência indisponível; ')+Number(weekly.pending||0)+' pendência(s), '+Number(weekly.conflicts||0)+' conflito(s)':null].filter(Boolean);
     if(token!==accessToken||epoch!==fullSyncEpoch||!validToken())return;
+    if(editorOnlyPending(team)&&frontOtherConfirmation.ok){fullSyncState='pending';fullSyncDetail='Vistoria aguardando salvamento ou conferência local.';frontFailureGate.reset();return;}
     if(missing.length)throw Error('Aguardando: '+missing.join(', ')+'.');
     confirmFrontSync();
     if(interactive)notify('Sincronização confirmada neste aparelho.');
