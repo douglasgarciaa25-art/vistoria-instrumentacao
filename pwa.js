@@ -12,6 +12,7 @@
  addEventListener('appinstalled',()=>{panel.hidden=true;prompt=null});
  // Um único controle de atualização, independente do painel de instalação.
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(reg=>{
+  if(!reg)throw Error('Registro offline indisponível');
   const sw=navigator.serviceWorker;
   let action=null,updating=false,shownController=null,shownWorker=null,observed=null,versionChecked=false,versionError=false,activeVersion='',checkedAt=0,versionWorker=null;
   function paintVersion(){

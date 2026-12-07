@@ -482,7 +482,8 @@
     if(!navigator.onLine)throw Error('Sem internet. Seus registros continuam salvos.');
     if(await restoreSession())return;
     if(validToken())return;
-    throw Error(sessionWanted()&&!sessionNeedsConsent?'Não foi possível renovar a conexão Google agora. Tente atualizar em instantes.':'Autorize sua conta Google na aba Nuvem.');
+    if(sessionWanted()&&!sessionNeedsConsent)throw Error('Não foi possível renovar a conexão Google agora. Tente atualizar em instantes.');
+    throw Object.assign(Error('Autorize sua conta Google na aba Nuvem.'),{code:'GOOGLE_LOGIN_REQUIRED'});
   }
   async function tryAutomaticPersistence(){
     try{
