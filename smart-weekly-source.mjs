@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {absenceOn} from './team-availability-core.mjs';
 import './weekly-v2-core.js';
 const C=globalThis.VistoriaWeeklyCore;
 const clean=v=>String(v??'').trim();
@@ -9,7 +10,7 @@ const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
  * Missing evidence/inspection requires an explicit requirement, not merely absence of a record.
  * firstSeen is trusted persisted server observation state; never a client-provided timestamp.
  */
-export function collectWeeklyIncidents({groups,bindings,members,week,day,observedAt,complete,stable,firstSeen={}}={}){
+export function collectWeeklyIncidents({groups,bindings,members,week,day,observedAt,complete,stable,firstSeen={},availability=[]}={}){
  if(complete!==true||stable!==true||!Array.isArray(groups)||!Array.isArray(bindings)||!Array.isArray(members)||!C.validDate(week)||C.monday(week)!==week||!C.validDate(day)||C.monday(day)!==week||!Number.isFinite(Date.parse(observedAt)))return [];
  const result=[];
  const names=new Map();
@@ -45,7 +46,7 @@ export function collectWeeklyIncidents({groups,bindings,members,week,day,observe
     const prefix='Semana '+week+' | OS '+safe(x.os)+' | '+safe(x.tag)+' | '+safe(x.day)+' | Técnico: ';
     // Ambiguous or malformed matching records need human review; do not accuse the technician.
     const matching=g.manager.justifications.filter(j=>typeof j==='string'&&j.startsWith(prefix));
-    if(owner.length===1&&matching.length===0)result.push({...base('missing_justification',owner[0]),notExecuted:true,hasJustification:false});
+    if(owner.length===1&&matching.length===0&&!absenceOn(availability,owner[0],date))result.push({...base('missing_justification',owner[0]),notExecuted:true,hasJustification:false});
    }
   }
  }
