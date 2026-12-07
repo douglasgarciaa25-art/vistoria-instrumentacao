@@ -871,3 +871,16 @@ test('diagnóstico alterado não fica preso no intervalo de 30 segundos e envios
  assert.match(src,/if\(active&&!await activeMatchesSaved\(item.report_id,localHash\)\)\{defer/);
  assert.match(src,/não é falha de envio/);
  });
+
+ test('histórico possui filtros próprios mesmo sem improvements.js',async()=>{
+ const vm=await import('node:vm'),src=file('history.js');
+ const snippet=src.slice(src.indexOf('function vistoriaHistoryMatchesFilters('),src.indexOf('function renderHistory(){'));
+ const fields={filterStatus:{value:'__all'},filterArea:{value:''},filterPriority:{value:''}};
+ const fn=vm.runInNewContext(snippet+';vistoriaHistoryMatchesFilters',{$:k=>fields[k],vistoriaReportArea:d=>d.meta?.reportArea||'',vistoriaPointMatchesSituation:(p,s)=>!s?p.status!=='Corrigido':p.status===s});
+ const d={meta:{reportArea:'BV'},records:[{area:'Britagem',priority:'Alta',status:'Pendente'}]};
+ assert.equal(fn(d,'__all'),true);fields.filterArea.value='DW';assert.equal(fn(d,'__all'),false);
+ fields.filterArea.value='BV';assert.equal(fn(d,'Pendente'),true);fields.filterPriority.value='Baixa';assert.equal(fn(d,'Pendente'),false);
+ fields.filterArea.value='';fields.filterPriority.value='';assert.equal(fn({records:[]},'__all'),true);
+ assert.doesNotMatch(src,/\bmatchesFilters\(r\.document/);
+ assert.match(file('sw.js'),/return await cache\.match\(url.pathname\)\|\|response/);
+ });
