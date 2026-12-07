@@ -355,7 +355,7 @@ test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administra
 test('alteração do dia da OS acessível a técnico aprovado sem exigir lançamento de horas',async()=>{
  const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
  const week=currentProgrammingWeek();let args;
- const handler=makeHandler({auth:async()=>tech,db:async()=>[],dayMove:async b=>{args=b;return {state:'synced',day:b.day};}});
+ const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit:'BV',week,signature:'sig'}]:[],dayMove:async b=>{args=b;return {state:'synced',day:b.day};}});
  const result=await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig',reason:'Equipamento indisponível',registeredBy:'forjado'});
  assert.equal(result.status,200);assert.equal(args.actor,tech.google_subject);assert.equal(args.day,'SEXTA');assert.equal(args.reason,'Equipamento indisponível');assert.equal(args.registeredBy,tech.technician_name);
  for(const reason of [undefined,'   ','x'.repeat(1001)])assert.equal((await invoke(handler,'POST',{action:'direct-move-day',week,unit:'BV',planned:true,row_key:'row',day:'SEXTA',signature:'sig',reason})).status,400);
@@ -395,7 +395,7 @@ test('API valida motivo e usa identidade autenticada, sem horários fictícios',
  const current=C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
  const payload={week:current,action:'direct-not-executed',unit:'DW',row_key:'row',signature:'sig',technician:'Outro técnico',actor:'forjado'};
  let sent;
- const handler=makeHandler({auth:async()=>tech,db:async()=>[],notExecuted:async data=>{sent=data;return {state:'synced'}}});
+ const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit:'DW',week:current,signature:'sig'}]:[],notExecuted:async data=>{sent=data;return {state:'synced'}}});
  assert.equal((await invoke(handler,'POST',{...payload,reason:'   '})).status,400);
  assert.equal(sent,undefined);
  const result=await invoke(handler,'POST',{...payload,reason:'Equipamento indisponível'});
@@ -438,7 +438,7 @@ test('layout compacto de execução mantém os rádios nativos e justificativa o
 
 test('divergência de HH abaixo e acima usa o mesmo destaque vermelho e mensagem explícita',()=>{const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/Incompatível com o programado — Acima do planejado/);assert.match(ui,/Incompatível com o programado — Abaixo do planejado/);assert.match(ui,/\.wd-variance\[data-variance=short\],#view-weekly \.wd-variance\[data-variance=excess\]\{background:#fde4e4;color:#a12626/);assert.match(ui,/✓ Conforme planejado/);});
 
-test('justificativa de diferença autentica técnico e mantém operação separada da não execução',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');let data;const handler=makeHandler({auth:async()=>tech,db:async()=>[],justifyDifference:async b=>{data=b;return {state:'synced'}}});const b={action:'direct-justify-difference',week:currentProgrammingWeek(),unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Motivo',expected_planned:120,expected_actual:60};assert.equal((await invoke(handler,'POST',{...b,expected_actual:120})).status,400);assert.equal((await invoke(handler,'POST',b)).status,200);assert.equal(data.actor,tech.google_subject);assert.equal(data.expectedActual,60);assert.equal(data.executed,undefined);const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Justificar diferença/);assert.match(ui,/Diferença justificada/);assert.match(ui,/action:'direct-justify-difference'/);});
+test('justificativa de diferença autentica técnico e mantém operação separada da não execução',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');let data;const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit:'BV',week:currentProgrammingWeek(),signature:'sig'}]:[],justifyDifference:async b=>{data=b;return {state:'synced'}}});const b={action:'direct-justify-difference',week:currentProgrammingWeek(),unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Motivo',expected_planned:120,expected_actual:60};assert.equal((await invoke(handler,'POST',{...b,expected_actual:120})).status,400);assert.equal((await invoke(handler,'POST',b)).status,200);assert.equal(data.actor,tech.google_subject);assert.equal(data.expectedActual,60);assert.equal(data.executed,undefined);const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Justificar diferença/);assert.match(ui,/Diferença justificada/);assert.match(ui,/action:'direct-justify-difference'/);});
 
 test('reprogramação valida novo dia e informa OS e horário que causam conflito',()=>{
  const week='2026-11-30',old=C.directDay(week,'QUARTA'),day=C.directDay(week,'QUINTA'),base=d=>Date.parse(d+'T00:00:00Z')/60000;
