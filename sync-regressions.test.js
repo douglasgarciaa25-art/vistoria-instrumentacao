@@ -826,7 +826,8 @@ test('limpeza após 24h atinge somente rascunho local abandonado e preserva regi
  assert.match(src,/row.id===currentId\|\|trashIds.has\(row.id\)/);
  assert.match(src,/vistoria-google-drive:syncMap:/);
  assert.match(src,/team-sync-base:\|team-conflict:/);
- assert.match(src,/JSON.stringify\(row.document\)===JSON.stringify\(snapshot\)\)return/);
+ assert.match(src,/if\(row&&\(consultation\|\|JSON\.stringify\(row\.document\)===JSON\.stringify\(snapshot\)\)\)\{/);
+ assert.match(src,/if\(changed\)savedEvent\(\)/);
  assert.match(src,/trash.put\(\{\.\.\.row,deletedAt:new Date\(now\).toISOString\(\),draftExpired:true\}\)/);
  assert.match(src,/window.VistoriaBackground.list\(\)/);
  assert.match(src,/await expireLocalDrafts\(\{startup:true\}\)/);
