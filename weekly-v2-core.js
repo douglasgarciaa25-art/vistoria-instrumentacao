@@ -42,6 +42,52 @@
 
  function differenceJustificationPrefix(week,item,v){const safe=x=>String(x??'').trim().replace(/[\r\n\t]+/g,' ').replace(/\|/g,'/'),hh=n=>Math.floor(Math.abs(n)/60)+':'+String(Math.abs(n)%60).padStart(2,'0');return 'Semana '+safe(week)+' | OS '+safe(item.os)+' | '+safe(item.tag)+' | '+safe(item.day)+' | Diferença HH | Atividade: '+safe(item.description)+' | Previsto: '+hh(v.planned)+' | Realizado: '+hh(v.actual)+' | Diferença: '+(v.difference<0?'-':'+')+hh(v.difference)+' | ';}
  function plannedVariance(planned,actual){if(planned===null||planned===undefined||planned===''||actual===null||actual===undefined||actual===''||!Number.isFinite(Number(planned))||!Number.isFinite(Number(actual))||Number(planned)<0||Number(actual)<0)return null;const p=Math.round(Number(planned)),a=Math.round(Number(actual)),difference=a-p;return {planned:p,actual:a,difference,state:difference>0?'excess':difference<0?'short':'match'};}
+
+ // Group presentation only. Never discard source lines or merge distinct operations.
+ function parseManagerJustification(j){
+  const raw=String(j??''),parts=raw.split(/\s+\|\s+/),fields={},extra=[];let key='';
+  const keys=['Atividade','Dia original','De','Para','Registrado por','Data/hora','Motivo','Técnico','Previsto','Realizado','Diferença'];
+  for(const part of parts){const match=part.match(/^(Atividade|Dia original|De|Para|Registrado por|Data\/hora|Motivo|Técnico|Previsto|Realizado|Diferença)\s*:\s*(.*)$/is);
+   if(match){key=keys.find(k=>k.toLowerCase()===match[1].toLowerCase());fields[key]=match[2];}
+   else if(/^OS\s+/i.test(part)&&!key)fields.os=part;
+   else if(/^Semana\s+/i.test(part)&&!key)fields.week=part;
+   else if(/^Remanejamento\b/i.test(part)&&!key)fields.type=part;
+   else if(/^Diferença HH$/i.test(part)&&!key)fields.type='Diferença HH';
+   else if(/^(SEGUNDA|TERÇA|QUARTA|QUINTA|SEXTA|SÁBADO|DOMINGO)(-FEIRA)?$/i.test(part)&&!key)fields.day=part;
+   else if(!key&&!fields.tag&&fields.os)fields.tag=part;
+   else if(key)fields[key]+=' | '+part;else extra.push(part);
+  }
+  return {raw,fields,extra,moved:/^Remanejamento\b/i.test(fields.type||'')};
+ }
+ function managerJustificationTime(value){
+  const s=clean(value),m=s.match(/^(\d{2})\/(\d{2})\/(\d{4}),?\s+(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if(m){const d=m[3]+'-'+m[2]+'-'+m[1];if(!validDate(d)||+m[4]>23||+m[5]>59||+(m[6]||0)>59)return null;return Date.parse(d+'T'+m[4]+':'+m[5]+':'+(m[6]||'00')+'-03:00');}
+  if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:\d{2})$/.test(s)&&Number.isFinite(Date.parse(s)))return Date.parse(s);
+  return null;
+ }
+ function groupManagerJustifications(lines){
+  const groups=new Map(),out=[];
+  const keyText=v=>clean(v).normalize('NFC').toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');
+  for(const [index,raw] of (Array.isArray(lines)?lines:[]).entries()){
+   const entry=parseManagerJustification(raw),f=entry.fields;
+   const week=clean(f.week).replace(/^Semana\s+/i,''),os=clean(f.os).replace(/^OS\s+/i,'');
+   // Remanejamentos are actual transitions; HH differences are separate operations.
+   // Unknown week/technician/tag/day or extra description ambiguity must stay separate.
+   const groupable=!entry.moved&&!f.type&&!entry.extra.length&&validDate(week)&&os&&clean(f.tag)&&clean(f.day)&&clean(f['Técnico'])&&clean(f.Motivo);
+   if(!groupable){out.push({...entry,history:[]});continue;}
+   const key=JSON.stringify([week,os,keyText(f.tag),norm(f.day).replace(/feira$/,''),keyText(f['Técnico']),keyText(f.Atividade)]);
+   if(!groups.has(key)){const group={items:[],position:out.length};groups.set(key,group);out.push(null);}
+   groups.get(key).items.push({...entry,index,stamp:managerJustificationTime(f['Data/hora'])});
+  }
+  for(const {items,position} of groups.values()){
+   const dated=items.every(e=>e.stamp!==null);
+   const ordered=[...items].sort((a,b)=>(dated?a.stamp-b.stamp:0)||a.index-b.index);
+   const latest=ordered.at(-1),history=ordered.slice(0,-1).reverse();
+   out[position]={...latest,history,orderBasis:dated?'timestamp':'source'};
+  }
+  return out;
+ }
+
  function notExecutedJustification(item,group,week){
   if(!group?.planned||norm(item?.executed)!=='nao'||!validDate(week)||!clean(item?.os)||!clean(item?.tag)||!clean(item?.day))return '';
   const identity=group.items?.filter(x=>clean(x.os)===clean(item.os)&&clean(x.tag)===clean(item.tag)&&clean(x.day)===clean(item.day));
@@ -75,5 +121,5 @@
  else {const rows=g.items.filter(x=>directRowKey(x)===body.row_key);if(rows.length!==1)throw Error('A OS foi alterada ou removida. Horários preservados; confira a atividade.');const slot=rows[0].technicians.find(t=>t.name===technician);if(!slot||((body.edit||body.reset)?(directTime(slot.start)!==body.previous_start||directTime(slot.end)!==body.previous_end):Boolean(slot.start||slot.end)))throw Error('Os horários desta OS foram alterados. Horários preservados; confira o registro antes de editar.');}
  return {...body,signature:fresh.signatures[body.unit]};
  }
- root.VistoriaWeeklyCore={notExecutedJustification,directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directHoursConflict,weeklyInspectionContext,directRowKey,readMoveNote,writeMoveNote,directTime,rebaseDirectSubmission,plannedVariance,differenceJustificationPrefix,chooseDirectTechnician};
+ root.VistoriaWeeklyCore={parseManagerJustification,groupManagerJustifications,notExecutedJustification,directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directHoursConflict,weeklyInspectionContext,directRowKey,readMoveNote,writeMoveNote,directTime,rebaseDirectSubmission,plannedVariance,differenceJustificationPrefix,chooseDirectTechnician};
 })(globalThis);
