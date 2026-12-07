@@ -40,12 +40,16 @@ async function assertConfirmedWeek(db,groups,unit,week,now=new Date()){
  return binding;
 }
 async function assertLiveWeek(tools,unit,week,binding){
+ if(binding?.week!==week||calendarProgrammingWeek()!==week)throw Error('Semana da planilha não confirmada.');
  const name='Programadas Instrumentação '+unit;
- const r=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id:SOURCE,ranges:["'"+name+"'!A1:A1"]});
- const sheet=r.result?.sheets?.find(s=>s.properties?.title===name);
- if(!sheet?.data?.length)throw Error('Não foi possível conferir a semana da planilha.');
- const marker=C.parseProgrammingWeekMarker(sheet.data[0].rowData?.[0]?.values?.[0]);
- if(marker.state==='invalid'||(marker.state==='valid'&&marker.week!==week)||(binding?.source_verified&&marker.state!=='valid'))throw Error('Semana da planilha mudou ou está em atualização. Nenhum registro alterado.');
+ const m=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id:SOURCE})).result;
+ const p=m.sheets?.find(s=>s.properties?.title===name)?.properties;
+ if(!p?.gridProperties)throw Error('Aba da programação indisponível.');
+ const v=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id:SOURCE,sheet_name:name,range:'A1:'+weeklyCol(p.gridProperties.columnCount-1)+p.gridProperties.rowCount})).result?.values;
+ if(!Array.isArray(v)||v[1]?.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|HH Estimado')throw Error('Estrutura alterada.');
+ const s=x=>String(x??'').trim(),{techs}=weeklyLayout(v[1],true);
+ const items=v.slice(2).filter(r=>s(r[0])&&s(r[1])).map(r=>({os:s(r[0]),description:s(r[1]),day:s(r[2]),tag:s(r[3]),planned_minutes:s(r[4])&&Number.isFinite(Number(s(r[4]).replace(',','.')))?Math.round(Number(s(r[4]).replace(',','.'))*60):null}));
+ if(C.directSignature([{unit,planned:true,techs,items}],unit)!==binding.signature)throw Error('Programação alterada durante a conferência. Nenhum registro alterado.');
 }
 
 export async function refreshInstrumentation(tools,db){
@@ -63,14 +67,11 @@ export async function refreshInstrumentation(tools,db){
   const items=v.slice(2).map((r,i)=>({r,row:i+3})).filter(x=>str(x.r[0])&&str(x.r[1])).map(({r,row})=>({row,os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),area:area(r[3]),planned_minutes:num(r[4])===null?null:Math.round(num(r[4])*60),executed:planned?str(r[5]):'',total_minutes:minutes(r[total]),technicians:starts.map((j,k)=>({name:techs[k],start:str(r[j]),end:str(r[j+1]),minutes:minutes(r[j+2])}))}));
   if(!extra&&items.length){const lastRow=items[items.length-1].row;const notes=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!C3:C"+lastRow]});const data=notes.result?.sheets?.find(s=>s.properties?.sheetId===id)?.data?.[0];if(!data)throw Error('Notas de remanejamento indisponíveis');for(const item of items){const n=data.rowData?.[item.row-1-(data.startRow??2)]?.values?.[0]?.note;const move=C.readMoveNote(n,item);if(move)item.remanejamento={week:move.week,original:move.original,day:move.day};}}
   const manager=planned?await nativeManager(tools,spreadsheet_id,name,v,total):null;
-  let marker={state:'missing',week:null};if(planned){const head=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!A1:A1"]});const cell=head.result?.sheets?.find(s=>s.properties?.sheetId===id)?.data?.[0]?.rowData?.[0]?.values?.[0];marker=C.parseProgrammingWeekMarker(cell);if(str(v[0]?.[0])!==str(cell?.formattedValue))throw Error('Semana da programação alterada durante a leitura.');}
-  const group={name,unit,planned,techs,active_techs:active,items,read_only:extra,...(planned?{week_marker_state:marker.state,programming_week:marker.week}:{}),...(manager?{manager}:{})};if(extra){if(planned&&!manager)throw Error('Painel gerencial não compatível');const pair=extraGroups.get(unit)||[];pair.push(group);extraGroups.set(unit,pair);}else groups.push(group);
+  const group={name,unit,planned,techs,active_techs:active,items,read_only:extra,...(manager?{manager}:{})};if(extra){if(planned&&!manager)throw Error('Painel gerencial não compatível');const pair=extraGroups.get(unit)||[];pair.push(group);extraGroups.set(unit,pair);}else groups.push(group);
  }catch(e){if(!extra)throw e;extraGroups.delete(unit);}}
  for(const pair of extraGroups.values())if(pair.length===2&&pair.some(g=>g.planned)&&pair.some(g=>!g.planned))groups.push(...pair);
  // The same verified read-only rules apply to all compatible area pairs, including future ones.
  for(const g of groups.filter(x=>x.planned&&x.manager)){try{const other=groups.find(x=>x.unit===g.unit&&!x.planned);if(other)g.manager=reconcileManagerHours(g,other);}catch{g.manager={...g.manager,validation:{state:'review',corrections:0,issues:['Não foi possível conferir o painel; dados originais preservados.']}};}}
- // Recheck each marker after all tabs were read, before publishing the reference.
- for(const g of groups.filter(x=>x.planned)){const p=m.sheets.find(s=>s.properties.title===g.name)?.properties;const r=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+g.name+"'!A1:A1"]});const cell=r.result?.sheets?.find(s=>s.properties?.sheetId===p?.sheetId)?.data?.[0]?.rowData?.[0]?.values?.[0];const marker=C.parseProgrammingWeekMarker(cell);if(marker.state!==g.week_marker_state||marker.week!==g.programming_week)throw Error('Semana alterada durante a leitura; referência anterior preservada.');}
  const all=groups.flatMap(g=>g.items),bv=groups.find(g=>g.unit==='BV'&&g.planned);
  const unique=xs=>[...new Set(xs.filter(Boolean))];
  const ref={source_id:spreadsheet_id,source_title:m.properties.title,roster:{},areas:unique(all.map(x=>x.area)),tags:unique(all.map(x=>x.tag)),orders:unique(all.map(x=>x.os)),descriptions:unique(all.map(x=>x.description))};

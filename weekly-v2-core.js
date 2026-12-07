@@ -21,26 +21,14 @@
  function consolidate(app,original){const history=(original||[]).map(originalLog),out=history.slice(),matched=new Set();let duplicates=0,conflicts=0;for(const r of app||[]){const l={...r,source:'Aplicativo'};const exact=history.map((h,i)=>({h,i})).filter(({h,i})=>!matched.has(i)&&sameEntry(h,l));if(exact.length===1){const {h,i}=exact[0];matched.add(i);out[i]={...h,source:'Planilha + aplicativo',plan_id:l.plan_id||null,report_id:l.report_id||null,app_id:l.id};duplicates++;continue;}if(history.some(h=>overlaps(h,l))){out.push({...l,raw_minutes:Number(l.minutes||0),minutes:0,quality:'REVISAR: sobreposição com planilha',source:'Aplicativo · em revisão'});conflicts++;}else out.push(l);}return {rows:out.sort((a,b)=>String(b.date).localeCompare(String(a.date))||Number(a.start_min||0)-Number(b.start_min||0)),duplicates,conflicts};}
  function directSignature(groups,unit){const g=groups.find(x=>x.unit===unit&&x.planned);if(!g)return '';return JSON.stringify([g.techs,g.items.map(x=>[x.os,x.description,x.day,x.tag,x.planned_minutes])]);}
 
- // A fixed, explicit Monday in the source sheet is the only rollover signal.
- // A date formula, ordinary cell edit, or calendar change is not a signal.
- function parseProgrammingWeekMarker(cell){
-  const value=cell?.userEnteredValue;
-  if(value?.formulaValue)return {state:'invalid',week:null};
-  const raw=clean(value?.stringValue);
-  if(!raw)return {state:value&&Object.keys(value).length?'invalid':'missing',week:null};
-  const match=raw.match(/^Semana:\s*(\d{2})\/(\d{2})\/(\d{4})$/i);
-  const date=match?match[3]+'-'+match[2]+'-'+match[1]:raw.match(/^Semana:\s*(\d{4}-\d{2}-\d{2})$/i)?.[1];
-  return date&&validDate(date)&&monday(date)===date?{state:'valid',week:date}:{state:'invalid',week:null};
- }
+ // The confirmed source period is independent of the device calendar.
  function programmingPeriod(groups,binding,unit,calendarWeek){
   const matches=(groups||[]).filter(g=>g.unit===unit&&g.planned),g=matches.length===1?matches[0]:null;
   const pair=(groups||[]).filter(g=>g.unit===unit&&!g.planned);
   const confirmed=binding?.week&&validDate(binding.week)&&monday(binding.week)===binding.week?binding.week:null;
-  const marker=g?.week_marker_state||'missing',source=g?.programming_week||null;
-  const ready=!!(g&&pair.length===1&&confirmed===calendarWeek&&(marker==='valid'?source===confirmed:marker==='missing'&&!binding?.source_verified));
-  return {week:confirmed,ready,state:ready?'confirmed':!confirmed?'unconfirmed':'awaiting_source',source_week:marker==='valid'?source:null};
+  const ready=!!(g&&pair.length===1&&confirmed===calendarWeek);
+  return {week:confirmed,ready,state:ready?'confirmed':!confirmed?'unconfirmed':'awaiting_source',source_week:confirmed};
  }
-
  function directTechnician(name,techs){const n=norm(name),aliases={douglasrodrigues:'douglas',douglasrodriguesgarcia:'douglas',rogeraraujo:'roger',uriaspaiva:'urias'};const key=aliases[n]||n;const matches=techs.filter(t=>norm(t)===key);return matches.length===1?matches[0]:null;}
  function directHoursConflict(ranges,date,start,end){const clock=n=>String(Math.floor(((n%1440)+1440)%1440/60)).padStart(2,'0')+':'+String(((n%60)+60)%60).padStart(2,'0'),dateLabel=d=>d.split('-').reverse().join('/'),label=dateLabel(date),hit=ranges.find(x=>x[0]<end&&start<x[1]);if(hit){return 'Horário sobreposto em '+label+': '+(hit[4]?'OS '+hit[4]+' · ':'')+clock(hit[0])+'–'+clock(hit[1])+(hit[2]!==date?' (início em '+dateLabel(hit[2])+')':'')+(hit[5]?' · aguardando sincronização':'')+'. Ajuste o horário do técnico.';}const used=ranges.filter(x=>x[2]===date).reduce((n,x)=>n+x[3],0);if(used+end-start>720){return 'Limite de 12 HH em '+label+' ultrapassado. Já apontado: '+Math.floor(used/60)+'h '+String(used%60).padStart(2,'0')+'min; saldo: '+Math.floor(Math.max(0,720-used)/60)+'h '+String(Math.max(0,720-used)%60).padStart(2,'0')+'min.';}return '';}
  function directDay(week,day){const ds=['segunda','terca','quarta','quinta','sexta','sabado','domingo'],i=ds.findIndex(d=>norm(day).startsWith(d));return i<0?null:addDays(week,i);}
@@ -96,5 +84,5 @@
  else {const rows=g.items.filter(x=>directRowKey(x)===body.row_key);if(rows.length!==1)throw Error('A OS foi alterada ou removida. Horários preservados; confira a atividade.');const slot=rows[0].technicians.find(t=>t.name===technician);if(!slot||((body.edit||body.reset)?(directTime(slot.start)!==body.previous_start||directTime(slot.end)!==body.previous_end):Boolean(slot.start||slot.end)))throw Error('Os horários desta OS foram alterados. Horários preservados; confira o registro antes de editar.');}
  return {...body,signature:fresh.signatures[body.unit]};
  }
- root.VistoriaWeeklyCore={parseProgrammingWeekMarker,programmingPeriod,notExecutedJustification,directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directHoursConflict,weeklyInspectionContext,directRowKey,readMoveNote,writeMoveNote,directTime,rebaseDirectSubmission,plannedVariance,differenceJustificationPrefix,chooseDirectTechnician};
+ root.VistoriaWeeklyCore={programmingPeriod,notExecutedJustification,directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directHoursConflict,weeklyInspectionContext,directRowKey,readMoveNote,writeMoveNote,directTime,rebaseDirectSubmission,plannedVariance,differenceJustificationPrefix,chooseDirectTechnician};
 })(globalThis);
