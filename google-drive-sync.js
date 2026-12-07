@@ -2186,6 +2186,51 @@
    }
    panel.refreshSyncSummary=refresh;button.onclick=refresh;void refresh();
   }
+  function attachTeamAvailability(box,member){
+    const labels={active:'Ativo',vacation:'Férias',day_off:'Folga',leave:'Licença',absence:'Afastamento'};
+    const el=(tag,t)=>{const e=document.createElement(tag);if(t)e.textContent=t;return e;};
+    const panel=el('details');panel.className='cloud-disclosure';panel.id='team-availability';panel.append(el('summary','Férias e disponibilidade da equipe'));
+    const body=el('div');body.style.cssText='display:grid;gap:12px;padding:12px;min-width:0';panel.append(body);box.append(panel);
+    let pending=false;
+    const say=el('p');say.setAttribute('role','status');say.setAttribute('aria-live','polite');
+    const btn=el('button','Atualizar situação');btn.type='button';btn.className='secondary';
+    const content=el('div');content.style.cssText='display:grid;gap:10px;min-width:0';
+    body.append(el('p','Registre sua ausência. A equipe pode consultar as datas; a administração pode ajustar qualquer técnico. Não altera horas ou cadastro da planilha.'),btn,say,content);
+    const req=(operation,data={})=>teamRequest('POST',{action:'availability',operation,...data});
+    const fmt=d=>String(d||'').split('-').reverse().join('/');
+    const control=(title,node)=>{const label=el('label',title);label.style.cssText='display:grid;gap:5px;min-width:0';node.style.cssText='width:100%;min-width:0;min-height:42px;box-sizing:border-box';label.append(node);return label;};
+    async function load(){
+      if(pending||!panel.isConnected)return;
+      pending=true;btn.disabled=true;say.textContent='Consultando situação da equipe…';
+      try{
+        const data=await req('list');if(!panel.isConnected)return;if(!Array.isArray(data.members)||!data.today)throw Error('Resposta de disponibilidade inválida.');
+        content.replaceChildren();
+        const form=el('form');form.style.cssText='display:grid;gap:8px;padding:12px;border:1px solid currentColor;border-radius:10px';form.append(el('strong','Cadastrar ausência'));
+        const who=el('select');for(const m of data.members.filter(x=>x.editable)){const opt=new Option(m.name+(m.own?' (você)':''),m.subject);opt.selected=m.own;who.add(opt);}
+        const kind=el('select');for(const k of ['vacation','day_off','leave','absence'])kind.add(new Option(labels[k],k));
+        const start=el('input'),end=el('input');start.type=end.type='date';start.required=end.required=true;start.value=end.value=data.today;end.min=data.today;if(member.role!=='admin')start.min=data.today;
+        start.addEventListener('change',()=>{end.min=start.value>data.today?start.value:data.today;if(end.value<end.min)end.value=end.min;});
+        const save=el('button','Salvar período');save.type='submit';
+        form.append(control('Técnico',who),control('Situação',kind),control('Início',start),control('Último dia',end),el('small','O retorno é automático no dia seguinte ao último dia.'),save);
+        form.onsubmit=async e=>{e.preventDefault();if(pending||!who.value)return;if(!confirm('Confirmar '+labels[kind.value]+' de '+fmt(start.value)+' até '+fmt(end.value)+'?'))return;pending=true;save.disabled=true;try{await req('add',{subject:who.value,kind:kind.value,start_date:start.value,end_date:end.value});pending=false;await load();}catch(err){say.textContent=err.message;}finally{pending=false;save.disabled=false;}};
+        if(who.options.length)content.append(form);
+        content.append(el('strong','Situação da equipe · '+fmt(data.today)));
+        for(const m of data.members.sort((a,b)=>Number(b.own)-Number(a.own)||a.name.localeCompare(b.name,'pt-BR'))){
+          const row=el('div');row.style.cssText='display:grid;gap:6px;padding:10px;border:1px solid #a2a2a280;border-radius:10px;overflow-wrap:anywhere';
+          row.append(el('strong',m.name+(m.own?' (você)':'')),el('span',(m.state==='active'?'● ':'◉ ')+(labels[m.state]||'Situação desconhecida')));
+          for(const p of [...m.periods].sort((a,b)=>b.start_date.localeCompare(a.start_date))){
+            const ended=p.cancelled_on||p.end_date<data.today;
+            const line=el('div');line.style.cssText='display:grid;gap:4px;padding-top:5px';line.append(el('small',labels[p.kind]+' · '+fmt(p.start_date)+' a '+fmt(p.end_date)+(p.cancelled_on?' · Encerrada em '+fmt(p.cancelled_on):p.end_date<data.today?' · Encerrada':p.start_date>data.today?' · Programada':' · Em andamento')));
+            if(!ended&&m.editable&&p.id){const cancel=el('button',p.start_date>data.today?'Cancelar período':'Encerrar ausência hoje');cancel.type='button';cancel.className='secondary';cancel.onclick=async()=>{if(pending||!confirm('Confirmar encerramento? O registro continuará no histórico.'))return;pending=true;cancel.disabled=true;try{await req('cancel',{subject:m.subject,id:p.id});pending=false;await load();}catch(err){say.textContent=err.message;}finally{pending=false;cancel.disabled=false;}};line.append(cancel);}
+            row.append(line);
+          }
+          content.append(row);
+        }
+        say.textContent='Situação consultada na nuvem.';
+      }catch(e){say.textContent=e.message+' · Atualize para tentar novamente.';}finally{pending=false;btn.disabled=false;}
+    }
+    btn.onclick=()=>void load();panel.addEventListener('toggle',()=>{if(panel.open)void load();});
+  }
   let teamViewGeneration=0,adminPanelOpen=false;
   async function showTeam(){
     const generation=++teamViewGeneration;
@@ -2199,6 +2244,7 @@
       status.textContent=member?.status==='approved'?'Equipe conectada · '+(member.technician_name||member.email||'Conta Google aprovada'):member?.status==='blocked'?'Acesso à equipe bloqueado.':'Solicitação enviada. Aguarde aprovação.';
       if(member?.status!=='approved'){setTeamSyncStatus('');return;}
       createTeamSyncSummary(box,member.google_subject);
+      attachTeamAvailability(box,member);
       try{await showReports(member,box,status)}catch(e){status.textContent=e.message;}
       if(member.role!=='admin')return;
       const adminPanel=document.createElement('details');adminPanel.className='cloud-disclosure cloud-admin-panel';const adminTitle=document.createElement('summary');adminTitle.textContent='Administração de usuários';adminPanel.append(adminTitle);adminPanel.open=adminPanelOpen;adminPanel.addEventListener('toggle',()=>{if(adminPanel.isConnected)adminPanelOpen=adminPanel.open});box.append(adminPanel);const authorize=document.createElement('button');authorize.type='button';authorize.textContent='Autorizar Google Drive da equipe';
