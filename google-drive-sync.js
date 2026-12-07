@@ -26,7 +26,17 @@
   const weeklyOfflineSubject=()=>{try{return sessionWanted()?localStorage.getItem(WEEKLY_SUBJECT)||'':'';}catch{return '';}};
   function rememberWeeklySubject(subject){let changed=false;try{const next=typeof subject==='string'?subject:'',old=localStorage.getItem(WEEKLY_SUBJECT)||'';changed=old!==next;if(next)localStorage.setItem(WEEKLY_SUBJECT,next);else localStorage.removeItem(WEEKLY_SUBJECT);}catch{}if(changed)window.dispatchEvent(new Event('vistoria-weekly-account'));}
   let persistentSessionConfirmed=false;
-  function sessionIndicator(active){persistentSessionConfirmed=Boolean(active);const b=$('gdrive-persistent');if(b){b.disabled=active;b.textContent=active?'Conexão automática ativa':'Manter conectado';}}
+  function paintPersistentConnection(){
+    const button=$('gdrive-persistent');
+    const status=$('cloud-persistent-state');
+    const connected=validToken();
+    if(button)button.hidden=!connected||persistentSessionConfirmed;
+    if(status)status.hidden=!connected||!persistentSessionConfirmed;
+  }
+  function sessionIndicator(active){
+    persistentSessionConfirmed=Boolean(active);
+    paintPersistentConnection();
+  }
   const PHOTOS_KEY=STORE+':photoSynced';
   let photoSynced={}, syncScope=''; // Estado de envio vinculado à pasta/conta do Drive.
   let syncMap = {}, remoteItems = [];
@@ -1847,7 +1857,7 @@
    const result=cloudOverviewState({online,connected,working,confirmed,alert,stages:frontStages});
    const connection=$('cloud-connection-state');if(connection){connection.dataset.state=result.connection;connection.textContent=!online?'Sem internet':connected?'Conectado':connecting||sessionCheck?'Reconectando…':'Desconectado';}
    const connect=$('gdrive-connect');if(connect)connect.hidden=connected;
-   const persistent=$('gdrive-persistent');if(persistent)persistent.hidden=connected&&persistentSessionConfirmed;
+   paintPersistentConnection();
    const button=$('gdrive-now');if(button){button.disabled=working;button.textContent=working?'Sincronizando…':'Sincronizar agora';}
    const last=$('cloud-last-sync'),stamp=connected&&queueMember?lastFrontConfirmation():0;
    if(last)last.textContent=stamp?(confirmed?'Última sincronização completa: ':'Última confirmação anterior: ')+new Date(stamp).toLocaleString('pt-BR'):'Sem confirmação completa nesta conta.';
@@ -2525,12 +2535,13 @@
          <div class="cloud-mark" aria-hidden="true">☁</div>
          <div><h3>Google Drive</h3>
            <p id="cloud-connection-state" role="status" data-state="disconnected">Verificando conexão…</p>
+           <strong id="cloud-persistent-state" role="status" hidden>Conexão automática ativa</strong>
          </div>
        </div>
        <div class="cloud-primary-actions">
          <button id="gdrive-connect" type="button">Conectar Google</button>
          <button id="gdrive-now" type="button" class="secondary">Sincronizar agora</button>
-         <button id="gdrive-persistent" type="button" class="secondary">Manter conectado</button>
+         <button id="gdrive-persistent" type="button" class="secondary" hidden>Manter conectado</button>
        </div>
        <p id="gdrive-status" class="cloud-connection-status" role="status" aria-live="polite">Desconectado. Conecte sua conta Google para sincronizar.</p><p id="gdrive-front-check" class="muted" role="status"></p>
        <div class="cloud-overview"><p id="cloud-last-sync" class="muted"></p><progress id="cloud-overview-progress" max="100" value="0" aria-label="Percentual de serviços confirmados"></progress><p id="cloud-overview-stage" role="status"></p><div class="cloud-overview-metrics"><div><small>Técnicos sincronizados</small><strong id="cloud-team-count">—</strong></div><div><small>Vistorias locais a verificar</small><strong id="cloud-local-pending">—</strong></div></div></div>
