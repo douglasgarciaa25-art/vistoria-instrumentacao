@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v271-layout-de-campo';
+const CACHE='vistoria-shell-v272-abertura-estavel';
 importScripts('/background-sync.js','/weekly-v2-core.js','/weekly-offline.js');
 const FILES=['/work-hours.js','/weekly-v2-core.js','/weekly-offline.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/technical-review.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -13,32 +13,28 @@ self.addEventListener('fetch',event=>{
  if(event.request.mode==='navigate'){
   if(url.pathname!=='/'&&url.pathname!=='/index.html')return;
   event.respondWith((async()=>{
+   // O HTML e os scripts devem pertencer à mesma versão instalada.
+   // Não substituir o snapshot ativo com arquivos de um deploy mais recente.
+   const saved=await caches.match('/index.html',{cacheName:CACHE});
    let response;
-   try{response=await fetch(event.request)}catch{
-    return await caches.match('/index.html',{cacheName:CACHE})||Response.error();
-   }
-   if(response.ok&&!response.redirected){
-    const saved=response.clone();
-    event.waitUntil(caches.open(CACHE).then(cache=>cache.put('/index.html',saved)));
-   }else if(response.status>=500){
-    return await caches.match('/index.html',{cacheName:CACHE})||response;
-   }
+   try{
+    const signal=typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(2500):undefined;
+    response=await fetch(event.request,{cache:'no-store',...(signal?{signal}:{})});
+   }catch{return saved||Response.error();}
+   if(response.redirected||[401,403].includes(response.status))return response;
+   if(response.ok||response.status>=500)return saved||response;
    return response;
   })());
   return;
  }
  if(!FILES.includes(url.pathname))return;
- // Com internet, buscar sempre os JS/CSS atuais. Offline, usar a última cópia válida.
+ // O cache ativo é um snapshot imutável, instalado integralmente antes da ativação.
+ // Servir a rede apenas se o navegador tiver removido um recurso; nunca gravar a
+ // resposta de outra publicação no snapshot. A API e as sincronizações não passam aqui.
  event.respondWith((async()=>{
-  const cache=await caches.open(CACHE);
-  try{
-   const response=await fetch(event.request,{cache:'no-store'});
-   if(response.ok){event.waitUntil(cache.put(url.pathname,response.clone()));return response;}
-   // A transient HTTP error is not an updated asset. Keep the last successful script.
-   return await cache.match(url.pathname)||response;
-  }catch{
-   return await cache.match(url.pathname)||Response.error();
-  }
+  const saved=await caches.match(url.pathname,{cacheName:CACHE});
+  if(saved)return saved;
+  try{return await fetch(event.request,{cache:'no-store'});}catch{return Response.error();}
  })());
 });
 self.addEventListener('message',event=>{if(event.data?.type==='ACTIVATE_UPDATE')event.waitUntil(self.skipWaiting());else if(event.data?.type==='GET_VISTORIA_APP_VERSION'&&event.ports?.[0])event.ports[0].postMessage({type:'VISTORIA_APP_VERSION',version:CACHE.match(/^vistoria-shell-(v\d+)(?:-|$)/)?.[1]||null});});

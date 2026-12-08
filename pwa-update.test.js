@@ -81,3 +81,26 @@ test('abertura usa a cópia do aplicativo em falha temporária e preserva os err
  assert.equal(navigate('/api/weekly-sheet'),undefined);
  assert.equal(navigate('/relatorio-externo'),undefined);
 });
+
+test('shell ativo não mistura HTML ou JS de uma publicação nova',async()=>{
+ const handlers=new Map(),snapshot=new Map([['/index.html',new Response('HTML instalado')],['/layout.js',new Response('JS instalado')]]);
+ let network=0;
+ const worker=readFileSync(new URL('./sw.js',import.meta.url),'utf8');
+ vm.runInNewContext(worker,{
+  self:{location:{origin:'https://app.test'},addEventListener:(n,f)=>handlers.set(n,f)},
+  importScripts(){},URL,Response,
+  caches:{match:async path=>snapshot.get(path)?.clone()},
+  fetch:async()=>{network++;return new Response('publicação nova');}
+ });
+ function request(path,mode){let response;handlers.get('fetch')({request:{url:'https://app.test'+path,method:'GET',mode},respondWith(r){response=r;}});return response;}
+ assert.equal(await (await request('/','navigate')).text(),'HTML instalado');
+ assert.equal(await (await request('/layout.js','cors')).text(),'JS instalado');
+ assert.equal(network,1);
+ assert.equal(request('/api/weekly-v2','cors'),undefined);
+});
+test('atualização automática aguarda abertura, interação e sincronização',()=>{
+ assert.match(source,/document\.readyState!=='complete'/);
+ assert.match(source,/now-lastInteraction<20000/);
+ assert.match(source,/!window\.VistoriaGoogleDrive\.isSyncBusy\(\)/);
+ assert.match(source,/nextAutoAttempt=Date\.now\(\)\+60000/);
+});

@@ -14,7 +14,11 @@
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(reg=>{
   if(!reg)throw Error('Registro offline indisponível');
   const sw=navigator.serviceWorker;
-  let action=null,updating=false,shownController=null,shownWorker=null,observed=null,versionChecked=false,versionError=false,activeVersion='',checkedAt=0,versionWorker=null;
+  let action=null,updating=false,shownController=null,shownWorker=null,observed=null,versionChecked=false,versionError=false,activeVersion='',checkedAt=0,versionWorker=null,checkInFlight=null;
+  let lastInteraction=Date.now(),nextAutoAttempt=lastInteraction+20000;
+  const markInteraction=()=>{lastInteraction=Date.now();};
+  document.addEventListener('pointerdown',markInteraction,true);
+  document.addEventListener('keydown',markInteraction,true);
   function paintVersion(){
    const number=document.getElementById('cloud-version-number'),status=document.getElementById('cloud-version-status');
    if(number)number.textContent=activeVersion?'Versão do cache ativo: '+activeVersion:'Versão do cache ativo: não confirmada';
@@ -36,7 +40,13 @@
    };
    try{worker.postMessage({type:'GET_VISTORIA_APP_VERSION'},[channel.port2]);}catch{clearTimeout(timeout);channel.port1.close();}
   }
-  async function checkVersion(){readActiveVersion();try{await reg.update();checkedAt=Date.now();versionChecked=true;versionError=false;}catch{versionError=true;}paintVersion();}
+  function checkVersion(){
+   readActiveVersion();
+   if(checkInFlight)return checkInFlight;
+   if(checkedAt&&Date.now()-checkedAt<30000)return Promise.resolve();
+   checkInFlight=Promise.resolve().then(()=>reg.update()).then(()=>{checkedAt=Date.now();versionChecked=true;versionError=false;},()=>{versionError=true;}).finally(()=>{checkInFlight=null;paintVersion();});
+   return checkInFlight;
+  }
   sw.addEventListener('controllerchange',readActiveVersion);
   readActiveVersion();
   document.addEventListener('vistoria-cloud-version-ready',paintVersion);
@@ -95,19 +105,24 @@
   // Never reload an open inspection or hours entry.
   function autoUpdateSafe(){
    const home=document.getElementById('view-home'),hours=document.getElementById('wdForm');
+   const now=Date.now();
+   if(document.readyState!=='complete'||now<nextAutoAttempt||now-lastInteraction<20000||location.search||location.hash)return false;
    return document.visibilityState==='visible'&&navigator.onLine!==false&&home?.hidden===false&&(!hours||hours.hidden===true)&&
     typeof historyReady!=='undefined'&&historyReady&&
     typeof saveTimer!=='undefined'&&!saveTimer&&typeof busy!=='undefined'&&!busy&&
     typeof historyBusy!=='undefined'&&!historyBusy&&typeof editing!=='undefined'&&editing===null&&
     typeof window!=='undefined'&&typeof window.VistoriaGoogleDrive?.isSyncBusy==='function'&&
-    true;
+    !window.VistoriaGoogleDrive.isSyncBusy()&&!(typeof cloudWorking!=='undefined'&&cloudWorking);
   }
   function autoApply(){
-   if(reg.waiting&&!updating&&action&&autoUpdateSafe())void apply();
+   if(reg.waiting&&!updating&&action&&autoUpdateSafe()){
+    nextAutoAttempt=Date.now()+60000; // Não repetir a cada 2s se a tentativa falhar.
+    void apply();
+   }
   }
   reg.addEventListener('updatefound',watch);watch();if(navigator.onLine!==false)void checkVersion();
   if(typeof setInterval==='function')setInterval(autoApply,2000);
   // Detecta atualizações instaladas enquanto o usuário estava em outro aplicativo.
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){watch();if(navigator.onLine!==false)void checkVersion();}});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){markInteraction();watch();if(navigator.onLine!==false)void checkVersion();}});
  }).catch(()=>{state.textContent='Modo offline indisponível. O aplicativo funciona com internet.'});
 })();
