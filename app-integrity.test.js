@@ -959,3 +959,14 @@ test('layout keeps five navigation items and action docks within the viewport',(
  assert.match(css,/@media screen and \(max-height:480px\)\{\s*body>header,body>\.app-nav\{position:static!important/);
  assert.match(css,/#view-weekly #wdForm \.wd-time-fields\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/);
 });
+
+
+test('corretiva compacta preserva ações e evita rodapé sobreposto',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ assert.doesNotThrow(()=>new vm.Script(source));
+ for(const id of ['correctiveTagToggle','correctiveTagNew','correctiveGroup','correctiveProfile','deleteEditingPoint','wizardQuickMode','wizardGuidedMode'])assert.ok(source.includes(id));
+ assert.match(source,/corrective-qr-button/);
+ assert.match(source,/measureInspectionHeader/);
+ assert.match(source,/quick-save-row\{position:static;bottom:auto/);
+ assert.match(source,/saveHint\.hidden=routine\|\|!quickMode/);
+});
