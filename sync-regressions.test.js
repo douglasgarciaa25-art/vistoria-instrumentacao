@@ -32,7 +32,7 @@ test('PWA guarda todos os scripts efetivamente usados no modo offline',()=>{
  for(const src of scripts)assert.ok(sw.includes("'/" + src + "'"),'Script sem cache offline: '+src);
  assert.match(sw,/fetch\(event\.request,\{cache:'no-store'\}\)/);
  assert.match(sw,/cache\.addAll\(FILES\.map\(path=>new Request\(path,\{cache:'reload'\}\)\)\)/);
- assert.match(sw,/cache\.match\(url\.pathname\)/);
+ assert.match(sw,/caches\.match\(url\.pathname,\{cacheName:CACHE\}\)/);
 });
 test('salvamento local usa fila e captura ID com dados do mesmo formulário',()=>{
  const src=file('history.js');
@@ -883,7 +883,7 @@ test('diagnóstico alterado não fica preso no intervalo de 30 segundos e envios
  fields.filterArea.value='BV';assert.equal(fn(d,'Pendente'),true);fields.filterPriority.value='Baixa';assert.equal(fn(d,'Pendente'),false);
  fields.filterArea.value='';fields.filterPriority.value='';assert.equal(fn({records:[]},'__all'),true);
  assert.doesNotMatch(src,/\bmatchesFilters\(r\.document/);
- assert.match(file('sw.js'),/return await cache\.match\(url.pathname\)\|\|response/);
+ assert.match(file('sw.js'),/if\(saved\)return saved;/);
  });
 
  test('editor checks exact durable values and rejects changes during asynchronous hashing',async()=>{
