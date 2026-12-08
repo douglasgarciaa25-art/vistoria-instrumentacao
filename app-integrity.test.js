@@ -947,3 +947,15 @@ test('today completion matches actual device counts while prior cloud observatio
  const empty=current(days,'area:bv','2026-12-06',{total:0,done:0,rate:null});assert.equal(empty.source.at(-1).rate,null);
  assert.equal(JSON.stringify(days),before);
 });
+
+test('layout keeps five navigation items and action docks within the viewport',()=>{
+ const js=readFileSync('layout.js','utf8'),css=readFileSync('layout.css','utf8'),cloud=readFileSync('google-drive-sync.js','utf8');
+ assert.match(js,/getBoundingClientRect\(\)\.height/);
+ assert.match(js,/setProperty\('--report-nav-height',height\+'px'\)/);
+ assert.match(js,/new ResizeObserver\(measureAppNavigation\)\.observe\(nav\)/);
+ assert.match(css,/body>\.app-nav button\{flex:1 1 0;min-width:0;padding-inline:2px\}/);
+ assert.match(css,/padding-bottom:calc\(var\(--report-nav-height,88px\) \+ 12px\)/);
+ assert.match(cloud,/var\(--vn-header-height,100px\) \+ var\(--report-nav-height,68px\)/);
+ assert.match(css,/@media screen and \(max-height:480px\)\{\s*body>header,body>\.app-nav\{position:static!important/);
+ assert.match(css,/#view-weekly #wdForm \.wd-time-fields\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/);
+});

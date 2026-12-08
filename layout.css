@@ -525,3 +525,46 @@ body>header .connection span{display:inline;border:0;padding:0;margin:0;color:in
 #vistoria-legal nav a{display:flex;align-items:center;justify-content:center;min-height:44px;margin:0!important;padding:3px 4px;font-size:11px!important;line-height:1.25;color:#51436a;overflow-wrap:anywhere;text-align:center}
 @media(min-width:760px){#vistoria-legal nav{grid-template-columns:repeat(4,minmax(0,1fr));max-width:820px}}
 @media print{#vistoria-legal{display:none!important}}
+
+/* Keep navigation, forms and scroll targets aligned with the actual viewport. */
+@media screen{
+ body>.app-nav button{min-width:0;flex:0 1 auto;white-space:normal}
+ body>.app-nav button>span{min-width:0;overflow-wrap:anywhere;text-align:center;line-height:1.2}
+ .app-view,.app-view>.card{min-width:0}
+ #form,#identification{scroll-margin-top:0}
+ #view-weekly .weekly-turn-table,#view-weekly .wd-manager-table{min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
+ #view-weekly .wd-row-head>*,#view-weekly .wd-workspace-head>*{min-width:0;overflow-wrap:anywhere}
+ #view-weekly .wd-unit,#view-weekly .wd-time-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #view-weekly #wdForm .wd-time-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #view-weekly #wdForm .wd-time-fields input{min-width:0;max-width:100%;width:100%}
+ #view-weekly #wdForm .wd-form-actions button{min-width:0;white-space:normal;overflow-wrap:anywhere}
+ #entries .entry h3,#historyList .entry h3,#view-review #currentReference{overflow-wrap:anywhere}
+ #view-cloud .cloud-report-card :is(h3,p,small){overflow-wrap:anywhere}
+}
+@media screen and (min-width:751px) and (max-width:999px){
+ body>.app-nav{padding-inline:12px;gap:4px}
+ body>.app-nav button{flex:1 1 0;padding:13px 8px}
+}
+@media screen and (max-width:750px){
+ body{padding-bottom:calc(var(--report-nav-height,88px) + 12px)}
+ body>.app-nav{padding-inline:max(4px,env(safe-area-inset-left,0px)) max(4px,env(safe-area-inset-right,0px));gap:2px}
+ body>.app-nav button{flex:1 1 0;min-width:0;padding-inline:2px}
+ #notice{bottom:calc(var(--report-nav-height,69px) + 12px);overflow-wrap:anywhere}
+ #view-weekly .wd-workspace-head{flex-wrap:wrap}
+}
+@media screen and (max-width:360px){
+ body>.app-nav button{font-size:10px;gap:4px}
+ body>.app-nav button>span{font-size:clamp(9px,2.75vw,10px)}
+ #view-weekly #wdForm .wd-time-fields input[type=time]{font-size:16px;padding-inline:6px}
+}
+@media screen and (max-height:480px){
+ body>header,body>.app-nav{position:static!important;top:auto!important;bottom:auto!important}
+ html{scroll-padding-top:12px!important}
+ body{padding-bottom:12px}
+ #notice{bottom:12px}
+ #form[data-fill-mode="quick"]>.quick-save-row,
+ #form[data-inspection-mode="routine"][data-routine-compact="true"]>.quick-save-row,
+ #view-review .report-export-dock,#view-weekly #wdForm .wd-form-actions{position:static!important}
+ #vn-dialog[open]{overflow:auto!important;max-height:calc(100dvh - 16px)!important}
+ #vn-dialog[open] .vn-body,#vn-dialog[open] .vn-list{overflow:visible!important;flex:none}
+}

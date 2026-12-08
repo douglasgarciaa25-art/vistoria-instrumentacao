@@ -9,7 +9,16 @@
  header.before(skip);
  header.innerHTML='<div class="brand">'+header.querySelector('img').outerHTML+'<div><span class="brand-divider"></span><small>INSTRUMENTAÇÃO & AUTOMAÇÃO</small><h1>Vistoria Técnica</h1></div></div><span id="connectionBadge" class="connection"></span>';
  const nav=document.createElement('nav');nav.className='app-nav';nav.setAttribute('aria-label','Navegação principal');nav.innerHTML=[['home','Início','home'],['editor','Vistoria','edit'],['review','Relatório','report'],['cloud','Nuvem','cloud']].map(([v,t,i])=>'<button type="button" data-view="'+v+'">'+icon(i)+'<span>'+t+'</span></button>').join('');header.after(nav);
- const weeklyLink=document.createElement('button');weeklyLink.type='button';weeklyLink.innerHTML=icon('report')+'<span>Apontamento</span>';weeklyLink.setAttribute('aria-label','Abrir apontamento semanal');weeklyLink.dataset.view='weekly';nav.append(weeklyLink);const weekly=document.createElement('div');weekly.id='view-weekly';weekly.className='app-view';weekly.hidden=true;weekly.innerHTML='<div class="view-heading"><h2>Apontamento semanal</h2></div>';
+ const weeklyLink=document.createElement('button');weeklyLink.type='button';weeklyLink.innerHTML=icon('report')+'<span>Apontamento</span>';weeklyLink.setAttribute('aria-label','Abrir apontamento semanal');weeklyLink.dataset.view='weekly';nav.append(weeklyLink);
+ // Measure actual chrome instead of assuming a fixed navigation height.
+ function measureAppNavigation(){
+  const height=Math.ceil(nav.getBoundingClientRect().height);
+  if(height>0)document.documentElement.style.setProperty('--report-nav-height',height+'px');
+ }
+ measureAppNavigation();
+ if(typeof ResizeObserver==='function')new ResizeObserver(measureAppNavigation).observe(nav);
+ window.addEventListener('resize',measureAppNavigation,{passive:true});
+ const weekly=document.createElement('div');weekly.id='view-weekly';weekly.className='app-view';weekly.hidden=true;weekly.innerHTML='<div class="view-heading"><h2>Apontamento semanal</h2></div>';
  const home=document.createElement('div');home.id='view-home';home.className='app-view';home.innerHTML='<section class="home-field-actions" aria-labelledby="homeFieldTitle"><h2 id="homeFieldTitle" class="home-sr-only">Central de manutenção</h2><div class="home-primary-actions"><button type="button" id="quickNew">'+icon('plus')+'<span>Nova vistoria</span></button><button type="button" id="quickHours">'+icon('report')+'<span>Apontar horas</span></button></div><button type="button" id="continueReport" class="home-continue" hidden>'+icon('edit')+'<span><strong>Continuar última vistoria</strong><small id="homeDraftLabel"></small></span>'+icon('arrow')+'</button></section><div class="metrics"><div><span class="metric-label">Vistorias salvas</span><strong id="metricReports">0</strong><small>Neste aparelho</small></div><div><span class="metric-label">Pontos registrados</span><strong id="metricPoints">0</strong><small>Nas vistorias salvas</small></div><div><span class="metric-label">Acompanhar</span><strong id="metricPending">0</strong><small>Pendentes ou em acompanhamento</small></div></div>';
   // Keep field-mode home uncluttered without hiding any saved-report indicators.
  const homeMetrics=home.querySelector('.metrics');
