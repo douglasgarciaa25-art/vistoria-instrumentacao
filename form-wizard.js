@@ -743,7 +743,7 @@
 #form #routinePanel .routine-compact-checklist .routine-check label[data-routine-choice="Não se aplica"]:has(input:checked){background:#e8e4ed;color:#554b62;border-color:#887b95}
 #form #routinePanel .routine-compact-checklist .routine-check label[data-routine-choice="Não verificado"]:has(input:checked){background:#fff6df;color:#865b14;border-color:#c5a35e}
 #form[data-inspection-mode="routine"][data-routine-compact="true"]>.quick-save-row{position:sticky;bottom:0;z-index:9;background:white;box-shadow:0 -4px 12px #25123b14;border-top:1px solid #e5dfeb}
-@media(max-width:750px){#form[data-inspection-mode="routine"][data-routine-compact="true"]>.quick-save-row{bottom:calc(65px + env(safe-area-inset-bottom))}}
+@media(max-width:750px){#form[data-inspection-mode="routine"][data-routine-compact="true"]>.quick-save-row{bottom:var(--report-nav-height,calc(69px + env(safe-area-inset-bottom,0px)))}}
 `;
  // Apenas espaçamento dos textos introdutórios da rotina; sem mover controles.
  style.textContent+=`

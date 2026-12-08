@@ -3014,7 +3014,7 @@
     #vn-dialog .vn-close{width:44px;height:44px;min-height:44px;flex:none}
     #vn-dialog .vn-body{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:10px 12px calc(12px + env(safe-area-inset-bottom,0px));gap:8px}
     #vn-dialog .vn-body>*{flex:none;min-width:0}
-    #vn-dialog .vn-toolbar{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;gap:6px;padding:0 0 4px;scrollbar-width:thin;overscroll-behavior-inline:contain}
+    #vn-dialog .vn-toolbar{flex-wrap:wrap;gap:6px;padding:0 0 4px}
     #vn-dialog .vn-toolbar button{flex:0 0 auto;min-width:0;min-height:44px;width:auto;padding:7px 12px;font-size:12px;white-space:nowrap}
     #vn-dialog .vn-body>label.vn-status{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:center;font-size:12px}
     #vn-dialog .vn-body>label.vn-status select{width:100%;min-width:0;min-height:44px;margin:0;padding:6px 8px;font-size:13px}
@@ -3032,8 +3032,7 @@
     #vn-dialog .vn-head{padding:4px 12px}
     #vn-dialog .vn-close{border-radius:9px}
     #vn-dialog .vn-body{gap:6px;padding-block-start:8px}
-    #vn-dialog .vn-toolbar{gap:5px;padding-block-end:0;scrollbar-width:none;-ms-overflow-style:none}
-    #vn-dialog .vn-toolbar::-webkit-scrollbar{display:none}
+    #vn-dialog .vn-toolbar{gap:5px;padding-block-end:0}
     #vn-dialog .vn-toolbar button{min-height:44px;padding:5px 9px;font-size:12px;margin:0}
     #vn-dialog .vn-body>label.vn-status{gap:6px}
     #vn-dialog .vn-search{padding-block:5px}
