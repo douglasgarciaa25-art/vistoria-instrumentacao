@@ -211,3 +211,14 @@ test('lembrete das 15h30 mantém as duas áreas após revisão da estimativa na 
  assert.equal((await run()).created,0);
  notices.clear();transitions.BV.signature='desatualizada';await run();assert.deepEqual([...notices.values()],['DW']);
 });
+
+test('central de notificações mantém filtros principais e recolhe ferramentas secundárias sem remover controles',()=>{
+ const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');
+ assert.match(ui,/secondaryToolbar\.append\(reportsFilter,hoursFilter,leaderFilter,availabilityFilter\)/);
+ assert.match(ui,/secondaryToolbar\.append\(snoozeFilter\)/);
+ assert.match(ui,/noticeOptionsContent\.append\(secondaryToolbar,techLabel,personalAvailabilityHost,toolsPanel,maintenanceRadarPanel\)/);
+ assert.match(ui,/search\.after\(noticeOptions\)/);
+ assert.match(ui,/bell\.onclick=\(\)=>\{account\(\);resetNoticeGroups\(\);noticeOptions\.open=false/);
+ assert.match(ui,/noticeOptionsActive\.hidden=!extraCategory&&!techFilter/);
+ assert.match(ui,/#vn-dialog \.vn-toolbar\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
+});
