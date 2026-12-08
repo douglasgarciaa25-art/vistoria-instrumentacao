@@ -2651,18 +2651,19 @@
     }
     // A solicitação é por aparelho e conta aprovada; não é uma barreira ao trabalho offline.
     let headerNoticeButton=null,headerApprovedToken='',headerApprovalAt=0,headerApprovalRequest=0,headerApprovalInFlight='';
-    function headerNoticeMode({approved,confirmed,permission,install,supported}){
+    function headerNoticeMode({approved,confirmed,permission,install,supported,checked=false,online=true}){
       if(!approved)return 'hidden';
       if(confirmed&&permission==='granted')return 'hidden';
       if(install)return 'install';
       if(!supported)return 'unsupported';
       if(permission==='denied')return 'blocked';
+      if(permission==='granted'&&(!checked||!online))return 'hidden';
       return 'activate';
     }
     function paintHeaderNotice(){
       if(!headerNoticeButton)return;
       const permission=typeof Notification==='undefined'?'unsupported':Notification.permission;
-      const mode=headerNoticeMode({approved:validToken()&&headerApprovedToken===accessToken,confirmed:noticeActive&&noticeConfirmedToken===accessToken,permission,install:appleNeedsInstall(),supported:pushSupported()});
+      const mode=headerNoticeMode({approved:validToken()&&headerApprovedToken===accessToken,confirmed:noticeActive&&noticeConfirmedToken===accessToken,permission,install:appleNeedsInstall(),supported:pushSupported(),checked:noticeCheckedToken===accessToken,online:navigator.onLine!==false});
       headerNoticeButton.hidden=mode==='hidden';headerNoticeButton.dataset.mode=mode;
       headerNoticeButton.disabled=noticeBusy;
       headerNoticeButton.textContent=noticeBusy?'Ativando avisos…':mode==='install'?'Instalar para ativar avisos':mode==='blocked'?'Liberar notificações':mode==='unsupported'?'Como ativar notificações':'Ativar notificações';
@@ -2685,8 +2686,9 @@
       }catch{if(seq===headerApprovalRequest&&token===accessToken){paintHeaderNotice();}}
       finally{if(seq===headerApprovalRequest)headerApprovalInFlight='';}
     }
-    let noticeActive=false,noticeBusy=false,noticeCheck=0,lastNoticeCheck=0,lastNoticeToken='',noticeConfirmedToken='';
-    function noticeButtonState(active=false,message=''){
+    let noticeActive=false,noticeBusy=false,noticeCheck=0,lastNoticeCheck=0,lastNoticeToken='',noticeConfirmedToken='',noticeCheckedToken='';
+    function noticeButtonState(active=false,message='',checked=false){
+      noticeCheckedToken=checked?accessToken:'';
       noticeActive=Boolean(active);noticeConfirmedToken=noticeActive?accessToken:'';
       const supported=pushSupported();
       noticeButton.disabled=!supported||noticeBusy;
@@ -2718,11 +2720,12 @@
       try{
         const reg=await navigator.serviceWorker.getRegistration(),sub=await reg?.pushManager?.getSubscription();
         if(!current())return;
-        if(!sub){noticeButtonState(false,'Notificações ainda não ativadas neste aparelho.');return;}
+        if(!reg?.pushManager){noticeButtonState(false,'Aguardando o serviço de notificações deste aparelho.');return;}
+        if(!sub){noticeButtonState(false,'Notificações ainda não ativadas neste aparelho.',true);return;}
         const result=await pushRequest('POST',{action:'status',subscription:sub.toJSON()});
         if(!current())return;
         const active=result.active===true&&matchesVapid(sub,result.publicKey);
-        noticeButtonState(active,active?'Notificações em segundo plano ativas neste aparelho.':'Inscrição não confirmada. Ative as notificações novamente.');
+        noticeButtonState(active,active?'Notificações em segundo plano ativas neste aparelho.':'Inscrição não confirmada. Ative as notificações novamente.',true);
       }catch(e){if(current())noticeButtonState(false,'Não foi possível confirmar as notificações. '+(e.message||''));}
     }
     noticeButtonState();
@@ -2744,7 +2747,7 @@
         if(token!==accessToken||!validToken())throw Error('Conta alterada. Ative novamente.');
         localStorage.setItem('vistoria-push-active:'+member.google_subject,'1');success=true;
       }catch(e){noticeState.textContent=e.message||'Não foi possível ativar.';notify(noticeState.textContent);}
-      finally{noticeBusy=false;noticeButtonState(false);if(success){await refreshNoticeState(true);if(noticeActive)notify(noticeState.textContent);}}
+      finally{noticeBusy=false;noticeButtonState(success,success?'Notificações cadastradas. Verificando…':'',success);if(success){await refreshNoticeState(true);if(noticeActive)notify(noticeState.textContent);}else void refreshNoticeState(true);}
     };
     testNotice.onclick=async()=>{
       if(noticeBusy||!noticeActive)return;

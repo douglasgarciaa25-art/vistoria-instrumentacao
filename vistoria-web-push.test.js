@@ -83,7 +83,9 @@ test('estado azul das notificações depende de permissão e inscrição da cont
  response={active:false,publicKey:'AQID'};await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(testNotice.disabled,true);
  response={active:true,publicKey:'AQID'};subscription=null;await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(calls,2);
  subscription=sub;ctx.Notification.permission='denied';await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(calls,2);
- ctx.Notification.permission='granted';fail=true;await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(testNotice.disabled,true);
+ ctx.Notification.permission='granted';fail=true;await ctx.refreshNoticeState(true);assert.equal(noticeButton.dataset.active,'false');assert.equal(testNotice.disabled,true);assert.equal(vm.runInNewContext('noticeCheckedToken',ctx),'');
+ fail=false;response={active:false,publicKey:'AQID'};await ctx.refreshNoticeState(true);assert.equal(vm.runInNewContext('noticeCheckedToken',ctx),'token');
+ ctx.navigator.onLine=false;await ctx.refreshNoticeState(true);assert.equal(vm.runInNewContext('noticeCheckedToken',ctx),'');
  const api=readFileSync(new URL('./api/team-push.mjs',import.meta.url),'utf8');assert.match(api,/owner_subject=eq\./);assert.match(api,/req.body\?\.action==='status'/);assert.match(api,/row.subscription\?\.keys\?\.auth===sub.keys.auth/);
 });
 
@@ -183,7 +185,7 @@ test('Edge Windows admite WNS sem abrir o servidor a destinos arbitrários',asyn
 
 test('solicitação no cabeçalho para todo aprovado sem inscrição confirmada neste aparelho',()=>{
  const ui=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');const fn=ui.slice(ui.indexOf('    function headerNoticeMode('),ui.indexOf('    function paintHeaderNotice('));const ctx={};vm.runInNewContext(fn,ctx);const mode=ctx.headerNoticeMode;const pending={approved:true,confirmed:false,permission:'default',install:false,supported:true};
- assert.equal(mode(pending),'activate');assert.equal(mode({...pending,permission:'granted'}),'activate');assert.equal(mode({...pending,permission:'granted',confirmed:true}),'hidden');assert.equal(mode({...pending,approved:false}),'hidden');assert.equal(mode({...pending,permission:'denied',confirmed:true}),'blocked');assert.equal(mode({...pending,install:true,supported:false}),'install');assert.equal(mode({...pending,supported:false}),'unsupported');
+ assert.equal(mode(pending),'activate');assert.equal(mode({...pending,permission:'granted'}),'hidden');assert.equal(mode({...pending,permission:'granted',checked:true}),'activate');assert.equal(mode({...pending,permission:'granted',checked:true,online:false}),'hidden');assert.equal(mode({...pending,permission:'granted',confirmed:true}),'hidden');assert.equal(mode({...pending,approved:false}),'hidden');assert.equal(mode({...pending,permission:'denied',confirmed:true}),'blocked');assert.equal(mode({...pending,install:true,supported:false}),'install');assert.equal(mode({...pending,supported:false}),'unsupported');
  assert.match(ui,/headerApprovedToken=member\?\.status==='approved'\?token:''/);assert.match(ui,/noticeActive&&noticeConfirmedToken===accessToken/);assert.match(ui,/headerNoticeButton\.hidden=mode==='hidden'/);assert.match(ui,/header\.append\(headerNoticeButton\)/);assert.match(ui,/void noticeButton\.onclick\(\)/);assert.match(ui,/vistoria-weekly-account',\(\)=>\{headerApprovedToken=''/);
  const css=readFileSync(new URL('./cloud-dashboard.css',import.meta.url),'utf8');assert.match(css,/\.vn-enable-notices\[hidden\]\{display:none!important\}/);
 });
