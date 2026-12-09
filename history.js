@@ -143,6 +143,9 @@ function vistoriaAreaName(value){return String(value||'').normalize('NFC').trim(
 function vistoriaAreaKey(value){return vistoriaAreaName(value).toLocaleLowerCase('pt-BR');}
 // Shared rename aliases preserve report IDs, evidence and unsynchronized edits.
 const VISTORIA_AREA_ALIAS_KEY='vistoria-shared-area-aliases-v1';
+// Confirmed catalog names are also available on a freshly installed or offline device.
+const VISTORIA_STANDARD_AREAS=new Map([['bv','BV INTS'],['dw','DW INTS'],['bvfr','BVFR INST'],['bvfr brit','BVFR/BVO'],['brit bvfr','BVFR/BVO'],['brit/bvo','BVFR/BVO'],['bvo','BVFR/BVO'],['britagem','BVFR/BVO'],['c210','BVFR/BVO'],['c240','BVFR/BVO']]);
+const VISTORIA_STANDARD_LABELS=new Map(['BV INTS','DW INTS','BVFR INST','BVFR/BVO'].map(n=>[vistoriaAreaKey(n),n]));
 let vistoriaAliasRaw=null,vistoriaAliasMap=new Map();
 function vistoriaCanonicalAreaName(value){
  const initial=vistoriaAreaName(value);if(!initial)return '';
@@ -152,8 +155,8 @@ function vistoriaCanonicalAreaName(value){
   try{for(const pair of JSON.parse(raw)){if(Array.isArray(pair)&&pair.length===2&&typeof pair[0]==='string'&&typeof pair[1]==='string'&&vistoriaAreaKey(pair[1]))vistoriaAliasMap.set(pair[0],pair[1]);}}catch{}
  }
  let name=initial;const seen=new Set();
- while(vistoriaAliasMap.has(vistoriaAreaKey(name))){const key=vistoriaAreaKey(name);if(seen.has(key)||seen.size>=100)return initial;seen.add(key);name=vistoriaAliasMap.get(key);}
- return name;
+ while(true){const key=vistoriaAreaKey(name),target=vistoriaAliasMap.get(key)||VISTORIA_STANDARD_AREAS.get(key);if(!target)break;if(seen.has(key)||seen.size>=100)return initial;seen.add(key);name=target;}
+ return VISTORIA_STANDARD_LABELS.get(vistoriaAreaKey(name))||name;
 }
 function vistoriaReportArea(doc){
  const explicit=vistoriaCanonicalAreaName(doc?.meta?.reportArea);
