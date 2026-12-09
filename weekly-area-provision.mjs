@@ -129,6 +129,7 @@ export async function provisionArea({name,technicians,week,actor},{db=teamDb,req
   const tabs=(metadata.sheets||[]).map(s=>s.properties);
   const existing=tabs.filter(t=>/^(Programadas|Corretivas) (Instrumentação|Área) /i.test(t.title));
   if(existing.some(t=>key(t.title.replace(/^(Programadas|Corretivas) (Instrumentação|Área) /i,''))===key(spec.unit)))throw Error('A área já existe ou possui uma aba parcialmente cadastrada. Nenhum dado alterado.');
+  if(tabs.some(t=>[spec.planned,spec.corrective].some(n=>key(t.title)===key('Arquivo '+n))))throw Error('Existe um arquivo desta área. Preserve o histórico ou solicite reativação.');
   if(existing.length>=28)throw Error('Limite de áreas atingido. Solicite revisão da capacidade.');
   const hours=tabs.find(t=>t.title==='Horários');if(!hours||hours.gridProperties.rowCount<1441)throw Error('Lista de horários minuto a minuto indisponível.');
   const used=new Set(tabs.map(t=>t.sheetId));let next=1000000;const id=()=>{while(used.has(next))next++;used.add(next);return next++;};
@@ -158,3 +159,37 @@ export async function provisionArea({name,technicians,week,actor},{db=teamDb,req
   return {ok:true,unit:spec.unit,sheets:[spec.planned,spec.corrective],read_only:!bound,refreshed,shared,bound};
  }finally{try{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:status,p_detail:JSON.stringify({areaProvision:true,created})})});}catch{}}
 }
+
+ // Remove an optional area from active scheduling without deleting spreadsheet data.
+ export async function archiveArea({unit,actor},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
+  if(!actor||!validAreaUnit(unit)||['BV','DW'].includes(unit))throw Error('Área original protegida ou área inválida.');
+  const stamp=now(),lease=leaseId(),until=new Date(stamp.getTime()+180000).toISOString();
+  const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
+  if(!lock?.length)throw Error('Sincronização em andamento. Tente novamente.');
+  let status='error',archived=false;
+  const names=['Programadas Área '+unit,'Corretivas Área '+unit],archives=names.map(n=>'Arquivo '+n);
+  const meta=()=>request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))'));
+  const pending=async()=>{for(const table of ['vistoria_weekly_direct_jobs','vistoria_weekly_roster_jobs']){const rows=await db(table+'?unit=eq.'+encodeURIComponent(unit)+'&state=in.(pending,conflict)&select=id&limit=1');if(!Array.isArray(rows)||rows.length)throw Error('Há envios pendentes ou conflitos nesta área. Resolva-os antes de excluir.');}};
+  try{
+   if(!await canEdit())throw Error('Conta central sem permissão de edição.');
+   await pending();
+   const tabs=((await meta()).sheets||[]).map(s=>s.properties);
+   const active=names.map(n=>tabs.find(t=>t.title===n)),old=archives.map(n=>tabs.find(t=>t.title===n));
+   if(active.every(t=>!t)&&old.every(t=>t?.hidden===true)){archived=true;}
+   else{
+    if(active.some(t=>!t||t.hidden||!t.gridProperties)||old.some(Boolean)||active[0].sheetId===active[1].sheetId)throw Error('Par de abas não confirmado; nenhum dado alterado.');
+    // Renaming preserves sheet IDs, cell values, formulas and links between sheets.
+    await pending();
+    await request(':batchUpdate',{method:'POST',body:{requests:active.map((t,i)=>({updateSheetProperties:{properties:{sheetId:t.sheetId,title:archives[i],hidden:true},fields:'title,hidden'}}))}});
+    const after=((await meta()).sheets||[]).map(s=>s.properties);
+    if(!active.every((t,i)=>after.some(a=>a.sheetId===t.sheetId&&a.title===archives[i]&&a.hidden===true)))throw Error('Arquivamento não confirmado. Confira as abas na planilha.');
+    archived=true;
+   }
+   await refresh(googleAdapter(request),db);
+   const snapshot=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
+   if(!Array.isArray(snapshot?.groups)||snapshot.groups.some(g=>g.unit===unit)||!['BV','DW'].every(u=>snapshot.groups.some(g=>g.unit===u)))throw Error('Abas arquivadas, mas atualização da lista não confirmada. Atualize a lista.');
+   status='ok';
+   // Keep the historical binding, archived reports and shared inspection area intact.
+   return {ok:true,unit,archived:true,sheets:archives};
+  }finally{try{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:status,p_detail:JSON.stringify({areaArchive:true,unit,archived})})});}catch{}}
+ }
