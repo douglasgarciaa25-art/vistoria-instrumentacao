@@ -1,4 +1,5 @@
 import {normalizeProfile} from '../professional-profile-core.mjs';
+import {registeredGroup,validAreaUnit} from '../weekly-area-registry.mjs';
 import {availabilityAction} from '../team-availability-server.mjs';
 import {googleIdentity,memberFor,teamDb} from '../team-auth.mjs';
 export function summarizeSyncDevices(devices,now=Date.now(),includeCounts=false){
@@ -100,7 +101,8 @@ export default async function handler(req,res){
  }
  if(req.method==='POST'&&req.body?.action==='set-team-leader'){
   const b=req.body,area=String(b.area||''),subject=String(b.leader_subject||'');
-  if(!['ALL','BV','DW'].includes(area)||subject&&!/^[A-Za-z0-9._-]{8,100}$/.test(subject)||['pending_enabled','daily_enabled','critical_enabled'].some(k=>typeof b[k]!=='boolean'))return reply(400,{error:'Configuração inválida.'});
+  if((area!=='ALL'&&!validAreaUnit(area))||subject&&!/^[A-Za-z0-9._-]{8,100}$/.test(subject)||['pending_enabled','daily_enabled','critical_enabled'].some(k=>typeof b[k]!=='boolean'))return reply(400,{error:'Configuração inválida.'});
+  if(!['ALL','BV','DW'].includes(area)){const snapshot=(await teamDb('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;if(!registeredGroup(snapshot?.groups,area))return reply(409,{error:'Área de apontamento não cadastrada.'});}
   if(subject){const target=await memberFor({subject});if(target?.status!=='approved'||!target.technician_name)return reply(409,{error:'Selecione um técnico aprovado e vinculado.'});}
   await teamDb('vistoria_team_leaders?on_conflict=area',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({area,leader_subject:subject||null,pending_enabled:b.pending_enabled,daily_enabled:b.daily_enabled,critical_enabled:b.critical_enabled,updated_by:identity.subject,updated_at:new Date().toISOString()})});
   return reply(200,{ok:true});
@@ -109,7 +111,8 @@ export default async function handler(req,res){
   const [members,invites]=await Promise.all([teamDb('vistoria_members?select=google_subject,email,role,status,technician_name,requested_at,professional_profile&order=requested_at.desc'),teamDb('vistoria_user_invites?claimed_at=is.null&revoked_at=is.null&select=email,technician_name,created_at,professional_profile&order=created_at.desc')]);
   let leaders=[],leaders_available=true;try{leaders=await teamDb('vistoria_team_leaders?select=area,leader_subject,pending_enabled,daily_enabled,critical_enabled,updated_at&order=area.asc');}catch{leaders_available=false;}
   let profile_areas=['BV','DW'];try{const rows=await teamDb('vistoria_shared_areas?deleted=eq.false&select=name&order=name.asc&limit=500');if(Array.isArray(rows))profile_areas=[...new Set([...profile_areas,...rows.map(x=>x.name).filter(n=>typeof n==='string'&&n.trim())])];}catch{}
-  return reply(200,{members,invites,leaders,leaders_available,profile_areas});
+  let weekly_areas=['BV','DW'];try{const p=(await teamDb('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;weekly_areas=[...new Set([...weekly_areas,...(p?.groups||[]).map(g=>g.unit).filter(u=>registeredGroup(p.groups,u))])];}catch{}
+  return reply(200,{members,invites,leaders,leaders_available,profile_areas,weekly_areas});
  }
  if(req.method==='POST'&&['invite','revoke-invite'].includes(req.body?.action)){
   const email=String(req.body.email||'').trim().toLowerCase();

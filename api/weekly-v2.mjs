@@ -1,4 +1,6 @@
 import {createHash} from 'node:crypto';
+import {provisionArea} from '../weekly-area-provision.mjs';
+import {registeredAreaSpecs,registeredGroup,validAreaUnit} from '../weekly-area-registry.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import '../weekly-v2-core.js';
 import fastSyncHandler from './weekly-fast-sync.mjs';
@@ -16,10 +18,10 @@ const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.
 async function pageAll(db,path){const out=[];for(let i=0;i<20;i++){const page=await db(path+'&limit=500&offset='+(i*500));if(!Array.isArray(page))throw Error('Resposta inválida');out.push(...page);if(page.length<500)return out;}throw Error('Semana acima do limite de consulta');}
 export async function readLiveManager(unit,tools=googleAdapter()){
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
- if(!['BV','DW'].includes(unit))throw Error('Área inválida.');
+ if(!validAreaUnit(unit))throw Error('Área inválida.');
  const metadata=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
  const read=async planned=>{
-  const name=(planned?'Programadas':'Corretivas')+' Instrumentação '+unit;
+  const name=['BV','DW'].includes(unit)?(planned?'Programadas':'Corretivas')+' Instrumentação '+unit:registeredAreaSpecs(metadata.sheets)[unit]?.[String(planned)]?.[1];if(!name)throw Error('Área não cadastrada.');
   const sheet=metadata.sheets?.find(s=>s.properties?.title===name)?.properties;
   const columns=sheet?.gridProperties?.columnCount,rows=sheet?.gridProperties?.rowCount;
   if(!Number.isInteger(columns)||columns<10||columns>200||!Number.isInteger(rows)||rows<35||rows>10000)throw Error('Estrutura do painel indisponível.');
@@ -37,7 +39,7 @@ export async function readLiveManager(unit,tools=googleAdapter()){
  const [planned,corrective]=await Promise.all([read(true),read(false)]);
  return {...C.activeManager(reconcileManagerHours(planned,corrective),planned.active_techs),unplanned_orders:C.managerUnplanned(corrective)};
 }
-export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay,notExecuted=markWeeklyNotExecuted,justifyDifference=justifyWeeklyDifference,liveManager=readLiveManager}={}){
+export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay,notExecuted=markWeeklyNotExecuted,justifyDifference=justifyWeeklyDifference,liveManager=readLiveManager,areaProvision=provisionArea}={}){
  return async function handler(req,res){
   res.setHeader('Cache-Control','no-store');const reply=(s,b)=>res.status(s).json(b);
   try{
@@ -48,6 +50,11 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    const source=sheetRef?.payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'?sheetRef.payload:null, candidate=(source?.roster||{})[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
+   if(req.method==='POST'&&req.body?.action==='area-create'){
+    if(!admin)return reply(403,{error:'Cadastro de áreas reservado ao administrador.'});
+    if(week!==currentProgrammingWeek())return reply(409,{error:'Selecione a semana atual para cadastrar uma área.'});
+    try{return reply(200,await areaProvision({name:req.body.name,technicians:req.body.technicians,week,actor:member.google_subject},{db}));}catch(e){return reply(409,{error:String(e.message||'Não foi possível cadastrar a área.').slice(0,300)});}
+   }
    if(req.method==='POST'&&req.body?.action==='manager-history-list'){
     const offset=Number(req.body.offset??0);if(!Number.isSafeInteger(offset)||offset<0||offset>10000||offset%40)return reply(400,{error:'Página inválida'});
     const rows=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at&order=week.desc,unit.asc&limit=40&offset='+offset);
@@ -55,8 +62,10 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    }
    if(req.method==='POST'&&req.body?.action==='manager-history-get'){
     const selected=String(req.body.archive_week||''),unit=String(req.body.unit||'');
-    if(!C.validDate(selected)||C.monday(selected)!==selected||!['BV','DW','ALL'].includes(unit))return reply(400,{error:'Selecione semana e área válidas.'});
-    const rows=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at,groups&week=eq.'+eq(selected)+(unit==='ALL'?'&unit=in.(BV,DW)':'&unit=eq.'+eq(unit))+'&order=unit.asc&limit=2');
+    if(!C.validDate(selected)||C.monday(selected)!==selected||(unit!=='ALL'&&!validAreaUnit(unit)))return reply(400,{error:'Selecione semana e área válidas.'});
+    const found=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at,groups&week=eq.'+eq(selected)+(unit==='ALL'?'':'&unit=eq.'+eq(unit))+'&order=unit.asc&limit=40');
+    const rows=(found||[]).filter(r=>r.week===selected&&(unit==='ALL'||r.unit===unit));
+    if(unit!=='ALL'&&!['BV','DW'].includes(unit)&&!rows.length){const source=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;if(!registeredGroup(source?.groups,unit))return reply(400,{error:'Área não cadastrada.'});}
     if(!rows?.length)return reply(404,{error:'Ainda não há arquivo confirmado para esta semana.'});
     if(unit==='ALL'&&(!rows.some(r=>r.unit==='BV')||!rows.some(r=>r.unit==='DW')))return reply(409,{error:'Consolidado indisponível: falta confirmar o arquivo de uma das áreas.'});
     return reply(200,{archives:rows,current_week:currentProgrammingWeek()});
@@ -68,7 +77,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    const bindingFor=async unit=>(await db('vistoria_weekly_direct_binding?unit=eq.'+eq(unit)+'&select=unit,week,signature&limit=1'))?.[0];
    const requireConfirmed=async unit=>{const b=await bindingFor(unit);if(!b||b.week!==week)throw Error('Aguardando atualização da programação da semana na planilha. Nenhum registro alterado.');if(week!==currentProgrammingWeek()){const source=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;if(source?.source_id!=='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'||!await periodReady(b,source.groups||[],unit))throw Error('Programação alterada. Aguarde a confirmação da nova semana.');}return b;};
    if(req.method==='POST'&&req.body?.action==='direct-manager-pdf'){
-    const unit=req.body.unit;if(!['BV','DW'].includes(unit))return reply(400,{error:'Selecione BV ou DW.'});
+    const unit=req.body.unit;if(!validAreaUnit(unit))return reply(400,{error:'Selecione uma área válida.'});
     try{const b=await bindingFor(unit);if(!b||b.week!==week||(week!==currentProgrammingWeek()&&!(await requireConfirmed(unit).catch(()=>null)))){const saved=(await db('vistoria_weekly_manager_archive?unit=eq.'+eq(unit)+'&week=eq.'+eq(week)+'&select=groups&limit=1'))?.[0];const manager=saved?.groups?.find(g=>g.planned)?.manager;if(!manager)return reply(409,{error:'Semana sem arquivo confirmado.'});return reply(200,{manager:{...manager,unplanned_orders:C.managerUnplanned(saved.groups.find(g=>g.planned===false&&g.unit===unit))},confirmed:true});}if(week!==currentProgrammingWeek()){const source=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;const g=source?.groups?.find(x=>x.unit===unit&&x.planned);if(!g?.manager||!await periodReady(b,source.groups,unit))return reply(409,{error:'Programação vinculada não confirmada.'});return reply(200,{manager:{...C.activeManager(g.manager,g.techs),unplanned_orders:C.managerUnplanned(source.groups.find(x=>x.unit===unit&&x.planned===false))},confirmed:true});}return reply(200,{manager:await liveManager(unit),confirmed:true});}catch(e){return reply(503,{error:'Não foi possível consultar a planilha atual. '+e.message});}
    }
    if(req.method==='POST'&&req.body?.action==='sync-own-status'){
@@ -86,19 +95,19 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    }
    if(req.method==='POST'&&req.body?.action==='direct-justify-difference'){
     const b=req.body;
-    if(!['BV','DW'].includes(b.unit)||typeof b.signature!=='string'||typeof b.row_key!=='string'||typeof b.technician!=='string'||typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000||!Number.isSafeInteger(b.expected_planned)||!Number.isSafeInteger(b.expected_actual)||b.expected_planned<0||b.expected_actual<0||b.expected_planned===b.expected_actual)return reply(400,{error:'Informe uma justificativa válida para a diferença de HH.'});
+    if(!validAreaUnit(b.unit)||typeof b.signature!=='string'||typeof b.row_key!=='string'||typeof b.technician!=='string'||typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000||!Number.isSafeInteger(b.expected_planned)||!Number.isSafeInteger(b.expected_actual)||b.expected_planned<0||b.expected_actual<0||b.expected_planned===b.expected_actual)return reply(400,{error:'Informe uma justificativa válida para a diferença de HH.'});
     try{await requireConfirmed(b.unit);return reply(200,{ok:true,...await justifyDifference({unit:b.unit,rowKey:b.row_key,week,signature:b.signature,actor:member.google_subject,technician:b.technician,registeredBy:tech,reason:b.reason,expectedPlanned:b.expected_planned,expectedActual:b.expected_actual},{db})});}catch(e){return reply(409,{error:e.message});}
    }
    if(req.method==='POST'&&req.body?.action==='direct-not-executed'){
     const b=req.body;
-    if(!['BV','DW'].includes(b.unit)||typeof b.signature!=='string'||typeof b.row_key!=='string'||typeof b.technician!=='string'||typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000)return reply(400,{error:'Informe a OS, o técnico e a justificativa (até 1000 caracteres).'});
+    if(!validAreaUnit(b.unit)||typeof b.signature!=='string'||typeof b.row_key!=='string'||typeof b.technician!=='string'||typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000)return reply(400,{error:'Informe a OS, o técnico e a justificativa (até 1000 caracteres).'});
     if(b.offline_expected_hours!==undefined&&(!Number.isFinite(b.offline_expected_hours)||b.offline_expected_hours<0))return reply(400,{error:'Referência local de HH inválida.'});
     if(b.offline_previous_line!==undefined&&(typeof b.offline_previous_line!=='string'||b.offline_previous_line.length>3000))return reply(400,{error:'Referência local de justificativa inválida.'});
     try{await requireConfirmed(b.unit);return reply(200,{ok:true,...await notExecuted({unit:b.unit,rowKey:b.row_key,week,signature:b.signature,actor:member.google_subject,technician:b.technician,registeredBy:clean(member.technician_name,120),reason:b.reason,...(b.offline_previous_line!==undefined?{offlinePreviousLine:b.offline_previous_line}:{}),...(b.offline_expected_hours!==undefined?{offlineExpectedHours:b.offline_expected_hours}:{})},{db})});}catch(e){return reply(409,{error:e.message});}
    }
    if(req.method==='POST'&&req.body?.action==='direct-move-day'){
     const b=req.body;
-    if(!['BV','DW'].includes(b.unit)||typeof b.planned!=='boolean'||typeof b.signature!=='string'||typeof b.row_key!=='string'||!['SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO','DOMINGO'].includes(b.day))return reply(400,{error:'Selecione uma OS e um dia da semana atual.'});
+    if(!validAreaUnit(b.unit)||typeof b.planned!=='boolean'||typeof b.signature!=='string'||typeof b.row_key!=='string'||!['SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO','DOMINGO'].includes(b.day))return reply(400,{error:'Selecione uma OS e um dia da semana atual.'});
     if(typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000)return reply(400,{error:'Informe a justificativa do remanejamento (até 1000 caracteres).'});
     try{await requireConfirmed(b.unit);return reply(200,{ok:true,...await dayMove({unit:b.unit,planned:b.planned,rowKey:b.row_key,day:b.day,week,signature:b.signature,actor:member.google_subject,registeredBy:member.technician_name||member.email||member.google_subject,reason:b.reason.trim()},{db})});}catch(e){return reply(409,{error:e.message});}
    }
@@ -112,13 +121,13 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    if(req.method==='POST'&&req.body?.action==='roster-change'){
     if(!admin)return reply(403,{error:'Gerenciamento de nomes reservado ao administrador.'});
     const b=req.body,unit=b.unit,planned=b.planned,operation=b.operation,old_name=clean(b.old_name,120),new_name=clean(b.new_name,80);
-    if(!uuid(String(b.id||''))||!['BV','DW'].includes(unit)||typeof planned!=='boolean'||!['add','remove','replace','remove-empty','rename'].includes(operation))return reply(400,{error:'Solicitação de equipe inválida.'});
+    if(!uuid(String(b.id||''))||!validAreaUnit(unit)||typeof planned!=='boolean'||!['add','remove','replace','remove-empty','rename'].includes(operation))return reply(400,{error:'Solicitação de equipe inválida.'});
     if(['remove-empty','rename'].includes(operation)&&week!==currentProgrammingWeek())return reply(409,{error:'Atualize a semana vigente antes de alterar a equipe.'});
     const previous=(await db('vistoria_weekly_roster_jobs?id=eq.'+eq(b.id)+'&actor=eq.'+eq(member.google_subject)+'&limit=1'))?.[0];if(previous)return reply(200,{ok:true,state:previous.state});
     const p=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
     if(p?.source_id!=='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk')return reply(503,{error:'Planilha correta indisponível.'});
     const g=p.groups?.find(x=>x.unit===unit&&x.planned===planned),names=g?.techs||[],active=names.filter(x=>x&&!x.startsWith('[INATIVO] '));
-    if(!g||JSON.stringify(names)!==JSON.stringify(b.expected_techs))return reply(409,{error:'Equipe mudou. Atualize a tela.'});
+    if(!g||g.read_only||!registeredGroup(p.groups,unit)||JSON.stringify(names)!==JSON.stringify(b.expected_techs))return reply(409,{error:'Equipe mudou. Atualize a tela.'});
     if(operation!=='add'&&!active.includes(old_name))return reply(400,{error:'Selecione um técnico ativo.'});
     const key=x=>normalized(x).replace(/[^a-z0-9]/g,'');
     if(!['remove','remove-empty'].includes(operation)&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(new_name)||names.some(x=>(operation!=='rename'||x!==old_name)&&key(x.replace(/^\[INATIVO\] /,''))===key(new_name))))return reply(400,{error:'Nome inválido ou já existe na equipe/histórico.'});
@@ -133,7 +142,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
     let direct=null;try{
      const rows=await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'), p=rows?.[0]?.original_payload;
      if(p?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'){
-      const groups=p.groups||[], bindings=await pageAll(db,'vistoria_weekly_direct_binding?order=unit.asc'), allJobs=await pageAll(db,'vistoria_weekly_direct_jobs?week=eq.'+eq(week)+'&order=created_at.desc,id.asc'),jobs=admin?allJobs:allJobs.filter(j=>j.actor===member.google_subject||(['BV','DW'].includes(j.unit)&&groups.some(g=>g.unit===j.unit&&g.planned===j.planned&&!g.read_only&&g.techs.includes(j.technician)&&!j.technician.startsWith('[INATIVO] '))));
+      const groups=p.groups||[], bindings=await pageAll(db,'vistoria_weekly_direct_binding?order=unit.asc'), allJobs=await pageAll(db,'vistoria_weekly_direct_jobs?week=eq.'+eq(week)+'&order=created_at.desc,id.asc'),jobs=admin?allJobs:allJobs.filter(j=>j.actor===member.google_subject||(registeredGroup(groups,j.unit)&&groups.some(g=>g.unit===j.unit&&g.planned===j.planned&&!g.read_only&&g.techs.includes(j.technician)&&!j.technician.startsWith('[INATIVO] '))));
       const rosterJobs=admin?await pageAll(db,'vistoria_weekly_roster_jobs?order=created_at.desc,id.asc'):[];
       const rosterBusy=await db('vistoria_weekly_roster_jobs?state=eq.pending&select=unit');
       direct={groups,bindings,jobs,week_transitions:p.week_transitions||{},current_week:currentProgrammingWeek(),rosterJobs:rosterJobs.map(({actor,expected_techs,...j})=>j),rosterBusy:(rosterBusy||[]).map(j=>j.unit),updated_at:rows[0].original_updated_at};
@@ -142,7 +151,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
     if(req.method==='GET'){
      if(req.query?.direct==='1'||direct){
       if(!direct)return reply(200,{direct:null,member:{name:tech,admin,subject:member.google_subject},plans:[],logs:[],previousLogs:[]});
-      let leaderPendingUnits=[];try{const configs=await db('vistoria_team_leaders?select=area,leader_subject,pending_enabled');leaderPendingUnits=['BV','DW'].filter(unit=>{const cfg=configs.find(x=>x.area===unit)||configs.find(x=>x.area==='ALL');return cfg?.leader_subject===member.google_subject&&cfg.pending_enabled===true;});}catch{/* leader follow-up disabled until confirmed; hours remain available */}
+      let leaderPendingUnits=[];try{const configs=await db('vistoria_team_leaders?select=area,leader_subject,pending_enabled');leaderPendingUnits=[...new Set(direct.groups.map(g=>g.unit))].filter(unit=>registeredGroup(direct.groups,unit)).filter(unit=>{const cfg=configs.find(x=>x.area===unit)||configs.find(x=>x.area==='ALL');return cfg?.leader_subject===member.google_subject&&cfg.pending_enabled===true;});}catch{/* leader follow-up disabled until confirmed; hours remain available */}
       const periods=Object.fromEntries(await Promise.all([...new Set(direct.groups.map(g=>g.unit))].map(async unit=>{const b=direct.bindings.find(x=>x.unit===unit);return [unit,{week:b?.week||null,ready:await periodReady(b,direct.groups,unit,direct.week_transitions)}];})));
       // A selected historical week must never reuse the currently programmed spreadsheet.
       const visibleGroups=[];for(const [unit,period] of Object.entries(periods)){const groups=direct.groups.filter(g=>g.unit===unit);
@@ -156,18 +165,18 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
         continue;
        }
 if(period.week&&!period.ready){try{const saved=(await db('vistoria_weekly_manager_archive?unit=eq.'+eq(unit)+'&week=eq.'+eq(period.week)+'&select=groups&limit=1'))?.[0];if(Array.isArray(saved?.groups)&&saved.groups.length===2){visibleGroups.push(...saved.groups);continue;}}catch{}const b=direct.bindings.find(x=>x.unit===unit);if(b.signature!==C.directSignature(direct.groups,unit)){visibleGroups.push(...groups.map(g=>({...g,items:[],manager:undefined})));continue;}}visibleGroups.push(...groups);}
-      const safeGroups=visibleGroups.map(g=>({...g,manager:admin?g.manager:(!g.read_only&&g.planned&&['BV','DW'].includes(g.unit)&&g.manager?Object.fromEntries(['source_sheet','source_range','captured_at','daily','weekend','metrics','justifications','validation'].filter(k=>Object.hasOwn(g.manager,k)).map(k=>[k,g.manager[k]])):undefined),technicians:undefined,own_tech:C.directTechnician(tech,g.techs),items:g.items.map(x=>({...x,team_total_minutes:x.total_minutes,technicians:admin?x.technicians:x.technicians.filter(t=>['BV','DW'].includes(g.unit)&&!g.read_only?g.techs.includes(t.name)&&!t.name.startsWith('[INATIVO] '):C.directTechnician(tech,g.techs)===t.name),total_minutes:admin?x.total_minutes:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name).reduce((n,t)=>n+Number(t.minutes||0),0)}))}));
-      return reply(200,{direct:{...direct,periods,groups:safeGroups,signatures:Object.fromEntries(['BV','DW'].map(unit=>[unit,C.directSignature(direct.groups,unit)])),bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail,created_at:j.created_at,synced_at:j.synced_at}))},member:{name:tech,admin,subject:member.google_subject,leaderPendingUnits},plans:[],logs:[],previousLogs:[]});
+      const safeGroups=visibleGroups.map(g=>({...g,manager:admin?g.manager:(!g.read_only&&g.planned&&registeredGroup(direct.groups,g.unit)&&g.manager?Object.fromEntries(['source_sheet','source_range','captured_at','daily','weekend','metrics','justifications','validation'].filter(k=>Object.hasOwn(g.manager,k)).map(k=>[k,g.manager[k]])):undefined),technicians:undefined,own_tech:C.directTechnician(tech,g.techs),items:g.items.map(x=>({...x,team_total_minutes:x.total_minutes,technicians:admin?x.technicians:x.technicians.filter(t=>registeredGroup(direct.groups,g.unit)&&!g.read_only?g.techs.includes(t.name)&&!t.name.startsWith('[INATIVO] '):C.directTechnician(tech,g.techs)===t.name),total_minutes:admin?x.total_minutes:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name).reduce((n,t)=>n+Number(t.minutes||0),0)}))}));
+      return reply(200,{direct:{...direct,periods,groups:safeGroups,signatures:Object.fromEntries([...new Set(direct.groups.map(g=>g.unit))].filter(unit=>registeredGroup(direct.groups,unit)).map(unit=>[unit,C.directSignature(direct.groups,unit)])),bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail,created_at:j.created_at,synced_at:j.synced_at}))},member:{name:tech,admin,subject:member.google_subject,leaderPendingUnits},plans:[],logs:[],previousLogs:[]});
      }
     }else{
      if(!direct)return reply(503,{error:'Planilha correta indisponível'});
-     const b=req.body,unit=b.unit;if(!['BV','DW'].includes(unit))return reply(400,{error:'Selecione BV ou DW'});
+     const b=req.body,unit=b.unit;if(!registeredGroup(direct.groups,unit))return reply(400,{error:'Selecione uma área cadastrada para apontamento'});
      const signature=C.directSignature(direct.groups,unit);if(!signature)return reply(409,{error:'Programação da área indisponível'});
      const binding=direct.bindings.find(x=>x.unit===unit);
      if(direct.rosterBusy?.includes(unit))return reply(409,{error:'Equipe em atualização. Aguarde a sincronização.'});
      if(b.action==='direct-bind'){
       if(!admin)return reply(403,{error:'Confirmação reservada ao administrador'});
-      if(!binding||binding.week!==week||markerAhead(direct.week_transitions,unit,binding.week)||(week!==currentProgrammingWeek()&&!(await periodReady(binding,direct.groups,unit,direct.week_transitions))))return reply(409,{error:'Aguardando atualização da semana na planilha.'});
+      if(binding?binding.week!==week||markerAhead(direct.week_transitions,unit,binding.week)||(week!==currentProgrammingWeek()&&!(await periodReady(binding,direct.groups,unit,direct.week_transitions))):['BV','DW'].includes(unit)||week!==currentProgrammingWeek()||direct.week_transitions?.[unit]?.marker!=='SEMANA '+week+' | PRONTA'||direct.groups.filter(g=>g.unit===unit).some(g=>g.items.some(x=>Number(x.total_minutes)>0||x.executed||x.technicians.some(t=>t.start||t.end))))return reply(409,{error:'Aguardando atualização da semana na planilha.'});
       if(b.confirm!==true||b.signature!==signature)return reply(409,{error:'A programação mudou. Atualize antes de confirmar a semana.'});
       const waiting=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&state=eq.pending&order=id.asc');if(waiting.length&&(!binding||binding.week!==week||binding.signature!==signature))return reply(409,{error:'Existem apontamentos aguardando sincronização. Confira antes de trocar a semana.'});
       await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});return reply(200,{ok:true});

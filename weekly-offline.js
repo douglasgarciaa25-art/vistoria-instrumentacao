@@ -22,7 +22,7 @@ function sameTarget(a,b){
  return Boolean(ak&&ak===bk&&a.planned===b.planned);
 }
 async function enqueue(subject,week,body,target,{inFlight=false}={}){
- if(!validSubject(subject)||!C().validDate(week)||!actions.has(body?.action)||!['BV','DW'].includes(body.unit)||!validId(body.id)||!target?.os)throw Error('Apontamento local inválido.');
+ if(!validSubject(subject)||!C().validDate(week)||!actions.has(body?.action)||!(typeof body.unit==='string'&&/^[A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 _-]{1,39}$/.test(body.unit)&&body.unit===body.unit.trim()&&!['ALL','TODAS','OUTROS'].includes(body.unit))||!validId(body.id)||!target?.os)throw Error('Apontamento local inválido.');
  const job={key:key(subject,body.id),subject,id:body.id,week,body:structuredClone(body),target:structuredClone(target),planned:body.action==='direct-not-executed'?true:body.planned,createdAt:new Date().toISOString(),state:'pending',lease:inFlight?'foreground:'+body.id:null,leaseUntil:inFlight?Date.now()+180000:0};
  await tx(JOBS,'readwrite',(s,done,fail)=>{const q=s.getAll();q.onsuccess=()=>{const rows=q.result||[],old=rows.find(j=>j.key===job.key);if(old){if(old.leaseUntil>Date.now()&&old.lease!==job.lease)return fail(Error('Este apontamento já está sendo enviado.'));if(old.state==='conflict')return fail(Error('Revise o conflito local antes de reenviar.'));}if(rows.some(j=>j.subject===subject&&j.key!==job.key&&sameTarget(j,job)))return fail(Error('Esta OS possui uma alteração local pendente. Confira a aba Envios.'));s.put({...job,createdAt:old?.createdAt||job.createdAt});done(job);};});
  notify();void register();return job;
