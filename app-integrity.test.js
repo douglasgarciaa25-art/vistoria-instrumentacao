@@ -977,7 +977,9 @@ test('troca de tipo confirma uma única vez, nunca ao restaurar ou inicializar',
  assert.doesNotThrow(()=>new vm.Script(source));
  const policy=source.slice(source.indexOf(' function inspectionModeConfirmation('),source.indexOf(' function switchInspectionMode('));
  const ctx=vm.createContext({});vm.runInContext(policy,ctx);
- for(const [next,current,editing,content,expected] of [[true,false,true,true,true],[true,false,false,true,true],[true,false,false,false,false],[true,true,true,true,false],[false,true,true,true,true],[false,true,false,true,true]])assert.equal(Boolean(ctx.inspectionModeConfirmation(next,current,editing,content)),expected);
+ for(const [next,current,hasChecklistData,expected] of [[true,false,true,true],[true,false,false,false],[true,true,true,false],[false,true,true,true],[false,true,false,false],[false,false,true,false]])assert.equal(Boolean(ctx.inspectionModeConfirmation(next,current,hasChecklistData)),expected);
+ assert.match(source,/hasMarks\|\|hasRoutineMeasurements/);
+ assert.doesNotMatch(source,/if\(!\$\('tag'\)\.value\)routineObservation\.value=/);
  const guard=source.slice(source.indexOf(' function switchInspectionMode('),source.indexOf('  const oldProblem=',source.indexOf(' function switchInspectionMode(')));
  assert.equal((guard.match(/\bconfirm\(/g)||[]).length,1);
  assert.match(guard,/if\(!restore&&!initialize\)/);

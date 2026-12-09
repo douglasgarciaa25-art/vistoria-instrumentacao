@@ -599,16 +599,18 @@
   if(routine){wizard.hidden=true;footer.hidden=true;more.hidden=true;for(const node of group.keys())node.dataset.wizardHidden='false';for(const h of quickHeadings)h.hidden=true;}
   showCorrectiveEquipment();
  }
- function inspectionModeConfirmation(next,current,editingPoint,hasContent){
-  if(next===current||(!editingPoint&&!hasContent))return '';
+ function inspectionModeConfirmation(next,current,hasChecklistData){
+  if(next===current||!hasChecklistData)return '';
   return next
-   ? 'Trocar para rotina? O checklist será substituído; o texto atual será mantido como observação. Revise antes de salvar.'
-   : 'Trocar para corretiva? O checklist de rotina será substituído; as observações serão mantidas. Revise antes de salvar.';
+   ? 'Trocar para rotina? As marcações do checklist serão substituídas. O texto atual será mantido como observação.'
+   : 'Trocar para corretiva? As marcações ou medições da rotina serão substituídas. As observações serão mantidas.';
  }
  function switchInspectionMode(next,{restore=false,initialize=false}={}){
   if(!restore&&next===routine)return;
   if(!restore&&!initialize){
-   const message=inspectionModeConfirmation(next,routine,editing!==null,!!$('problem').value.trim()||checklistValues().some(x=>x.value!=='Não verificado'));
+   const hasMarks=checklistValues().some(x=>x.value!=='Não verificado');
+   const hasRoutineMeasurements=routine&&profileSelect.value.startsWith('Balança')&&([reference,indicated,limit,scaleError].some(el=>el.value.trim())||Object.entries(readScaleDetails()).some(([key,value])=>!['name','model','activity'].includes(key)&&value!==''));
+   const message=inspectionModeConfirmation(next,routine,hasMarks||hasRoutineMeasurements||(routine&&access.value==='blocked'));
    if(message&&!confirm(message))return;
   }
   const oldProblem=$('problem').value;
@@ -617,7 +619,6 @@
    typeField.value='Rotina';
    routineObservation.value=restore?(oldProblem.split('\n'+observationPrefix).slice(1).join('\n'+observationPrefix).split('\nErro medido: ')[0]):oldProblem;
    if(!restore)$('checklistData').value='';
-   if(!$('tag').value)routineObservation.value=restore?routineObservation.value:'';
    const saved=checklistValues(),savedProfile=saved[0]?.profile;legacyRoutineLabels=restore&&saved.length?saved.map(x=>x.label).filter(Boolean):null;
    setRoutineProfile(routineProfiles[savedProfile]?savedProfile:inferRoutineProfile($('equipment').value));resetRoutineExtras();if(restore){const m=saved[0]||{};access.value=m.access||'available';priorityChoice.value=m.priorityChoice||$('priority').value||'A definir';statusChoice.value=m.statusChoice&&m.statusChoice!=='auto'?m.statusChoice:($('status').value||'Não executado');reference.value=m.reference||'';indicated.value=m.indicated||'';unit.value=m.unit||'kg';limit.value=m.limit||'';scaleError.value=m.errorPercent||'';fillScaleDetails(m.calibration||{});if(typeof m.observation==='string')routineObservation.value=m.observation;}
    if(!restore&&editing===null&&$('tag').value.trim())weeklyCatalogTag=normalizeTag($('tag').value);
