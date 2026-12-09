@@ -49,6 +49,16 @@
   if(!Number.isSafeInteger(revision)||revision<=job.revision)return false;
   return transaction('readwrite',(s,t,done)=>{const q=s.get(keyFor(job.subject,job.id));q.onsuccess=()=>{const current=q.result;if(!current||current.state!=='conflict'||current.generation!==job.generation||current.hash!==job.hash||current.revision!==job.revision){done(false);return;}s.put({...current,state:'sent',document:null,newRevision:revision,incorporated:incorporated===true,finishedAt:new Date().toISOString(),lease:null,leaseUntil:0});done(true);};});
  }
+ // Explicit local recovery only: the caller must durably archive the original job first.
+ // A conflict is never in flight; pending or changed jobs cannot be removed here.
+ async function discardConflict(job){
+  if(job?.state!=='conflict'||!job.generation||!job.hash)return false;
+  return transaction('readwrite',(s,t,done)=>{const q=s.get(keyFor(job.subject,job.id));q.onsuccess=()=>{
+   const current=q.result;
+   if(!current||current.state!=='conflict'||current.generation!==job.generation||current.hash!==job.hash||current.revision!==job.revision||current.leaseUntil>Date.now()){done(false);return;}
+   s.delete(current.key);done(true);
+  };});
+ }
  const same=(current,job)=>!!current&&current.state==='pending'&&current.key===keyFor(job.subject,job.id)
   &&current.subject===job.subject&&current.hash===job.hash&&current.revision===job.revision
   &&current.generation===job.generation;
@@ -202,5 +212,5 @@
   }
   return {authenticated:true,pending:(await list()).filter(j=>j.subject===auth.subject&&j.state==='pending').length};
  }
- root.VistoriaBackground={list,put,putIfAbsent,confirmConflict,cancel,clearFor,run};
+ root.VistoriaBackground={list,put,putIfAbsent,confirmConflict,discardConflict,cancel,clearFor,run};
 })(globalThis);
