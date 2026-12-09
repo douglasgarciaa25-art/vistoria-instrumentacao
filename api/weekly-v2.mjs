@@ -21,7 +21,7 @@ export async function readLiveManager(unit,tools=googleAdapter()){
  if(!validAreaUnit(unit))throw Error('Área inválida.');
  const metadata=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
  const read=async planned=>{
-  const name=['BV','DW'].includes(unit)?(planned?'Programadas':'Corretivas')+' Instrumentação '+unit:registeredAreaSpecs(metadata.sheets)[unit]?.[String(planned)]?.[1];if(!name)throw Error('Área não cadastrada.');
+  const name=registeredAreaSpecs(metadata.sheets)[unit]?.[String(planned)]?.[1];if(!name)throw Error('Área não cadastrada.');
   const sheet=metadata.sheets?.find(s=>s.properties?.title===name)?.properties;
   const columns=sheet?.gridProperties?.columnCount,rows=sheet?.gridProperties?.rowCount;
   if(!Number.isInteger(columns)||columns<10||columns>200||!Number.isInteger(rows)||rows<35||rows>10000)throw Error('Estrutura do painel indisponível.');
