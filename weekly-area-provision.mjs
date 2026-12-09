@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
 import {weeklyGoogleRequest,weeklyGoogleCanEdit} from './team-drive.mjs';
 import {googleAdapter,refreshInstrumentation} from './weekly-fast-sync.mjs';
-import {validAreaUnit,registeredGroup} from './weekly-area-registry.mjs';
+import {validAreaUnit,registeredGroup,registeredAreaSpecs,officialAreaTabName,fixedAreaUnits} from './weekly-area-registry.mjs';
 import './weekly-v2-core.js';
 const C=globalThis.VistoriaWeeklyCore;
 
@@ -12,7 +12,7 @@ const key=s=>String(s??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,''
 const col=i=>{let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;};
 export function areaSpec(name,technicians){
  const unit=String(name??'').trim().normalize('NFC').toUpperCase().replace(/\s+/g,' ');
- if(!validAreaUnit(unit)||['BV','DW'].includes(unit))throw Error('Informe um nome de área novo (2 a 40 caracteres).');
+ if(!validAreaUnit(unit)||fixedAreaUnits.includes(unit)||['BV INTS','DW INTS','BVFR INST'].includes(unit))throw Error('Informe um nome de área novo (2 a 40 caracteres).');
  if(!Array.isArray(technicians)||technicians.length<1||technicians.length>10)throw Error('Informe de 1 a 10 técnicos iniciais.');
  const names=technicians.map(n=>String(n??'').trim().normalize('NFC').replace(/\s+/g,' '));
  if(names.some(n=>!/^[\p{L}][\p{L}\p{M} .'-]{0,79}$/u.test(n)||key(n)==='TOTAL'||key(n)==='DIAS')||new Set(names.map(key)).size!==names.length)throw Error('Os nomes dos técnicos devem ser válidos e distintos.');
@@ -167,13 +167,15 @@ export async function provisionArea({name,technicians,week,actor},{db=teamDb,req
   const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
   if(!lock?.length)throw Error('Sincronização em andamento. Tente novamente.');
   let status='error',archived=false;
-  const names=['Programadas Área '+unit,'Corretivas Área '+unit],archives=names.map(n=>'Arquivo '+n);
+  let names=['Programadas Área '+unit,'Corretivas Área '+unit],archives=names.map(n=>'Arquivo '+n);
   const meta=()=>request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))'));
   const pending=async()=>{for(const table of ['vistoria_weekly_direct_jobs','vistoria_weekly_roster_jobs']){const rows=await db(table+'?unit=eq.'+encodeURIComponent(unit)+'&state=in.(pending,conflict)&select=id&limit=1');if(!Array.isArray(rows)||rows.length)throw Error('Há envios pendentes ou conflitos nesta área. Resolva-os antes de excluir.');}};
   try{
    if(!await canEdit())throw Error('Conta central sem permissão de edição.');
    await pending();
-   const tabs=((await meta()).sheets||[]).map(s=>s.properties);
+   const metadata=await meta(),tabs=(metadata.sheets||[]).map(s=>s.properties),pair=registeredAreaSpecs(metadata.sheets)[unit];
+   if(pair?.true&&pair?.false){names=[pair.true[1],pair.false[1]];archives=names.map(n=>'Arquivo '+n);}
+   else if(fixedAreaUnits.includes(unit)){const official=[officialAreaTabName(unit,true),officialAreaTabName(unit,false)];if(official.every(n=>tabs.some(t=>t.title==='Arquivo '+n&&t.hidden)))archives=official.map(n=>'Arquivo '+n);}
    const active=names.map(n=>tabs.find(t=>t.title===n)),old=archives.map(n=>tabs.find(t=>t.title===n));
    if(active.every(t=>!t)&&old.every(t=>t?.hidden===true)){archived=true;}
    else{
