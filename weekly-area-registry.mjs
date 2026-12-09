@@ -22,5 +22,7 @@ export function registeredWriteIds(sheets){return new Set(Object.values(register
 export function registeredGroup(groups,unit){
  if(!validAreaUnit(unit)||!Array.isArray(groups))return false;
  const pair=groups.filter(g=>g?.unit===unit&&!g.read_only);
+ // Legacy clients may return a single tab; the existing write path still checks its fixed ID.
+ if(legacyArea(unit))return pair.length>0;
  return pair.length===2&&pair.some(g=>g.planned===true)&&pair.some(g=>g.planned===false)&&(legacyArea(unit)||pair.every(g=>g.name===areaTabName(unit,g.planned)));
 }
