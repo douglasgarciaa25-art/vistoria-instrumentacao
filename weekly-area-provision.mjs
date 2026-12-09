@@ -25,7 +25,7 @@ export function areaRequests(spec,ids,week){
   additions.push({addSheet:{properties:{sheetId,title:name,gridProperties:{rowCount:ROWS,columnCount:width,frozenRowCount:2,frozenColumnCount:first}}}});
   const headers=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação',planned?'HH Estimado':'HH',...(planned?['Executada']:[]),...spec.names.flatMap(n=>[n,'','']),'Total',...(planned?[...spec.names,'Dias',...spec.names,'Dias']:[])];
   const head=Array.from({length:width},()=>({}));head[0]=text(planned?'SEMANA '+week+' | EM PREPARAÇÃO':'Atividades corretivas');if(planned)head[base]=text('Utilização Padrão');
-  requests.push({updateCells:{range:range(sheetId,0,2,0,width),rows:[{values:head},{values:headers.map(text)}],fields:'userEnteredValue'}});
+  requests.push({updateCells:{range:range(sheetId,0,2,0,width),rows:[{values:head},{values:headers.map(v=>v?text(v):{})}],fields:'userEnteredValue'}});
   for(let i=0;i<n;i++)requests.push({mergeCells:{range:range(sheetId,1,2,first+3*i,first+3*i+3),mergeType:'MERGE_ALL'}});
   const rows=Array.from({length:ROWS-2},(_,i)=>{const r=i+3,values=Array.from({length:3*n+1},()=>({}));for(let k=0;k<n;k++){const j=first+3*k,a=col(j)+r,b=col(j+1)+r;values[3*k+2]=formula('=IF(COUNT('+a+':'+b+')<2;0;MOD('+b+'-'+a+';1))');}values[3*n]=formula('=SUM('+Array.from({length:n},(_,k)=>col(first+3*k+2)+r).join(';')+')');return {values};});
   requests.push({updateCells:{range:range(sheetId,2,ROWS,first,total+1),rows,fields:'userEnteredValue'}});
@@ -74,7 +74,7 @@ export async function provisionArea({name,technicians,week,actor},{db=teamDb,req
   const ids={planned:id(),corrective:id()};
   await request(':batchUpdate',{method:'POST',body:{requests:areaRequests(spec,ids,week)}});
   created=true;
-  let refreshed=false;try{await refresh(googleAdapter(request),db);refreshed=true;}catch{}
+  let refreshed=false;try{const result=await refresh(googleAdapter(request),db);refreshed=[spec.planned,spec.corrective].every(tab=>result?.summary?.some(g=>g.tab===tab));}catch{}
   status='ok';
   return {ok:true,unit:spec.unit,sheets:[spec.planned,spec.corrective],read_only:true,refreshed};
  }finally{try{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease,p_status:status,p_detail:JSON.stringify({areaProvision:true,created})})});}catch{}}
