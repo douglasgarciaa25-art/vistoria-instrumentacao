@@ -705,8 +705,9 @@ async function createVistoriaFromWeekly(entry){
   $('tag').value=tag;
   $('objective').value=objective;
   $('author').value=technician;
-  if(entry.area&&$('reportArea'))$('reportArea').value=entry.area;
-  if(entry.area&&$('area'))$('area').value=entry.area;
+  const officialArea=vistoriaCanonicalAreaName(entry.area||entry.unit);
+  if(officialArea&&$('reportArea'))$('reportArea').value=officialArea;
+  if(officialArea&&$('area'))$('area').value=officialArea;
   if(entry.date&&$('date'))$('date').value=entry.date;
   if(typeof window!=='undefined'&&typeof window.VistoriaSetWeeklyInspectionMode==='function')window.VistoriaSetWeeklyInspectionMode(entry.inspectionMode==='routine'||(entry.inspectionMode==null&&entry.planned===true));
   render();
