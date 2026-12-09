@@ -21,7 +21,7 @@ function markerAhead(marker,week){const m=String(marker||'').trim().toUpperCase(
 const SOURCE='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
 const TABS=new Set(['Programadas Instrumentação BV','Corretivas Instrumentação BV','Programadas Instrumentação DW','Corretivas Instrumentação DW']);
 function exact(id){if(id!==SOURCE)throw Error('Fonte não autorizada');}
-const AREA_TAB=/^(Programadas|Corretivas) Instrumentação ([A-Z0-9][A-Z0-9 _-]{0,39})$/;
+const AREA_TAB=/^(Programadas|Corretivas) (?:Instrumentação|Área) ([A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 _-]{0,39})$/;
 export function discoverAreaTabs(sheets){const pairs=new Map();for(const {properties:p} of sheets||[]){const m=AREA_TAB.exec(p?.title||'');if(!m||p.hidden||!p.gridProperties)continue;const unit=m[2],planned=m[1]==='Programadas',pair=pairs.get(unit)||{};pair[planned?'planned':'corrective']=p;pairs.set(unit,pair);}return [...pairs].filter(([,p])=>p.planned&&p.corrective).flatMap(([unit,p])=>[true,false].map(planned=>{const t=p[planned?'planned':'corrective'];return [t.title,t.sheetId,t.gridProperties.rowCount,weeklyCol(t.gridProperties.columnCount-1),unit,planned];}));}
 function a1(name,range){if(!(TABS.has(name)||AREA_TAB.test(name))||!/^[A-Z]+[0-9]+:[A-Z]+[0-9]+$/.test(range))throw Error('Intervalo fora do escopo');return "'"+name+"'!"+range;}
 export function googleAdapter(request=weeklyGoogleRequest){
