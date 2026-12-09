@@ -970,3 +970,20 @@ test('corretiva compacta preserva ações e evita rodapé sobreposto',()=>{
  assert.match(source,/quick-save-row\{position:static;bottom:auto/);
  assert.match(source,/saveHint\.hidden=routine\|\|!quickMode/);
 });
+
+
+test('troca de tipo confirma uma única vez, nunca ao restaurar ou inicializar',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ assert.doesNotThrow(()=>new vm.Script(source));
+ const policy=source.slice(source.indexOf(' function inspectionModeConfirmation('),source.indexOf(' function switchInspectionMode('));
+ const ctx=vm.createContext({});vm.runInContext(policy,ctx);
+ for(const [next,current,editing,content,expected] of [[true,false,true,true,true],[true,false,false,true,true],[true,false,false,false,false],[true,true,true,true,false],[false,true,true,true,true],[false,true,false,true,true]])assert.equal(Boolean(ctx.inspectionModeConfirmation(next,current,editing,content)),expected);
+ const guard=source.slice(source.indexOf(' function switchInspectionMode('),source.indexOf('  const oldProblem=',source.indexOf(' function switchInspectionMode(')));
+ assert.equal((guard.match(/\\bconfirm\\(/g)||[]).length,1);
+ assert.match(guard,/if\\(!restore&&!initialize\\)/);
+ const weekly=source.slice(source.indexOf('window.VistoriaSetWeeklyInspectionMode='),source.indexOf("$('routineMode').onclick="));
+ assert.match(weekly,/if\\(editing!==null\\)return;/);
+ assert.match(weekly,/switchInspectionMode\\(true,\\{initialize:true\\}\\)/);
+ assert.match(source,/if\\(event.isTrusted\\)switchInspectionMode\\(true\\)/);
+ assert.match(source,/if\\(event.isTrusted\\)switchInspectionMode\\(false\\)/);
+});

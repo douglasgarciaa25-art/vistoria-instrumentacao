@@ -599,10 +599,18 @@
   if(routine){wizard.hidden=true;footer.hidden=true;more.hidden=true;for(const node of group.keys())node.dataset.wizardHidden='false';for(const h of quickHeadings)h.hidden=true;}
   showCorrectiveEquipment();
  }
- function switchInspectionMode(next,{restore=false}={}){
+ function inspectionModeConfirmation(next,current,editingPoint,hasContent){
+  if(next===current||(!editingPoint&&!hasContent))return '';
+  return next
+   ? 'Trocar para rotina? O checklist será substituído; o texto atual será mantido como observação. Revise antes de salvar.'
+   : 'Trocar para corretiva? O checklist de rotina será substituído; as observações serão mantidas. Revise antes de salvar.';
+ }
+ function switchInspectionMode(next,{restore=false,initialize=false}={}){
   if(!restore&&next===routine)return;
-  if(!restore&&editing!==null&&routine!==next&&!confirm('Alterar o tipo deste ponto? Revise as informações antes de salvar.'))return;
-  if(!restore&&next&&!routine&&($('problem').value.trim()||checklistValues().some(x=>x.value!=='Não verificado'))&&!confirm('Trocar para rotina? O checklist será substituído; o texto atual será mantido como observação.'))return;
+  if(!restore&&!initialize){
+   const message=inspectionModeConfirmation(next,routine,editing!==null,!!$('problem').value.trim()||checklistValues().some(x=>x.value!=='Não verificado'));
+   if(message&&!confirm(message))return;
+  }
   const oldProblem=$('problem').value;
   routine=next;routineManual=false;weeklyCatalogTag='';setTagMenu(false);
   if(routine){
@@ -623,12 +631,13 @@
  }
  // Apenas para uma vistoria nova vinculada ao apontamento. Não bloqueia a troca manual.
  window.VistoriaSetWeeklyInspectionMode=function(planned){
+  if(editing!==null)return;
   routine=false;routineManual=false;typeField.value='';$('checklistData').value='';$('problem').value='';routineObservation.value='';
-  if(planned){switchInspectionMode(true);weeklyCatalogTag=normalizeTag($('tag').value);routineManual=false;applyWeeklyRegisteredTag();showRoutineUI();refreshEquipmentChoice();}
+  if(planned){switchInspectionMode(true,{initialize:true});weeklyCatalogTag=normalizeTag($('tag').value);routineManual=false;applyWeeklyRegisteredTag();showRoutineUI();refreshEquipmentChoice();}
   else{renderChecklist();switchInspectionMode(false,{restore:true});setStep(0);}
  };
- $('routineMode').onclick=()=>switchInspectionMode(true);
- $('correctiveMode').onclick=()=>switchInspectionMode(false);
+ $('routineMode').onclick=event=>{if(event.isTrusted)switchInspectionMode(true);};
+ $('correctiveMode').onclick=event=>{if(event.isTrusted)switchInspectionMode(false);};
  routineSelect.onchange=()=>{
   const row=routineCatalog.find(r=>r.tag===routineSelect.value);if(!row)return;
   if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento? As marcações e observações serão reiniciadas. Revise as fotos antes de salvar.')){refreshEquipmentChoice();return;}
