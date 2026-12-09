@@ -21,7 +21,7 @@ export async function readLiveManager(unit,tools=googleAdapter()){
  if(!validAreaUnit(unit))throw Error('Área inválida.');
  const metadata=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
  const read=async planned=>{
-  const name=registeredAreaSpecs(metadata.sheets)[unit]?.[String(planned)]?.[1];if(!name)throw Error('Área não cadastrada.');
+  const name=['BV','DW'].includes(unit)?(planned?'Programadas':'Corretivas')+' Instrumentação '+unit:registeredAreaSpecs(metadata.sheets)[unit]?.[String(planned)]?.[1];if(!name)throw Error('Área não cadastrada.');
   const sheet=metadata.sheets?.find(s=>s.properties?.title===name)?.properties;
   const columns=sheet?.gridProperties?.columnCount,rows=sheet?.gridProperties?.rowCount;
   if(!Number.isInteger(columns)||columns<10||columns>200||!Number.isInteger(rows)||rows<35||rows>10000)throw Error('Estrutura do painel indisponível.');
@@ -63,7 +63,9 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    if(req.method==='POST'&&req.body?.action==='manager-history-get'){
     const selected=String(req.body.archive_week||''),unit=String(req.body.unit||'');
     if(!C.validDate(selected)||C.monday(selected)!==selected||(unit!=='ALL'&&!validAreaUnit(unit)))return reply(400,{error:'Selecione semana e área válidas.'});
-    const rows=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at,groups&week=eq.'+eq(selected)+(unit==='ALL'?'':'&unit=eq.'+eq(unit))+'&order=unit.asc&limit=40');
+    const found=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at,groups&week=eq.'+eq(selected)+(unit==='ALL'?'':'&unit=eq.'+eq(unit))+'&order=unit.asc&limit=40');
+    const rows=(found||[]).filter(r=>r.week===selected&&(unit==='ALL'||r.unit===unit));
+    if(unit!=='ALL'&&!['BV','DW'].includes(unit)&&!rows.length){const source=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;if(!registeredGroup(source?.groups,unit))return reply(400,{error:'Área não cadastrada.'});}
     if(!rows?.length)return reply(404,{error:'Ainda não há arquivo confirmado para esta semana.'});
     if(unit==='ALL'&&(!rows.some(r=>r.unit==='BV')||!rows.some(r=>r.unit==='DW')))return reply(409,{error:'Consolidado indisponível: falta confirmar o arquivo de uma das áreas.'});
     return reply(200,{archives:rows,current_week:currentProgrammingWeek()});
