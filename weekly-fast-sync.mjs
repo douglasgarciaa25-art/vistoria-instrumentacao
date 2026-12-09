@@ -15,6 +15,7 @@ export async function nativeManager(tools,spreadsheet_id,name,values,total){
 import {weeklyGoogleRequest,weeklyGoogleCanEdit} from './team-drive.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
+import {registeredAreaSpecs,registeredWriteIds,registeredGroup,areaTabName,validAreaUnit} from './weekly-area-registry.mjs';
 import './weekly-v2-core.js';
 const C=globalThis.VistoriaWeeklyCore;
 function markerAhead(marker,week){const m=String(marker||'').trim().toUpperCase().match(/^SEMANA (\d{4}-\d{2}-\d{2}) \| (PRONTA|EM PREPARAÇÃO)$/);return !!m&&C.validDate(m[1])&&C.monday(m[1])===m[1]&&m[1]>week;}
@@ -29,7 +30,7 @@ export function googleAdapter(request=weeklyGoogleRequest){
   mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id})=>{exact(spreadsheet_id);return {result:await request('?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))'))}},
   mcp__Google_Drive__get_spreadsheet_range:async({spreadsheet_id,sheet_name,range})=>{exact(spreadsheet_id);return {result:await request('/values/'+encodeURIComponent(a1(sheet_name,range))+'?valueRenderOption=FORMATTED_VALUE')}},
   mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{exact(spreadsheet_id);for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||a1(m[1],m[2])!==r)throw Error('Intervalo não autorizado');}return {result:await request('?includeGridData=true&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent('sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,note,dataValidation,effectiveValue,effectiveFormat(numberFormat,backgroundColor,backgroundColorStyle)))))'))}},
-  mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);if(!Array.isArray(requests)||requests.length>3||requests.some(r=>Object.keys(r).length!==1||!r.updateCells||!(r.updateCells.fields==='userEnteredValue'||(r.updateCells.fields==='userEnteredValue,note'&&r.updateCells.range.startColumnIndex===2&&r.updateCells.range.endColumnIndex===3&&r.updateCells.range.endRowIndex===r.updateCells.range.startRowIndex+1))||![0,2093958954,1184093932,839412743].includes(r.updateCells.range.sheetId)||r.updateCells.range.startRowIndex<2))throw Error('Escrita fora do escopo');return {result:await request(':batchUpdate',{method:'POST',body:{requests}})}}
+  mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);if(!Array.isArray(requests)||requests.length>3||requests.some(r=>Object.keys(r).length!==1||!r.updateCells||!(r.updateCells.fields==='userEnteredValue'||(r.updateCells.fields==='userEnteredValue,note'&&r.updateCells.range.startColumnIndex===2&&r.updateCells.range.endColumnIndex===3&&r.updateCells.range.endRowIndex===r.updateCells.range.startRowIndex+1))||!Number.isInteger(r.updateCells.range.sheetId)||r.updateCells.range.startRowIndex<2))throw Error('Escrita fora do escopo');const ids=requests.map(r=>r.updateCells.range.sheetId);if(ids.some(id=>![0,2093958954,1184093932,839412743].includes(id))){const meta=await request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))'));const allowed=registeredWriteIds(meta.sheets);if(ids.some(id=>!allowed.has(id)))throw Error('Aba não cadastrada para escrita');}return {result:await request(':batchUpdate',{method:'POST',body:{requests}})}}
  };
 }
 
@@ -39,21 +40,22 @@ export async function refreshInstrumentation(tools,db){
  const specs=[['Programadas Instrumentação BV',0,2003,'AH','BV',true],['Corretivas Instrumentação BV',2093958954,1000,'AC','BV',false],['Programadas Instrumentação DW',1184093932,2003,'AH','DW',true],['Corretivas Instrumentação DW',839412743,1000,'AC','DW',false]];
  const str=v=>String(v??'').trim(),num=v=>{const s=str(v).replace(',','.');return s&&Number.isFinite(Number(s))?Number(s):null},minutes=v=>{const a=str(v).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return a?Number(a[1])*60+Number(a[2])+Number(a[3]||0)/60:null;},area=t=>{const a=str(t).toUpperCase().split(/[-_]/).filter(Boolean);return /^FL\d+$/.test(a[0])?(a[1]||'Sem área'):a[0]||'Sem área'};
  const weekTransitions={};
+ const registered=registeredAreaSpecs(m.sheets);
  const groups=[],extraSpecs=discoverAreaTabs(m.sheets).filter(s=>!['BV','DW'].includes(s[4])),extraGroups=new Map();
- for(const [name,id,rows,col,unit,planned] of [...specs,...extraSpecs]){const extra=!['BV','DW'].includes(unit);try{
+ for(const [name,id,rows,col,unit,planned] of [...specs,...extraSpecs]){const extra=!['BV','DW'].includes(unit),readOnly=extra&&registered[unit]?.[String(planned)]?.[0]!==id;try{
   const p=m.sheets.find(s=>s.properties.sheetId===id)?.properties;
   if(!p||p.title!==name||p.gridProperties.rowCount<rows)throw Error('Estrutura da planilha alterada: '+name);
   const response=await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A1:'+weeklyCol(p.gridProperties.columnCount-1)+p.gridProperties.rowCount});
   const v=response.result?.values;if(!Array.isArray(v)||v[1]?.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|'+(planned?'HH Estimado':'HH'))throw Error('Cabeçalho alterado: '+name);
   const {starts,total,techs,active}=weeklyLayout(v[1],planned);
   const items=v.slice(2).map((r,i)=>({r,row:i+3})).filter(x=>str(x.r[0])&&str(x.r[1])).map(({r,row})=>({row,os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),area:area(r[3]),planned_minutes:num(r[4])===null?null:Math.round(num(r[4])*60),executed:planned?str(r[5]):'',total_minutes:minutes(r[total]),technicians:starts.map((j,k)=>({name:techs[k],start:str(r[j]),end:str(r[j+1]),minutes:minutes(r[j+2])}))}));
-  if(!extra&&items.length){const lastRow=items[items.length-1].row;const notes=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!C3:C"+lastRow]});const data=notes.result?.sheets?.find(s=>s.properties?.sheetId===id)?.data?.[0];if(!data)throw Error('Notas de remanejamento indisponíveis');for(const item of items){const n=data.rowData?.[item.row-1-(data.startRow??2)]?.values?.[0]?.note;const move=C.readMoveNote(n,item);if(move)item.remanejamento={week:move.week,original:move.original,day:move.day};}}
+  if(!readOnly&&items.length){const lastRow=items[items.length-1].row;const notes=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id,ranges:["'"+name+"'!C3:C"+lastRow]});const data=notes.result?.sheets?.find(s=>s.properties?.sheetId===id)?.data?.[0];if(!data)throw Error('Notas de remanejamento indisponíveis');for(const item of items){const n=data.rowData?.[item.row-1-(data.startRow??2)]?.values?.[0]?.note;const move=C.readMoveNote(n,item);if(move)item.remanejamento={week:move.week,original:move.original,day:move.day};}}
   const manager=planned?await nativeManager(tools,spreadsheet_id,name,v,total):null;
   // A1 is an explicit operator marker, never infer a week from the calendar alone.
   if(planned){const marker=str(v[0]?.[0]).toUpperCase();weekTransitions[unit]={marker:/^SEMANA \d{4}-\d{2}-\d{2} \| (PRONTA|EM PREPARAÇÃO)$/.test(marker)?marker:'',signature:JSON.stringify([techs,items.map(x=>[x.os,x.description,x.day,x.tag,x.planned_minutes])])};}
-  const group={name,unit,planned,techs,active_techs:active,items,read_only:extra,...(manager?{manager}:{})};if(extra){if(planned&&!manager)throw Error('Painel gerencial não compatível');const pair=extraGroups.get(unit)||[];pair.push(group);extraGroups.set(unit,pair);}else groups.push(group);
+  const group={name,unit,planned,techs,active_techs:active,items,read_only:readOnly,...(manager?{manager}:{})};if(extra){if(planned&&!manager)throw Error('Painel gerencial não compatível');const pair=extraGroups.get(unit)||[];pair.push(group);extraGroups.set(unit,pair);}else groups.push(group);
  }catch(e){if(!extra)throw e;extraGroups.delete(unit);}}
- for(const pair of extraGroups.values())if(pair.length===2&&pair.some(g=>g.planned)&&pair.some(g=>!g.planned))groups.push(...pair);
+ for(const pair of extraGroups.values())if(pair.length===2&&pair.some(g=>g.planned)&&pair.some(g=>!g.planned)){if(pair.some(g=>g.read_only))pair.forEach(g=>g.read_only=true);groups.push(...pair);}
  // The same verified read-only rules apply to all compatible area pairs, including future ones.
  for(const g of groups.filter(x=>x.planned&&x.manager)){try{const other=groups.find(x=>x.unit===g.unit&&!x.planned);if(other)g.manager=reconcileManagerHours(g,other);}catch{g.manager={...g.manager,validation:{state:'review',corrections:0,issues:['Não foi possível conferir o painel; dados originais preservados.']}};}}
  const all=groups.flatMap(g=>g.items),bv=groups.find(g=>g.unit==='BV'&&g.planned);
@@ -132,7 +134,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
  const bindings=await db('vistoria_weekly_direct_binding?order=unit.asc'),jobs=await db('vistoria_weekly_direct_jobs?state=eq.pending'+(jobId?'&id=eq.'+encodeURIComponent(jobId):'')+'&order=created_at.asc,id.asc&limit=10');
  if(!jobs.length)return {pending:0,synced:0,conflicts:[]};
  const meta=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
- const specs={BV:{true:[0,'Programadas Instrumentação BV'],false:[2093958954,'Corretivas Instrumentação BV']},DW:{true:[1184093932,'Programadas Instrumentação DW'],false:[839412743,'Corretivas Instrumentação DW']}};
+ const specs=registeredAreaSpecs(meta.sheets);
  const stats={pending:jobs.length,synced:0,conflicts:[]};
  const day=(w,d)=>C.directDay(w,d);
  const hhmm=n=>String(Math.floor((n%1440)/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
@@ -148,7 +150,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   if(markerAhead(p.week_transitions?.[j.unit]?.marker,j.week))throw Error('Nova semana em preparação. Apontamento anterior preservado para revisão.');
   if(!bind||bind.week!==j.week||bind.signature!==sig||j.signature!==sig)throw Error('Semana ou programação alterada. Reconfirme antes de lançar.');
   const [id,name]=specs[j.unit]?.[String(j.planned)]||[];const props=meta.sheets.find(s=>s.properties.sheetId===id)?.properties;if(!props||props.title!==name)throw Error('Aba original alterada');
-  const g=p.groups.find(x=>x.name===name),n=g?.techs.indexOf(j.technician);if(n<0||n===undefined)throw Error('Coluna do técnico não encontrada');
+  if(!registeredGroup(p.groups,j.unit))throw Error('Área não cadastrada para escrita');const g=p.groups.find(x=>x.name===name&&!x.read_only),n=g?.techs.indexOf(j.technician);if(n<0||n===undefined)throw Error('Coluna do técnico não encontrada');
   const firstCol=j.planned?6:5,total=firstCol+3*g.techs.length,ix=firstCol+3*n,last=weeklyCol(total);
   const header=await cells(name,2,last);if(val(header[ix])!==j.technician||val(header[total])!=='Total'||val(header[0])!=='Ordem'||val(header[4])!==(j.planned?'HH Estimado':'HH'))throw Error('Cabeçalho mudou');
   const live=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A3:'+last+props.gridProperties.rowCount})).result.values;if(!Array.isArray(live))throw Error('Leitura das linhas indisponível');
@@ -196,7 +198,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   const resetStatus=resetting&&j.planned&&g.techs.every((_,i)=>{const k=firstCol+i*3;return k===ix||(isBlank(c[k])&&isBlank(c[k+1]));});
   if(resetStatus&&val(c[5])==='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='NÃO'))throw Error('Status NÃO não permitido');write(5,['NÃO']);}
   if(j.planned&&j.executed&&val(c[5])!=='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='SIM'))throw Error('Status SIM não permitido');write(5,['SIM']);}
-  if(requests.length){if(p.week_transitions){const liveMarker=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:'Programadas Instrumentação '+j.unit,range:'A1:A1'})).result?.values?.[0]?.[0];if(markerAhead(liveMarker,j.week))throw Error('Nova semana em preparação. Nenhum horário foi alterado.');}await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
+  if(requests.length){if(p.week_transitions){const liveMarker=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:areaTabName(j.unit,true),range:'A1:A1'})).result?.values?.[0]?.[0];if(markerAhead(liveMarker,j.week))throw Error('Nova semana em preparação. Nenhum horário foi alterado.');}await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
   const verified=await cells(name,row,last);
   if((resetting?(!isBlank(verified[ix])||!isBlank(verified[ix+1])):(C.directTime(val(verified[ix]))!==a||C.directTime(val(verified[ix+1]))!==b))||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
   // A successful write is not sufficient: confirm calculated HH as well.
@@ -244,7 +246,7 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
  const safe=v=>String(v??'').trim().replace(/[\r\n\t]+/g,' ').replace(/\|/g,'/');
  const why=typeof reason==='string'?safe(reason):'';
  if(!why||reason.trim().length>1000)throw Error('Informe a justificativa obrigatória do remanejamento (até 1000 caracteres).');
- if(!['BV','DW'].includes(unit)||typeof planned!=='boolean'||!allowedDays.includes(day)||!C.validDate(week)||C.monday(week)!==week||!actor||typeof rowKey!=='string')throw Error('Solicitação de alteração inválida.');
+ if(!validAreaUnit(unit)||typeof planned!=='boolean'||!allowedDays.includes(day)||!C.validDate(week)||C.monday(week)!==week||!actor||typeof rowKey!=='string')throw Error('Solicitação de alteração inválida.');
  const delayedWeek=week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now()));
  const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();
  const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
@@ -271,14 +273,13 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
   if(target.day===day){success=true;return {state:'synced',day};}
   if(target.executed==='SIM'||target.technicians?.some(t=>t.start||t.end||Number(t.minutes)>0)||Number(target.total_minutes)>0)throw Error('Esta OS possui horas ou conclusão registrada. O dia não foi alterado.');
   const nextKey=C.directRowKey({...target,day});
-  const ids={BV:{true:0,false:2093958954},DW:{true:1184093932,false:839412743}};
-  const name=(planned?'Programadas':'Corretivas')+' Instrumentação '+unit,id=ids[unit][String(planned)];
   const meta=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
+  const ids=registeredAreaSpecs(meta.sheets),[id,name]=ids[unit]?.[String(planned)]||[];if(!registeredGroup(original.groups,unit)||id===undefined)throw Error('Área não cadastrada para escrita');
   const prop=meta.sheets.find(x=>x.properties.sheetId===id&&x.properties.title===name)?.properties;
   if(!prop||g.name!==name)throw Error('Aba original indisponível.');
   const all=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A2:'+weeklyCol(prop.gridProperties.columnCount-1)+prop.gridProperties.rowCount})).result.values;
   if(!Array.isArray(all)||all[0]?.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|'+(planned?'HH Estimado':'HH'))throw Error('Cabeçalho da planilha alterado.');
-  if(delayedWeek){const previous=await previousBoundGroups(db,unit,week);if(planned)verifyDelayedProgram(all,unit,signature,previous);else{const pn='Programadas Instrumentação '+unit,pp=meta.sheets.find(x=>x.properties.title===pn)?.properties;if(!pp)throw Error('Programação indisponível');const rows=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:pn,range:'A2:'+weeklyCol(pp.gridProperties.columnCount-1)+pp.gridProperties.rowCount})).result.values;verifyDelayedProgram(rows,unit,signature,previous);}}
+  if(delayedWeek){const previous=await previousBoundGroups(db,unit,week);if(planned)verifyDelayedProgram(all,unit,signature,previous);else{const pn=areaTabName(unit,true),pp=meta.sheets.find(x=>x.properties.title===pn)?.properties;if(!pp)throw Error('Programação indisponível');const rows=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:pn,range:'A2:'+weeklyCol(pp.gridProperties.columnCount-1)+pp.gridProperties.rowCount})).result.values;verifyDelayedProgram(rows,unit,signature,previous);}}
    const layout=weeklyLayout(all[0],planned),last=weeklyCol(layout.total);
   if(JSON.stringify(layout.techs)!==JSON.stringify(g.techs))throw Error('Equipe alterada.');
   const matches=all.slice(1).map((r,i)=>({r,row:i+3})).filter(x=>key(x.r)===rowKey);
@@ -293,7 +294,7 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
    if(condition&&(condition.type!=='ONE_OF_LIST'||!condition.values?.some(v=>str(v.userEnteredValue)===day)))throw Error('Dia não permitido pela validação original da planilha.');
   };
   // O painel gerencial fica na aba Programadas, inclusive para remanejamentos de Corretivas.
-  const managerId=ids[unit].true,managerName='Programadas Instrumentação '+unit;
+  const [managerId,managerName]=ids[unit].true;
   const managerMeta=await request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),merges)'));
   const managerSheet=managerMeta.sheets?.find(x=>x.properties?.sheetId===managerId&&x.properties?.title===managerName);
   if(!managerSheet)throw Error('Painel gerencial indisponível. Dia não alterado.');
@@ -350,7 +351,7 @@ export function mergeWeeklyJustification(existing,key,line){
 export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,technician,registeredBy,reason,varianceOnly=false,expectedPlanned,expectedActual,offlinePreviousLine,offlineExpectedHours},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
  const clean=v=>String(v??'').trim().replace(/[\r\n\t]+/g,' ');
  const why=clean(reason);
- if(!why||why.length>1000||!actor||!['BV','DW'].includes(unit)||!rowKey||!signature)throw Error('Informe uma justificativa válida (até 1000 caracteres).');
+ if(!why||why.length>1000||!actor||!validAreaUnit(unit)||!rowKey||!signature)throw Error('Informe uma justificativa válida (até 1000 caracteres).');
  const delayedWeek=week!==C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now()));
  const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();
  const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
@@ -369,8 +370,9 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
   if(!g?.techs.includes(technician)||technician.startsWith('[INATIVO] '))throw Error('Selecione um técnico ativo.');
   const target=g.items.filter(x=>C.directRowKey(x)===rowKey);
   if(target.length!==1)throw Error('OS não encontrada ou ambígua.');
-  const name='Programadas Instrumentação '+unit,id=unit==='BV'?0:1184093932,tools=googleAdapter(request),spreadsheet_id=SOURCE;
+  const tools=googleAdapter(request),spreadsheet_id=SOURCE;
   const meta=await request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),merges)'));
+  const [id,name]=registeredAreaSpecs(meta.sheets)[unit]?.true||[];if(!registeredGroup(original.groups,unit)||id===undefined)throw Error('Área não cadastrada para escrita');
   const sheet=meta.sheets?.find(x=>x.properties?.sheetId===id&&x.properties?.title===name);
   if(!sheet)throw Error('Aba indisponível.');
   const v=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A1:'+weeklyCol(sheet.properties.gridProperties.columnCount-1)+sheet.properties.gridProperties.rowCount})).result.values;
