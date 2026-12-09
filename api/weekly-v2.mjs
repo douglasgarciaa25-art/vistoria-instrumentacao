@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {provisionArea} from '../weekly-area-provision.mjs';
 import {approvedMember,teamDb} from '../team-auth.mjs';
 import '../weekly-v2-core.js';
 import fastSyncHandler from './weekly-fast-sync.mjs';
@@ -37,7 +38,7 @@ export async function readLiveManager(unit,tools=googleAdapter()){
  const [planned,corrective]=await Promise.all([read(true),read(false)]);
  return {...C.activeManager(reconcileManagerHours(planned,corrective),planned.active_techs),unplanned_orders:C.managerUnplanned(corrective)};
 }
-export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay,notExecuted=markWeeklyNotExecuted,justifyDifference=justifyWeeklyDifference,liveManager=readLiveManager}={}){
+export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay,notExecuted=markWeeklyNotExecuted,justifyDifference=justifyWeeklyDifference,liveManager=readLiveManager,areaProvision=provisionArea}={}){
  return async function handler(req,res){
   res.setHeader('Cache-Control','no-store');const reply=(s,b)=>res.status(s).json(b);
   try{
@@ -48,6 +49,11 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    const source=sheetRef?.payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'?sheetRef.payload:null, candidate=(source?.roster||{})[normalized(tech)];const team=Array.isArray(candidate)&&['A','B','C','D','ADM'].includes(candidate[0])&&['Eletricista','Instrumentista','Outro'].includes(candidate[1])?candidate:null;
    const week=String(req.method==='GET'?req.query?.week:req.body?.week||'');
    if(!C.validDate(week)||C.monday(week)!==week)return reply(400,{error:'Informe a segunda-feira da semana.'});
+   if(req.method==='POST'&&req.body?.action==='area-create'){
+    if(!admin)return reply(403,{error:'Cadastro de áreas reservado ao administrador.'});
+    if(week!==currentProgrammingWeek())return reply(409,{error:'Selecione a semana atual para cadastrar uma área.'});
+    try{return reply(200,await areaProvision({name:req.body.name,technicians:req.body.technicians,week,actor:member.google_subject},{db}));}catch(e){return reply(409,{error:String(e.message||'Não foi possível cadastrar a área.').slice(0,300)});}
+   }
    if(req.method==='POST'&&req.body?.action==='manager-history-list'){
     const offset=Number(req.body.offset??0);if(!Number.isSafeInteger(offset)||offset<0||offset>10000||offset%40)return reply(400,{error:'Página inválida'});
     const rows=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at&order=week.desc,unit.asc&limit=40&offset='+offset);
