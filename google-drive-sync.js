@@ -1991,6 +1991,68 @@
     if(accessToken===token&&queueMember?.google_subject===account&&validToken())document.querySelector('button[data-view="editor"]')?.click();
    }catch(e){notify(e.message||'Não foi possível abrir a vistoria.');}
   }
+  // User-selected cloud version, only on this browser/device. No delete API or tombstone.
+  let cloudResetBusy=false;
+  async function restoreConflictCopies(ids){
+   const token=accessToken,account=queueMember?.google_subject,member=queueMember;
+   const confirmedIds=new Set(frontTeamOutcome?.token===token?(frontTeamOutcome.team?.conflictRecords||[]).map(c=>c.id):[]);
+   ids=[...new Set(ids)].filter(id=>confirmedIds.has(id));
+   const sessionOK=()=>account&&validToken()&&accessToken===token&&queueMember?.google_subject===account;
+   if(!ids.length||!sessionOK()||navigator.onLine===false||cloudResetBusy||teamRunning||fullSyncRunning||frontCheckRunning||running||busy||historyBusy||!historyReady||appUpdatePriority){notify('Atualize o diagnóstico, feche a edição e tente novamente com internet.');return;}
+   if(ids.includes(activeReportId)){notify('Feche a vistoria em edição antes de substituir sua cópia local.');return;}
+   if(!confirm('Substituir '+ids.length+' vistoria(s) local(is) pela versão da nuvem? Alterações locais não enviadas deixarão de ser a versão ativa. Os originais serão guardados no histórico local de conflitos. Nenhuma vistoria será excluída da nuvem ou de outros aparelhos.'))return;
+   cloudResetBusy=true;teamRunning=true;paintFrontDiagnostics();
+   let restored=0;const failed=[];
+   try{
+    if(typeof persistQueue!=='undefined')await persistQueue;
+    const approved=(await teamRequest()).member;
+    if(!sessionOK()||approved?.google_subject!==account||approved.status!=='approved')throw Error('Conta alterada ou sem autorização.');
+    const list=await reportRequest('GET'),items=new Map((list.reports||[]).map(i=>[i.report_id,i]));
+    const key='vistoria-team-baseline:'+account;
+    for(const id of ids){
+     if(!sessionOK())break;
+     try{
+      if(activeReportId===id||historyBusy||busy)throw Error('Feche a edição.');
+      const item=items.get(id);if(!item||!Number.isSafeInteger(item.revision)||item.revision<1)throw Error('Cópia ativa na nuvem não confirmada.');
+      const original=await idbReq(db.transaction('reports').objectStore('reports').get(id));
+      if(!original)throw Error('Cópia local não encontrada.');
+      const packet=await reportRequest('GET',id);
+      if(packet.revision!==item.revision||!validate({id,document:packet.document}))throw Error('Versão remota inválida ou alterada. Atualize o diagnóstico.');
+      const hash=await digest(packet.document);
+      if(packet.content_sha256&&packet.content_sha256!==hash)throw Error('Integridade da cópia remota não confirmada.');
+      const state=await teamState(id);
+      if(!sessionOK()||state.report_id!==id||state.deleted_at||state.revision!==item.revision)throw Error('Revisão da nuvem mudou ou está na lixeira.');
+      const marker=await idbReq(db.transaction('draft').objectStore('draft').get('deleted-report:'+id));
+      if(marker)throw Error('Existe uma exclusão local pendente; revise a lixeira.');
+      const bg=window.VistoriaBackground;
+      if(!bg?.list||!bg?.discardConflict)throw Error('Atualize o aplicativo para usar esta recuperação.');
+      const jobs=(await bg.list()).filter(j=>j.subject===account&&j.id===id);
+      if(jobs.some(j=>j.state==='pending'||j.leaseUntil>Date.now()))throw Error('Envio em andamento. Aguarde.');
+      const queued=jobs.filter(j=>j.state==='conflict');
+      const archive={reportId:id,account,local:original.document,remote:packet.document,queuedConflicts:queued,remoteRevision:item.revision,choices:[],reason:'explicit-local-cloud-restore',created:new Date().toISOString()};
+      // Reserve the baseline write without advancing it before the local transaction commits.
+      const map=JSON.parse(localStorage.getItem(key)||'{}');
+      localStorage.setItem(key,JSON.stringify(map));
+      if(!sessionOK()||activeReportId===id||busy||historyBusy)throw Error('Edição ou conta alterada.');
+      if(!await replaceTeamLocal(item,original,packet.document,member,archive))throw Error('Cópia local mudou; backup e substituição não confirmados.');
+      if(!sessionOK())throw Error('Conta alterada após a substituição; confira o diagnóstico.');
+      const latestMap=JSON.parse(localStorage.getItem(key)||'{}');latestMap[id]={revision:item.revision,hash};localStorage.setItem(key,JSON.stringify(latestMap));
+      await rememberTeamSnapshot(account,id,item.revision,packet.document);
+      rememberTeamIds([item]);markTeamRenewed(id,item.revision,true);
+      for(const job of queued){if(!sessionOK()||!await bg.discardConflict(job))throw Error('A fila mudou. Cópia substituída; confira o envio preservado.');}
+      const verified=await idbReq(db.transaction('reports').objectStore('reports').get(id));
+      if(!verified||await digest(verified.document)!==hash)throw Error('Verificação local não confirmada.');
+      restored++;
+     }catch(e){failed.push(id+': '+(e.message||'Falha na recuperação'));}
+    }
+    if(typeof refreshHistory==='function')await refreshHistory();
+   }catch(e){failed.push(e.message||'Recuperação interrompida.');}
+   finally{teamRunning=false;cloudResetBusy=false;paintFrontDiagnostics();}
+   if(sessionOK()){
+    notify(restored+' vistoria(s) recuperada(s) neste aparelho.'+(failed.length?' '+failed.length+' pendência(s): '+failed[0]:' Originais guardados no histórico local.'));
+    lastFrontCheck=null;void synchronizeEverything(false);
+   }
+  }
   function paintConflictRecords(host,team){
    if(!host)return;
    const records=Array.isArray(team?.conflictRecords)?team.conflictRecords:[];
@@ -2003,12 +2065,16 @@
    summary.textContent=working?'Conferência em andamento; aguarde o resultado atualizado.':!team?'Ainda sem diagnóstico confirmado neste aparelho.':team.conflicts?team.conflicts+' ocorrência(s) na última conferência. As versões foram preservadas.':'Nenhum conflito na última conferência deste aparelho.';
    if(team?.recovered)summary.textContent+=' Recuperações automáticas nesta conferência: '+team.recovered+'.';host.append(summary);
    const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.textContent='Tentar resolver e conferir';retry.disabled=working||!validToken()||navigator.onLine===false||historyBusy||busy;retry.onclick=()=>{if(!validToken()||navigator.onLine===false||fullSyncRunning||teamRunning||frontCheckRunning)return;lastFrontCheck=null;void synchronizeEverything(false);};host.append(retry);
+   if(records.length){
+    const restoreAll=document.createElement('button');restoreAll.type='button';restoreAll.className='secondary';restoreAll.textContent='Substituir todas as cópias locais em conflito pela nuvem';restoreAll.disabled=working||cloudResetBusy||!validToken()||navigator.onLine===false||historyBusy||busy;restoreAll.onclick=()=>void restoreConflictCopies(records.map(c=>c.id));host.append(restoreAll);
+    const hint=document.createElement('p');hint.className='muted';hint.textContent='Somente neste aparelho. A versão local original ficará no histórico de conflitos; nenhum registro da equipe será excluído.';host.append(hint);
+   }
    const groups=new Map();for(const c of records){if(!groups.has(c.id))groups.set(c.id,{label:c.label,reasons:new Set()});groups.get(c.id).reasons.add(c.reason);}
    for(const [id,c] of groups){
     const card=document.createElement('div');card.className='cloud-disclosure';card.style.cssText='padding:10px;margin-top:8px;border:1px solid #d2b879;border-radius:8px';
     const title=document.createElement('strong');title.textContent=c.label;card.append(title);
     for(const reason of c.reasons){const p=document.createElement('p');p.className='sync-stage';p.dataset.state='pending';p.textContent='Aguardando resolução · '+reason;card.append(p);}
-    const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vistoria';open.disabled=!validToken()||historyBusy||busy;open.onclick=()=>void reviewLocalConflict(id);card.append(open);host.append(card);
+    const open=document.createElement('button');open.type='button';open.className='secondary';open.textContent='Abrir vistoria';open.disabled=!validToken()||historyBusy||busy;open.onclick=()=>void reviewLocalConflict(id);card.append(open);const restore=document.createElement('button');restore.type='button';restore.className='secondary';restore.textContent='Usar versão da nuvem neste aparelho';restore.disabled=working||cloudResetBusy||!validToken()||navigator.onLine===false||historyBusy||busy;restore.onclick=()=>void restoreConflictCopies([id]);card.append(restore);host.append(card);
    }
   }
   function paintFrontDiagnostics(){
