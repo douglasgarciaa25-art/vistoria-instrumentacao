@@ -125,7 +125,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
     const p=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload;
     if(p?.source_id!=='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk')return reply(503,{error:'Planilha correta indisponível.'});
     const g=p.groups?.find(x=>x.unit===unit&&x.planned===planned),names=g?.techs||[],active=names.filter(x=>x&&!x.startsWith('[INATIVO] '));
-    if(!g||JSON.stringify(names)!==JSON.stringify(b.expected_techs))return reply(409,{error:'Equipe mudou. Atualize a tela.'});
+    if(!g||g.read_only||!registeredGroup(p.groups,unit)||JSON.stringify(names)!==JSON.stringify(b.expected_techs))return reply(409,{error:'Equipe mudou. Atualize a tela.'});
     if(operation!=='add'&&!active.includes(old_name))return reply(400,{error:'Selecione um técnico ativo.'});
     const key=x=>normalized(x).replace(/[^a-z0-9]/g,'');
     if(!['remove','remove-empty'].includes(operation)&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(new_name)||names.some(x=>(operation!=='rename'||x!==old_name)&&key(x.replace(/^\[INATIVO\] /,''))===key(new_name))))return reply(400,{error:'Nome inválido ou já existe na equipe/histórico.'});
@@ -174,7 +174,7 @@ if(period.week&&!period.ready){try{const saved=(await db('vistoria_weekly_manage
      if(direct.rosterBusy?.includes(unit))return reply(409,{error:'Equipe em atualização. Aguarde a sincronização.'});
      if(b.action==='direct-bind'){
       if(!admin)return reply(403,{error:'Confirmação reservada ao administrador'});
-      if(!binding||binding.week!==week||markerAhead(direct.week_transitions,unit,binding.week)||(week!==currentProgrammingWeek()&&!(await periodReady(binding,direct.groups,unit,direct.week_transitions))))return reply(409,{error:'Aguardando atualização da semana na planilha.'});
+      if(binding?binding.week!==week||markerAhead(direct.week_transitions,unit,binding.week)||(week!==currentProgrammingWeek()&&!(await periodReady(binding,direct.groups,unit,direct.week_transitions))):['BV','DW'].includes(unit)||week!==currentProgrammingWeek()||direct.week_transitions?.[unit]?.marker!=='SEMANA '+week+' | PRONTA'||direct.groups.filter(g=>g.unit===unit).some(g=>g.items.some(x=>Number(x.total_minutes)>0||x.executed||x.technicians.some(t=>t.start||t.end))))return reply(409,{error:'Aguardando atualização da semana na planilha.'});
       if(b.confirm!==true||b.signature!==signature)return reply(409,{error:'A programação mudou. Atualize antes de confirmar a semana.'});
       const waiting=await pageAll(db,'vistoria_weekly_direct_jobs?unit=eq.'+eq(unit)+'&state=eq.pending&order=id.asc');if(waiting.length&&(!binding||binding.week!==week||binding.signature!==signature))return reply(409,{error:'Existem apontamentos aguardando sincronização. Confira antes de trocar a semana.'});
       await db('vistoria_weekly_direct_binding?on_conflict=unit',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({unit,week,signature,confirmed_by:member.google_subject,confirmed_at:new Date().toISOString()})});return reply(200,{ok:true});
