@@ -2547,14 +2547,30 @@
         }
         function paint(reset=false){const global=job.value==='coordination';scope.hidden=global;for(const input of areaInputs)input.disabled=global;note.textContent=global?'Todas as áreas atuais e futuras. Todas as notificações especiais selecionadas.':'Selecione uma ou mais áreas. A função não altera a planilha nem a permissão administrativa.';for(const [k,input] of Object.entries(inputs)){if(reset)input.checked=global||profileDefaults[job.value].includes(k);input.disabled=global;}}
         paint(true);if(initial?.notices&&job.value!=='coordination')for(const [k,input] of Object.entries(inputs))if(typeof initial.notices[k]==='boolean')input.checked=initial.notices[k];
-        job.onchange=()=>paint(true);const state=document.createElement('p');state.className='ua-sub';state.textContent='Alertas críticos e resumo diário BV/DW por perfil; pendências, anomalias, correções, evidências e reincidências na central de alertas atuais. OS não executadas, sincronização e conflitos também aparecem na central quando a fonte está confirmada. As categorias da central não são enviadas por push automaticamente.';container.append(state);
+        job.onchange=()=>paint(true);const state=document.createElement('p');state.className='ua-sub';state.textContent='Alertas críticos e resumo diário das áreas de apontamento por perfil; pendências, anomalias, correções, evidências e reincidências na central de alertas atuais. OS não executadas, sincronização e conflitos também aparecem na central quando a fonte está confirmada. As categorias da central não são enviadas por push automaticamente.';container.append(state);
         return {value:()=>{const global=job.value==='coordination';const areas=global?[]:[...chosen];if(!global&&!areas.length)throw Error('Informe pelo menos uma área de responsabilidade.');return {job:job.value,all_areas:global,areas,notices:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.checked]))};}};
       }
       function attachProfessionalEditor(row,m,invited=false){
         const roleLabel=document.createElement('p');roleLabel.className='ua-sub';const paintRole=()=>{const p=m.professional_profile;roleLabel.textContent=p?(profileJobs[p.job]||'Função')+' · '+(p.job==='coordination'?'Todas as áreas':(p.areas||[]).join(', ').toLocaleUpperCase('pt-BR')):'Função não configurada';};paintRole();row.append(roleLabel);
         const edit=document.createElement('details');edit.className='ua-member-edit';const title=document.createElement('summary');title.textContent='Função e notificações · '+(profileJobs[m.professional_profile?.job]||'Não configurado');edit.append(title);
         const body=document.createElement('div');edit.append(body);const editor=professionalEditor(body,m.professional_profile);const save=document.createElement('button');save.type='button';save.textContent='Salvar função e notificações';const note=document.createElement('p');note.setAttribute('role','status');body.append(save,note);
-        save.onclick=async()=>{if(generation!==teamViewGeneration||!adminPanel.isConnected)return;save.disabled=true;try{const profile=editor.value();const result=await teamRequest('POST',{action:'set-professional-profile',...(invited?{email:m.email}:{subject:m.google_subject}),profile});if(generation!==teamViewGeneration)return;m.professional_profile=result.profile;paintRole();title.textContent='Função e notificações · '+profileJobs[result.profile.job];note.textContent='Configuração salva.';}catch(e){note.textContent=e.message;}finally{save.disabled=false;}};row.append(edit);
+        const saved=document.createElement('p');saved.className='ua-sub';saved.setAttribute('role','status');saved.setAttribute('aria-live','polite');saved.style.cssText='color:#267347;font-weight:600;margin:6px 0';saved.hidden=true;row.append(saved);
+        edit.addEventListener('toggle',()=>{if(edit.open)saved.hidden=true;});
+        save.onclick=async()=>{
+          if(save.disabled||generation!==teamViewGeneration||!adminPanel.isConnected)return;
+          if(navigator.onLine===false){note.textContent='Conecte à internet para salvar a função.';return;}
+          const current=()=>generation===teamViewGeneration&&adminPanel.isConnected&&edit.isConnected;
+          const original=save.textContent;save.disabled=true;save.textContent='Salvando…';note.textContent='';saved.hidden=true;
+          try{
+            const profile=editor.value();
+            const result=await teamRequest('POST',{action:'set-professional-profile',...(invited?{email:m.email}:{subject:m.google_subject}),profile});
+            if(!current())return;
+            if(result?.ok!==true||!result.profile||!Object.hasOwn(profileJobs,result.profile.job))throw Error('Salvamento não confirmado. Atualize a lista e tente novamente.');
+            m.professional_profile=result.profile;paintRole();title.textContent='Função e notificações · '+profileJobs[result.profile.job];
+            edit.open=false;saved.textContent='✓ Função e notificações salvas.';saved.hidden=false;
+          }catch(e){if(current()){note.textContent=e.message||'Não foi possível salvar a configuração.';edit.open=true;}}
+          finally{save.disabled=false;save.textContent=original;}
+        };row.append(edit);
       }
       function attachAreaEditor(row,name){const edit=document.createElement('details');edit.className='ua-member-edit';const title=document.createElement('summary');title.textContent='Alterar áreas de apontamento';edit.append(title);const body=document.createElement('div');edit.append(body);const editor=rosterEditor(body,()=>name,true);const save=document.createElement('button');save.type='button';save.textContent='Salvar áreas';const note=document.createElement('p');note.setAttribute('role','status');body.append(save,note);save.onclick=async()=>{if(editor.sel.value==='keep')return;if(!name){note.textContent='Cadastre o nome do técnico primeiro.';return;}const target=editor.sel.value==='none'?[]:editor.sel.value.split('|');save.disabled=true;editor.sel.disabled=true;try{const results=await changeRosterAreas(name,target,true,note);note.textContent=results.join(' · ')||'Nenhuma alteração necessária.';await loadRoster();editor.sel.value='keep';}catch(e){note.textContent=e.message;await loadRoster();}finally{save.disabled=false;editor.sel.disabled=false;}};row.append(edit);}
       async function renameRosterName(oldName,newName,progress){
