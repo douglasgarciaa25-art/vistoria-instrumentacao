@@ -62,7 +62,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    }
    if(req.method==='POST'&&req.body?.action==='manager-history-get'){
     const selected=String(req.body.archive_week||''),unit=String(req.body.unit||'');
-    if(!C.validDate(selected)||C.monday(selected)!==selected||!['BV','DW','ALL'].includes(unit))return reply(400,{error:'Selecione semana e área válidas.'});
+    if(!C.validDate(selected)||C.monday(selected)!==selected||(unit!=='ALL'&&!validAreaUnit(unit)))return reply(400,{error:'Selecione semana e área válidas.'});
     const rows=await db('vistoria_weekly_manager_archive?select=week,unit,captured_at,groups&week=eq.'+eq(selected)+(unit==='ALL'?'':'&unit=eq.'+eq(unit))+'&order=unit.asc&limit=40');
     if(!rows?.length)return reply(404,{error:'Ainda não há arquivo confirmado para esta semana.'});
     if(unit==='ALL'&&(!rows.some(r=>r.unit==='BV')||!rows.some(r=>r.unit==='DW')))return reply(409,{error:'Consolidado indisponível: falta confirmar o arquivo de uma das áreas.'});
