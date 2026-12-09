@@ -343,24 +343,40 @@ function vistoriaQueueAreaChange(action,value,target){
  localStorage.setItem(VISTORIA_AREA_PENDING_KEY,JSON.stringify(pending));
  document.dispatchEvent(new CustomEvent('vistoria-areas-dirty'));
 }
-function vistoriaAreaSyncSnapshot(){return {imports:vistoriaReadAreaArray(VISTORIA_AREA_KEY),operations:vistoriaReadAreaArray(VISTORIA_AREA_PENDING_KEY).slice(0,100)};}
+function vistoriaAreaSyncSnapshot(){
+ const names=new Map();
+ for(const raw of vistoriaReadAreaArray(VISTORIA_AREA_KEY)){const name=vistoriaCanonicalAreaName(raw);if(name)names.set(vistoriaAreaKey(name),name);}
+ return {imports:[...names.values()],operations:vistoriaReadAreaArray(VISTORIA_AREA_PENDING_KEY).slice(0,100)};
+}
 function vistoriaApplySharedAreas(remote,sent){
- if(!Array.isArray(remote))throw Error('Catálogo compartilhado inválido.');
+ if(!Array.isArray(remote)||remote.some(row=>!row||!vistoriaAreaKey(row.name)||typeof row.deleted!=='boolean')||new Set(remote.map(row=>vistoriaAreaKey(row.name))).size!==remote.length)throw Error('Catálogo compartilhado inválido.');
  const done=new Set(sent.operations.map(o=>o.id)),pending=vistoriaReadAreaArray(VISTORIA_AREA_PENDING_KEY).filter(o=>!done.has(o.id));
  const known=new Set(sent.imports.map(vistoriaAreaKey)),merged=new Map();
  const remoteByKey=new Map(remote.map(row=>[vistoriaAreaKey(row.name),row]));
  const aliases=[];
- for(const row of remote){const from=vistoriaAreaKey(row.name),target=remoteByKey.get(row.renamed_to);if(row.deleted&&from&&target&&from!==vistoriaAreaKey(target.name))aliases.push([from,vistoriaAreaName(target.name)]);}
+ for(const row of remote){if(!row.renamed_to)continue;const from=vistoriaAreaKey(row.name),target=remoteByKey.get(row.renamed_to);if(!row.deleted||!target||from===vistoriaAreaKey(target.name))throw Error('Vínculo de renomeação incompleto. Catálogo local preservado.');aliases.push([from,vistoriaAreaName(target.name)]);}
+ // Old names are permanent aliases. Never discard a confirmed mapping after a partial response.
+ let prior=[];try{prior=JSON.parse(localStorage.getItem(VISTORIA_AREA_ALIAS_KEY)||'[]');}catch{}
+ const incomingAliases=new Map(aliases);
+ if(Array.isArray(prior)&&prior.some(pair=>Array.isArray(pair)&&pair.length===2&&!incomingAliases.has(pair[0])))throw Error('Resposta sem renomeações já confirmadas. Catálogo local preservado.');
  const aliasJson=JSON.stringify(aliases.sort((a,b)=>a[0].localeCompare(b[0]))),aliasChanged=localStorage.getItem(VISTORIA_AREA_ALIAS_KEY)!==aliasJson;
  localStorage.setItem(VISTORIA_AREA_ALIAS_KEY,aliasJson);
  for(const row of remote)if(!row.deleted&&vistoriaAreaKey(row.name))merged.set(vistoriaAreaKey(row.name),vistoriaAreaName(row.name));
  // Preserve local changes made while the request was in flight.
  for(const name of vistoriaReadAreaArray(VISTORIA_AREA_KEY))if(!known.has(vistoriaAreaKey(name))){const canonical=vistoriaCanonicalAreaName(name);if(canonical)merged.set(vistoriaAreaKey(canonical),canonical);}
  for(const op of pending){const key=vistoriaAreaKey(op.name);if(op.action==='delete')merged.delete(key);else if(op.action==='add'&&key){const canonical=vistoriaCanonicalAreaName(op.name);if(canonical)merged.set(vistoriaAreaKey(canonical),canonical);}}
- const names=[...merged.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+ // Normalize every entry again, including edits arriving while the catalog was in flight.
+ const canonical=new Map();
+ for(const value of merged.values()){const name=vistoriaCanonicalAreaName(value),key=vistoriaAreaKey(name),row=remoteByKey.get(key);if(key&&(!row?.deleted||pending.some(op=>op.action==='add'&&vistoriaAreaKey(op.name)===key&&!row.renamed_to)))canonical.set(key,name);}
+ const names=[...canonical.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'));
  localStorage.setItem(VISTORIA_AREA_PENDING_KEY,JSON.stringify(pending));
  const next=JSON.stringify(names);
  if(aliasChanged||localStorage.getItem(VISTORIA_AREA_KEY)!==next){localStorage.setItem(VISTORIA_AREA_KEY,next);vistoriaRefreshAreaOptions();if(historyReady){renderHistory();refreshVistoriaCloudStatuses();}}
+ for(const op of sent.operations.filter(o=>o.action==='rename')){
+  const actual=vistoriaCanonicalAreaName(op.name),wanted=vistoriaCanonicalAreaName(op.target);
+  if(vistoriaAreaKey(actual)!==vistoriaAreaKey(wanted))notify('Renomeação de '+op.name+' não aplicada: o catálogo mudou em outro aparelho. Nome atual: '+actual+'.');
+  else notify('Área sincronizada como '+actual+' em todos os aparelhos conectados.');
+ }
 }
 function vistoriaRememberArea(value){
  const name=vistoriaCanonicalAreaName(value);if(!name)throw Error('Informe o nome da área.');
