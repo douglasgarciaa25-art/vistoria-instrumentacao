@@ -58,7 +58,7 @@ export function areaRequests(spec,ids,week){
   fmt(range(sheetId,2,7,base,width),{numberFormat:{type:'TIME',pattern:'[h]:mm'}});
   for(const r of [15,19])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'TIME',pattern:'[h]:mm'}});
   for(const r of [9,25])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'NUMBER',pattern:'#,##0.00'}});
-  requests.push({updateCells:{start:{sheetId,rowIndex:24,columnIndex:base},rows:[{values:[{note:'Informe as HH disponíveis da equipe na semana. O valor depende da escala e das ausências; não é estimado automaticamente.'}]}],fields:'note'}});
+  requests.push({updateCells:{range:range(sheetId,24,25,base,base+1),rows:[{values:[{note:'Informe as HH disponíveis da equipe na semana. O valor depende da escala e das ausências; não é estimado automaticamente.'}]}],fields:'note'}});
   for(const r of [21,23,27])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'PERCENT',pattern:'0.0%'}});
  }
  return [...additions,...requests];
