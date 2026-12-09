@@ -2,15 +2,17 @@ import {randomUUID} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
 import {weeklyGoogleRequest,weeklyGoogleCanEdit} from './team-drive.mjs';
 import {googleAdapter,refreshInstrumentation} from './weekly-fast-sync.mjs';
+import {registeredAreaSpecs,areaTabName,validAreaUnit} from './weekly-area-registry.mjs';
 
 const SOURCE='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
-const TABS=new Map([[0,'Programadas Instrumentação BV'],[2093958954,'Corretivas Instrumentação BV'],[1184093932,'Programadas Instrumentação DW'],[839412743,'Corretivas Instrumentação DW']]);
+const LEGACY_TABS=new Map([[0,'Programadas Instrumentação BV'],[2093958954,'Corretivas Instrumentação BV'],[1184093932,'Programadas Instrumentação DW'],[839412743,'Corretivas Instrumentação DW']]);
 const exact=id=>{if(id!==SOURCE)throw Error('Fonte não autorizada');};
 export function rosterAdapter(request=weeklyGoogleRequest){
  const call=async(stage,suffix,options)=>{try{return await request(suffix,options);}catch(e){const msg=String(e?.message||'');if(/^Google Planilhas: \d{3}$/.test(msg))throw Error(msg+' · '+stage);throw e;}};
- const base=googleAdapter(request);
+ const base=googleAdapter(request),TABS=new Map(LEGACY_TABS);
+ const remember=metadata=>{TABS.clear();for(const [id,name] of LEGACY_TABS)TABS.set(id,name);for(const pair of Object.values(registeredAreaSpecs(metadata.sheets)))for(const [id,name] of Object.values(pair))TABS.set(id,name);return metadata;};
  return {...base,
- mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id,include_conditional_format_rules})=>{exact(spreadsheet_id);return {result:await call('metadados','?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount))'+(include_conditional_format_rules?',conditionalFormats':'')+')'))};},
+ mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id,include_conditional_format_rules})=>{exact(spreadsheet_id);return {result:remember(await call('metadados','?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount))'+(include_conditional_format_rules?',conditionalFormats':'')+')')))};},
  mcp__Google_Drive__get_spreadsheet_range:async({spreadsheet_id,sheet_name,range,value_render_option})=>{exact(spreadsheet_id);if(![...TABS.values()].includes(sheet_name)||!/^([A-Z]+[0-9]+):([A-Z]+[0-9]+)$/.test(range))throw Error('Intervalo fora do escopo');return {result:await call('leitura de valores','/values/'+encodeURIComponent("'"+sheet_name+"'!"+range)+'?valueRenderOption='+(value_render_option==='FORMULA'?'FORMULA':'FORMATTED_VALUE'))};},
  mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{
   exact(spreadsheet_id);
@@ -187,7 +189,6 @@ export function pairedRosterTargets(groups,unit,planned,operation,oldName,newNam
 export async function syncWeeklyRoster(tools,refresh,db,jobId){
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',project_id='qwfsvyqyxpraulmwkfdb';
  const str=v=>String(v??'').trim(),norm=v=>str(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''),col=i=>{let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;};
- const specs={BV:{true:[0,'Programadas Instrumentação BV'],false:[2093958954,'Corretivas Instrumentação BV']},DW:{true:[1184093932,'Programadas Instrumentação DW'],false:[839412743,'Corretivas Instrumentação DW']}};
  const meta=async(includeRules=false)=>(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id,include_conditional_format_rules:includeRules})).result;
  const values=async(name,range,formula=false)=>(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range,value_render_option:formula?'FORMULA':'FORMATTED_VALUE'})).result.values||[];
  const jobs=await db('vistoria_weekly_roster_jobs?state=eq.pending&id=eq.'+encodeURIComponent(jobId)+'&limit=1');const result={rosterSynced:0,rosterConflicts:[]};
@@ -216,8 +217,8 @@ export async function syncWeeklyRoster(tools,refresh,db,jobId){
  }
  return result;
  async function prepare(j){
-   const [id,name]=specs[j.unit]?.[String(j.planned)]||[];if(id===undefined)throw Error('Aba inválida');
-   const m=await meta(j.operation!=='remove'),sheet=m.sheets.find(s=>s.properties.sheetId===id),p=sheet?.properties;if(p?.title!==name)throw Error('Aba original alterada');
+   const m=await meta(j.operation!=='remove'),[id,name]=registeredAreaSpecs(m.sheets)[j.unit]?.[String(j.planned)]||[];if(id===undefined)throw Error('Aba inválida');
+   const sheet=m.sheets.find(s=>s.properties.sheetId===id),p=sheet?.properties;if(p?.title!==name)throw Error('Aba original alterada');
    const first=j.planned?6:5,readHeader=async()=>{const r=(await values(name,'A2:'+col(p.gridProperties.columnCount-1+0)+'2'))[0]||[];return r;},h=await readHeader();
    const parse=h=>{const t=h.findIndex((v,i)=>i>=first&&str(v)==='Total');if(t<=first||(t-first)%3)throw Error('Estrutura de HH não reconhecida');return {t,names:Array.from({length:(t-first)/3},(_,i)=>str(h[first+i*3]))}};
    const {t,names}=parse(h),expected=j.expected_techs;if(!Array.isArray(expected)||expected.length<1||expected.length>40)throw Error('Equipe de origem inválida');
