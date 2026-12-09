@@ -19,10 +19,10 @@ const text=v=>({userEnteredValue:{stringValue:v}}),formula=v=>({userEnteredValue
 const range=(sheetId,startRowIndex,endRowIndex,startColumnIndex,endColumnIndex)=>({sheetId,startRowIndex,endRowIndex,startColumnIndex,endColumnIndex});
 const quote=s=>"'"+s.replace(/'/g,"''")+"'";
 export function areaRequests(spec,ids,week){
- const requests=[];
+ const requests=[],additions=[];
  for(const planned of [true,false]){
   const sheetId=ids[planned?'planned':'corrective'],name=spec[planned?'planned':'corrective'],first=planned?6:5,n=spec.names.length,total=first+3*n,base=total+1,width=planned?base+2*n+2:base;
-  requests.push({addSheet:{properties:{sheetId,title:name,gridProperties:{rowCount:ROWS,columnCount:width,frozenRowCount:2,frozenColumnCount:first}}}});
+  additions.push({addSheet:{properties:{sheetId,title:name,gridProperties:{rowCount:ROWS,columnCount:width,frozenRowCount:2,frozenColumnCount:first}}}});
   const headers=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação',planned?'HH Estimado':'HH',...(planned?['Executada']:[]),...spec.names.flatMap(n=>[n,'','']),'Total',...(planned?[...spec.names,'Dias',...spec.names,'Dias']:[])];
   const head=Array.from({length:width},()=>({}));head[0]=text(planned?'SEMANA '+week+' | EM PREPARAÇÃO':'Atividades corretivas');if(planned)head[base]=text('Utilização Padrão');
   requests.push({updateCells:{range:range(sheetId,0,2,0,width),rows:[{values:head},{values:headers.map(text)}],fields:'userEnteredValue'}});
@@ -52,7 +52,7 @@ export function areaRequests(spec,ids,week){
   for(const r of [9,15,19])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'TIME',pattern:'[h]:mm'}});
   for(const r of [21,27])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'PERCENT',pattern:'0.0%'}});
  }
- return requests;
+ return [...additions,...requests];
 }
 export async function provisionArea({name,technicians,week,actor},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
  if(!actor)throw Error('Administrador não identificado.');
