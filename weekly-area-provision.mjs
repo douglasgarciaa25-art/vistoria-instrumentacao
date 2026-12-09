@@ -73,6 +73,29 @@ export function areaStyleRequests(sheetId,planned,n,rows){
  return req;
 }
 
+// Every new scheduling area uses the same independent week-transition controls.
+export function weeklyHeaderRequests(sheetId,week){
+ const date=new Date(week+'T12:00:00Z');
+ if(!Number.isFinite(date.getTime())||date.getUTCDay()!==1||date.toISOString().slice(0,10)!==week)throw Error('Semana inválida para cabeçalho.');
+ const label=d=>{const t=new Date(d);t.setUTCDate(t.getUTCDate()+3);const y=t.getUTCFullYear();const first=new Date(Date.UTC(y,0,1,12));const w=Math.ceil(((t-first)/86400000+1)/7);return 'Semana '+String(w).padStart(2,'0')+'/'+y+' | '+d.toISOString().slice(0,10);};
+ const weeks=Array.from({length:56},(_,i)=>label(new Date(date.getTime()+i*604800000)));
+ const rgb=(red,green,blue)=>({red,green,blue});
+ const format=(backgroundColor,foregroundColor,bold=true,size=11,horizontalAlignment='CENTER')=>({backgroundColor,textFormat:{fontFamily:'Arial',fontSize:size,bold,foregroundColor},horizontalAlignment,verticalAlignment:'MIDDLE',wrapStrategy:'WRAP'});
+ const control=format(rgb(.898,.937,1),rgb(.098,.227,.376)),ready=format(rgb(.82,.937,.859),rgb(.078,.337,.176)),info=format(rgb(.949,.957,.976),rgb(.157,.239,.337),false,9);
+ const note='CONTROLE DE TRANSIÇÃO SEMANAL — VISTORIA TÉCNICA. Cada área tem controles independentes. Selecione EM PREPARAÇÃO antes de alterar a semana ou limpar atividades. Selecione PRONTA somente quando a programação estiver completa.';
+ const validation=(values,inputMessage)=>({condition:{type:'ONE_OF_LIST',values:values.map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:true,inputMessage});
+ const values=[
+  {...formula('="SEMANA "&RIGHT(B1;10)&" | "&C1'),userEnteredFormat:control,note:'Marcador automático do aplicativo. Não edite A1.'},
+  {...text(weeks[0]),userEnteredFormat:control,dataValidation:validation(weeks,'Selecione a semana da programação.'),note:'Altere C1 para EM PREPARAÇÃO antes de escolher a nova semana.'},
+  {...text('PRONTA'),userEnteredFormat:ready,dataValidation:validation(['EM PREPARAÇÃO','PRONTA'],'Escolha a situação da programação.'),note},
+  {...text('1. Em preparação\n2. Escolha a semana\n3. Atualize as OS\n4. Pronta ao concluir'),userEnteredFormat:{...info,horizontalAlignment:'LEFT'},note},
+  {...text('POR QUE?\nPreservar o histórico e as horas da semana anterior.'),userEnteredFormat:info,note},
+  {...text('FINALIDADE\nLiberar a nova programação no Vistoria Técnica.'),userEnteredFormat:info,note}
+ ];
+ const rules=['PRONTA','EM PREPARAÇÃO'].map((state,i)=>({addConditionalFormatRule:{index:0,rule:{ranges:[range(sheetId,0,1,0,1),range(sheetId,0,1,2,3)],booleanRule:{condition:{type:'CUSTOM_FORMULA',values:[{userEnteredValue:'=$C$1="'+state+'"'}]},format:{backgroundColor:i?rgb(1,.918,.749):rgb(.82,.937,.859),textFormat:{bold:true,foregroundColor:i?rgb(.478,.259,.039):rgb(.078,.337,.176)}}}}}}));
+ return [{updateCells:{range:range(sheetId,0,1,0,6),rows:[{values}],fields:'userEnteredValue,userEnteredFormat,dataValidation,note'}},{updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:0,endIndex:1},properties:{pixelSize:96},fields:'pixelSize'}},...rules];
+}
+
 export function areaRequests(spec,ids,week){
  const requests=[],additions=[];
  for(const planned of [true,false]){
@@ -113,7 +136,7 @@ export function areaRequests(spec,ids,week){
   requests.push({updateCells:{range:range(sheetId,24,25,base,base+1),rows:[{values:[{note:'Informe as HH disponíveis da equipe na semana. O valor depende da escala e das ausências; não é estimado automaticamente.'}]}],fields:'note'}});
   for(const r of [21,23,27])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'PERCENT',pattern:'0.0%'}});
  }
- return [...additions,...requests,...areaStyleRequests(ids.planned,true,spec.names.length,ROWS),...areaStyleRequests(ids.corrective,false,spec.names.length,ROWS)];
+ return [...additions,...requests,...areaStyleRequests(ids.planned,true,spec.names.length,ROWS),...areaStyleRequests(ids.corrective,false,spec.names.length,ROWS),...weeklyHeaderRequests(ids.planned,week)];
 }
 export async function provisionArea({name,technicians,week,actor},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
  if(!actor)throw Error('Administrador não identificado.');
