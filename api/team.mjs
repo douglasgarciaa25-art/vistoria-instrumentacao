@@ -76,7 +76,7 @@ export default async function handler(req,res){
   try{
    if(!Array.isArray(imports)||imports.length>500||!Array.isArray(operations)||operations.length>100)throw Error('Lista inválida.');
    incoming=imports.map(clean);
-   ops=operations.map(o=>{if(!o||!['add','delete'].includes(o.action)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o.id||''))throw Error('Operação inválida.');return {...clean(o.name),id:o.id,action:o.action};});
+   ops=operations.map(o=>{if(!o||!['add','delete','rename'].includes(o.action)||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o.id||''))throw Error('Operação inválida.');const source=clean(o.name);if(o.action==='rename'){const target=clean(o.target);if(source.key===target.key)throw Error('Nome de destino igual ao atual.');return {...source,id:o.id,action:o.action,target_key:target.key,target_name:target.name};}return {...source,id:o.id,action:o.action};});
   }catch(e){return reply(400,{error:e.message});}
   const areas=await teamDb('rpc/vistoria_sync_areas',{method:'POST',body:JSON.stringify({p_actor:identity.subject,p_imports:incoming,p_operations:ops})});
   return reply(200,{areas});
