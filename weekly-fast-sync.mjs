@@ -15,15 +15,15 @@ export async function nativeManager(tools,spreadsheet_id,name,values,total){
 import {weeklyGoogleRequest,weeklyGoogleCanEdit} from './team-drive.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
-import {registeredAreaSpecs,registeredWriteIds,registeredGroup,areaTabName,validAreaUnit} from './weekly-area-registry.mjs';
+import {registeredAreaSpecs,registeredWriteIds,registeredGroup,areaTabName,validAreaUnit,fixedAreaIdentity,fixedAreaTabNames} from './weekly-area-registry.mjs';
 import './weekly-v2-core.js';
 const C=globalThis.VistoriaWeeklyCore;
 function markerAhead(marker,week){const m=String(marker||'').trim().toUpperCase().match(/^SEMANA (\d{4}-\d{2}-\d{2}) \| (PRONTA|EM PREPARAÇÃO)$/);return !!m&&C.validDate(m[1])&&C.monday(m[1])===m[1]&&m[1]>week;}
 const SOURCE='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
-const TABS=new Set(['Programadas Instrumentação BV','Corretivas Instrumentação BV','Programadas Instrumentação DW','Corretivas Instrumentação DW']);
+const TABS=new Set(fixedAreaTabNames());
 function exact(id){if(id!==SOURCE)throw Error('Fonte não autorizada');}
 const AREA_TAB=/^(Programadas|Corretivas) (?:Instrumentação|Área) ([A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 _-]{0,39})$/;
-export function discoverAreaTabs(sheets){const pairs=new Map();for(const {properties:p} of sheets||[]){const m=AREA_TAB.exec(p?.title||'');if(!m||p.hidden||!p.gridProperties)continue;const unit=m[2],planned=m[1]==='Programadas',pair=pairs.get(unit)||{};pair[planned?'planned':'corrective']=p;pairs.set(unit,pair);}return [...pairs].filter(([,p])=>p.planned&&p.corrective).flatMap(([unit,p])=>[true,false].map(planned=>{const t=p[planned?'planned':'corrective'];return [t.title,t.sheetId,t.gridProperties.rowCount,weeklyCol(t.gridProperties.columnCount-1),unit,planned];}));}
+export function discoverAreaTabs(sheets){const pairs=new Map();for(const {properties:p} of sheets||[]){const m=AREA_TAB.exec(p?.title||''),fixed=fixedAreaIdentity(p);if((!m&&!fixed)||p.hidden||!p.gridProperties)continue;const unit=fixed?.unit||m[2],planned=fixed?fixed.planned:m[1]==='Programadas',pair=pairs.get(unit)||{};pair[planned?'planned':'corrective']=p;pairs.set(unit,pair);}return [...pairs].filter(([,p])=>p.planned&&p.corrective).flatMap(([unit,p])=>[true,false].map(planned=>{const t=p[planned?'planned':'corrective'];return [t.title,t.sheetId,t.gridProperties.rowCount,weeklyCol(t.gridProperties.columnCount-1),unit,planned];}));}
 function a1(name,range){if(!(TABS.has(name)||AREA_TAB.test(name))||!/^[A-Z]+[0-9]+:[A-Z]+[0-9]+$/.test(range))throw Error('Intervalo fora do escopo');return "'"+name+"'!"+range;}
 export function googleAdapter(request=weeklyGoogleRequest){
  return {
@@ -37,7 +37,7 @@ export function googleAdapter(request=weeklyGoogleRequest){
 export async function refreshInstrumentation(tools,db){
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',project_id='qwfsvyqyxpraulmwkfdb';
  const m=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
- const specs=[['Programadas Instrumentação BV',0,2003,'AH','BV',true],['Corretivas Instrumentação BV',2093958954,1000,'AC','BV',false],['Programadas Instrumentação DW',1184093932,2003,'AH','DW',true],['Corretivas Instrumentação DW',839412743,1000,'AC','DW',false]];
+ const fixedSpecs=registeredAreaSpecs(m.sheets);const specs=[['BV',true,2003,'AH'],['BV',false,1000,'AC'],['DW',true,2003,'AH'],['DW',false,1000,'AC']].map(([unit,planned,rows,col])=>{const entry=fixedSpecs[unit]?.[String(planned)];if(!entry)throw Error('Aba original não confirmada: '+unit);return [entry[1],entry[0],rows,col,unit,planned];});
  const str=v=>String(v??'').trim(),num=v=>{const s=str(v).replace(',','.');return s&&Number.isFinite(Number(s))?Number(s):null},minutes=v=>{const a=str(v).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return a?Number(a[1])*60+Number(a[2])+Number(a[3]||0)/60:null;},area=t=>{const a=str(t).toUpperCase().split(/[-_]/).filter(Boolean);return /^FL\d+$/.test(a[0])?(a[1]||'Sem área'):a[0]||'Sem área'};
  const weekTransitions={};
  const registered=registeredAreaSpecs(m.sheets);
@@ -198,7 +198,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   const resetStatus=resetting&&j.planned&&g.techs.every((_,i)=>{const k=firstCol+i*3;return k===ix||(isBlank(c[k])&&isBlank(c[k+1]));});
   if(resetStatus&&val(c[5])==='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='NÃO'))throw Error('Status NÃO não permitido');write(5,['NÃO']);}
   if(j.planned&&j.executed&&val(c[5])!=='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='SIM'))throw Error('Status SIM não permitido');write(5,['SIM']);}
-  if(requests.length){if(p.week_transitions){const liveMarker=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:areaTabName(j.unit,true),range:'A1:A1'})).result?.values?.[0]?.[0];if(markerAhead(liveMarker,j.week))throw Error('Nova semana em preparação. Nenhum horário foi alterado.');}await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
+  if(requests.length){if(p.week_transitions){const liveMarker=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:specs[j.unit]?.true?.[1],range:'A1:A1'})).result?.values?.[0]?.[0];if(markerAhead(liveMarker,j.week))throw Error('Nova semana em preparação. Nenhum horário foi alterado.');}await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
   const verified=await cells(name,row,last);
   if((resetting?(!isBlank(verified[ix])||!isBlank(verified[ix+1])):(C.directTime(val(verified[ix]))!==a||C.directTime(val(verified[ix+1]))!==b))||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
   // A successful write is not sufficient: confirm calculated HH as well.
@@ -279,7 +279,7 @@ export async function moveWeeklyOrderDay({unit,planned,rowKey,day,week,signature
   if(!prop||g.name!==name)throw Error('Aba original indisponível.');
   const all=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A2:'+weeklyCol(prop.gridProperties.columnCount-1)+prop.gridProperties.rowCount})).result.values;
   if(!Array.isArray(all)||all[0]?.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|'+(planned?'HH Estimado':'HH'))throw Error('Cabeçalho da planilha alterado.');
-  if(delayedWeek){const previous=await previousBoundGroups(db,unit,week);if(planned)verifyDelayedProgram(all,unit,signature,previous);else{const pn=areaTabName(unit,true),pp=meta.sheets.find(x=>x.properties.title===pn)?.properties;if(!pp)throw Error('Programação indisponível');const rows=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:pn,range:'A2:'+weeklyCol(pp.gridProperties.columnCount-1)+pp.gridProperties.rowCount})).result.values;verifyDelayedProgram(rows,unit,signature,previous);}}
+  if(delayedWeek){const previous=await previousBoundGroups(db,unit,week);if(planned)verifyDelayedProgram(all,unit,signature,previous);else{const pn=ids[unit]?.true?.[1],pp=meta.sheets.find(x=>x.properties.title===pn)?.properties;if(!pp)throw Error('Programação indisponível');const rows=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:pn,range:'A2:'+weeklyCol(pp.gridProperties.columnCount-1)+pp.gridProperties.rowCount})).result.values;verifyDelayedProgram(rows,unit,signature,previous);}}
    const layout=weeklyLayout(all[0],planned),last=weeklyCol(layout.total);
   if(JSON.stringify(layout.techs)!==JSON.stringify(g.techs))throw Error('Equipe alterada.');
   const matches=all.slice(1).map((r,i)=>({r,row:i+3})).filter(x=>key(x.r)===rowKey);
