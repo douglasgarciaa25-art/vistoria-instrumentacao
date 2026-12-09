@@ -141,17 +141,31 @@ function vistoriaReplaceHistoryMarkup(host,markup){
 }
 function vistoriaAreaName(value){return String(value||'').normalize('NFC').trim().replace(/\s+/g,' ').slice(0,80);}
 function vistoriaAreaKey(value){return vistoriaAreaName(value).toLocaleLowerCase('pt-BR');}
+// Shared rename aliases preserve report IDs, evidence and unsynchronized edits.
+const VISTORIA_AREA_ALIAS_KEY='vistoria-shared-area-aliases-v1';
+let vistoriaAliasRaw=null,vistoriaAliasMap=new Map();
+function vistoriaCanonicalAreaName(value){
+ const initial=vistoriaAreaName(value);if(!initial)return '';
+ let raw='[]';try{raw=localStorage.getItem(VISTORIA_AREA_ALIAS_KEY)||'[]';}catch{}
+ if(raw!==vistoriaAliasRaw){
+  vistoriaAliasRaw=raw;vistoriaAliasMap=new Map();
+  try{for(const pair of JSON.parse(raw)){if(Array.isArray(pair)&&pair.length===2&&typeof pair[0]==='string'&&typeof pair[1]==='string'&&vistoriaAreaKey(pair[1]))vistoriaAliasMap.set(pair[0],pair[1]);}}catch{}
+ }
+ let name=initial;const seen=new Set();
+ while(vistoriaAliasMap.has(vistoriaAreaKey(name))){const key=vistoriaAreaKey(name);if(seen.has(key)||seen.size>=100)return initial;seen.add(key);name=vistoriaAliasMap.get(key);}
+ return name;
+}
 function vistoriaReportArea(doc){
- const explicit=vistoriaAreaName(doc?.meta?.reportArea);
+ const explicit=vistoriaCanonicalAreaName(doc?.meta?.reportArea);
  if(explicit)return explicit;
- const names=[...new Map((doc?.records||[]).map(p=>[vistoriaAreaKey(p.area),vistoriaAreaName(p.area)]).filter(([k])=>k)).values()];
+ const names=[...new Map((doc?.records||[]).map(p=>{const name=vistoriaCanonicalAreaName(p.area);return [vistoriaAreaKey(name),name];}).filter(([k])=>k)).values()];
  return names.length===1?names[0]:'';
 }
 function vistoriaAreaCatalog(rows=historyItems,custom){
  let saved=custom;
  if(!saved){try{saved=JSON.parse(localStorage.getItem(VISTORIA_AREA_KEY)||'[]')}catch{saved=[]}}
  const names=[...(Array.isArray(saved)?saved:[]),...rows.flatMap(r=>[vistoriaReportArea(r.document),])];
- const unique=new Map();for(const value of names){const name=vistoriaAreaName(value),key=vistoriaAreaKey(name);if(key&&!unique.has(key))unique.set(key,name);}
+ const unique=new Map();for(const value of names){const name=vistoriaCanonicalAreaName(value),key=vistoriaAreaKey(name);if(key&&!unique.has(key))unique.set(key,name);}
  return [...unique.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'));
 }
 function vistoriaAreaCompletion(rows,key){
@@ -287,6 +301,12 @@ async function vistoriaEditFolder(action,area,tag){
   if(!moving&&tag&&historyItems.some(r=>vistoriaAreaKey(vistoriaReportArea(r.document))===area&&r.document.records.some(p=>{const k=vistoriaTechnicalTag(p.tag);return k&&k!==tag&&vistoriaAreaKey(vistoriaFolderName(area,k,[r]))===destination})))throw Error('Já existe uma pasta de equipamento com esse nome.');
   if(moving&&destination===area)return;
   if(!confirm((moving?'Mover a pasta e suas vistorias para ':'Renomear a pasta para ')+name+'? '+rows.length+' vistoria(s) serão atualizadas, inclusive as finalizadas. Fotos, IDs e TAGs técnicos serão preservados.'))return;
+  if(!moving&&!tag&&destination!==area){
+   // A rename is one shared catalog operation, not an edit of every report.
+   // Leave existing reports untouched, including ones absent on this device.
+   vistoriaQueueAreaChange('rename',currentName||area,name);
+   notify('Renomeação enviada para sincronização com a equipe.');return;
+  }
   const tx=db.transaction(['reports','draft'],'readwrite'),done=transactionDone(tx),store=tx.objectStore('reports'),draft=tx.objectStore('draft');
   const latestRows=await requestResult(store.getAll()),active=await requestResult(draft.get('current'));
   const changes=[];
@@ -316,10 +336,10 @@ function vistoriaRefreshAreaOptions(){
 }
 const VISTORIA_AREA_PENDING_KEY='vistoria-shared-area-operations-v1';
 function vistoriaReadAreaArray(key){try{const rows=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(rows)?rows:[];}catch{return [];}}
-function vistoriaQueueAreaChange(action,value){
+function vistoriaQueueAreaChange(action,value,target){
  const name=vistoriaAreaName(value);if(!name)return;
  const pending=vistoriaReadAreaArray(VISTORIA_AREA_PENDING_KEY);
- pending.push({id:crypto.randomUUID(),action,name});
+ pending.push({id:crypto.randomUUID(),action,name,...(action==='rename'?{target:vistoriaAreaName(target)}:{})});
  localStorage.setItem(VISTORIA_AREA_PENDING_KEY,JSON.stringify(pending));
  document.dispatchEvent(new CustomEvent('vistoria-areas-dirty'));
 }
@@ -328,17 +348,22 @@ function vistoriaApplySharedAreas(remote,sent){
  if(!Array.isArray(remote))throw Error('Catálogo compartilhado inválido.');
  const done=new Set(sent.operations.map(o=>o.id)),pending=vistoriaReadAreaArray(VISTORIA_AREA_PENDING_KEY).filter(o=>!done.has(o.id));
  const known=new Set(sent.imports.map(vistoriaAreaKey)),merged=new Map();
+ const remoteByKey=new Map(remote.map(row=>[vistoriaAreaKey(row.name),row]));
+ const aliases=[];
+ for(const row of remote){const from=vistoriaAreaKey(row.name),target=remoteByKey.get(row.renamed_to);if(row.deleted&&from&&target&&from!==vistoriaAreaKey(target.name))aliases.push([from,vistoriaAreaName(target.name)]);}
+ const aliasJson=JSON.stringify(aliases.sort((a,b)=>a[0].localeCompare(b[0]))),aliasChanged=localStorage.getItem(VISTORIA_AREA_ALIAS_KEY)!==aliasJson;
+ localStorage.setItem(VISTORIA_AREA_ALIAS_KEY,aliasJson);
  for(const row of remote)if(!row.deleted&&vistoriaAreaKey(row.name))merged.set(vistoriaAreaKey(row.name),vistoriaAreaName(row.name));
  // Preserve local changes made while the request was in flight.
- for(const name of vistoriaReadAreaArray(VISTORIA_AREA_KEY))if(!known.has(vistoriaAreaKey(name)))merged.set(vistoriaAreaKey(name),vistoriaAreaName(name));
- for(const op of pending){const key=vistoriaAreaKey(op.name);if(op.action==='delete')merged.delete(key);else if(key)merged.set(key,op.name);}
+ for(const name of vistoriaReadAreaArray(VISTORIA_AREA_KEY))if(!known.has(vistoriaAreaKey(name))){const canonical=vistoriaCanonicalAreaName(name);if(canonical)merged.set(vistoriaAreaKey(canonical),canonical);}
+ for(const op of pending){const key=vistoriaAreaKey(op.name);if(op.action==='delete')merged.delete(key);else if(op.action==='add'&&key){const canonical=vistoriaCanonicalAreaName(op.name);if(canonical)merged.set(vistoriaAreaKey(canonical),canonical);}}
  const names=[...merged.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'));
  localStorage.setItem(VISTORIA_AREA_PENDING_KEY,JSON.stringify(pending));
  const next=JSON.stringify(names);
- if(localStorage.getItem(VISTORIA_AREA_KEY)!==next){localStorage.setItem(VISTORIA_AREA_KEY,next);vistoriaRefreshAreaOptions();if(historyReady){renderHistory();refreshVistoriaCloudStatuses();}}
+ if(aliasChanged||localStorage.getItem(VISTORIA_AREA_KEY)!==next){localStorage.setItem(VISTORIA_AREA_KEY,next);vistoriaRefreshAreaOptions();if(historyReady){renderHistory();refreshVistoriaCloudStatuses();}}
 }
 function vistoriaRememberArea(value){
- const name=vistoriaAreaName(value);if(!name)throw Error('Informe o nome da área.');
+ const name=vistoriaCanonicalAreaName(value);if(!name)throw Error('Informe o nome da área.');
  const match=vistoriaAreaCatalog().find(a=>vistoriaAreaKey(a)===vistoriaAreaKey(name));
  let saved;try{saved=JSON.parse(localStorage.getItem(VISTORIA_AREA_KEY)||'[]')}catch{saved=[]}
  if(!Array.isArray(saved))saved=[];
