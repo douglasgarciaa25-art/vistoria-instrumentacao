@@ -6,7 +6,9 @@ import {readPrivateReport} from './team-drive.mjs';
 import {config,sendNotification,admDateTime,admInHours,admWorkday} from './vistoria-push-server.mjs';
 import './weekly-v2-core.js';
 const C=globalThis.VistoriaWeeklyCore;
+import {validAreaUnit,registeredGroup} from './weekly-area-registry.mjs';
 const UNITS=['BV','DW'], enc=encodeURIComponent;
+const activeUnits=groups=>[...new Set([...UNITS,...(groups||[]).filter(g=>!g.read_only&&registeredGroup(groups,g.unit)).map(g=>g.unit)])];
 const norm=x=>String(x??'').trim().normalize('NFC').toLocaleLowerCase('pt-BR');
 const closed=p=>['Corrigido','Sem pendência'].includes(p?.status);
 const validId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x);
@@ -110,7 +112,7 @@ async function activeNotice(db,event){
  return state?.length===1&&Number(state[0].revision)===event.currentRevision;
 }
 export function weeklyReadyRecipient(member,event){
- if(member?.status!=='approved'||!member.google_subject||!UNITS.includes(event?.unit))return false;
+ if(member?.status!=='approved'||!member.google_subject||!validAreaUnit(event?.unit))return false;
  if(member.role==='admin')return true;
  if(member.professional_profile){try{return inProfileScope(member.professional_profile,event.unit);}catch{return false;}}
  return event.payload?.legacy_roster===true;
@@ -219,18 +221,18 @@ export async function drainLeaderNotices({db=teamDb,read=readPrivateReport,send=
  const {configs,approved}=await configsAndMembers(db);
  let professionalMembers=[];try{professionalMembers=await loadProfessionalMembers(db);}catch{}
  const configured=new Set(professionalMembers.map(m=>m.google_subject));
- const active=UNITS.map(unit=>({unit,cfg:effectiveLeader(configs,unit)})).filter(({cfg})=>cfg&&approved.has(cfg.leader_subject)&&!configured.has(cfg.leader_subject)&&(cfg.daily_enabled||cfg.critical_enabled));
- for(const unit of UNITS)for(const m of professionalMembers)if(eligibleProfile(m,'daily',unit))active.push({unit,cfg:{leader_subject:m.google_subject,daily_enabled:true,professional_profile:true}});
- if(!active.length&&!professionalMembers.some(m=>m.professional_profile?.notices?.critical===true))return {created:0,sent:0,noLeader:true};
  const day=admDateTime(now).date,week=C.monday(day);
  let snapshot=null,groups=[],bindings=[],orders=new Map();
  try{
   const ref=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload,original_updated_at&limit=1'))?.[0];
   if(ref?.original_payload?.source_id==='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'&&Number.isFinite(Date.parse(ref.original_updated_at))&&+now-Date.parse(ref.original_updated_at)>=-60000&&+now-Date.parse(ref.original_updated_at)<=90*60000){
    snapshot=ref;groups=Array.isArray(ref.original_payload.groups)?ref.original_payload.groups:[];bindings=await db('vistoria_weekly_direct_binding?select=unit,week,signature');
-   for(const g of groups.filter(g=>UNITS.includes(g.unit)&&bindings.some(b=>b.unit===g.unit&&b.week===week&&b.signature===C.directSignature(groups,g.unit))))for(const x of g.items||[]){const key=osKey(x.os);if(key){if(!orders.has(key))orders.set(key,new Set());orders.get(key).add(g.unit);}}
+   for(const g of groups.filter(g=>activeUnits(groups).includes(g.unit)&&bindings.some(b=>b.unit===g.unit&&b.week===week&&b.signature===C.directSignature(groups,g.unit))))for(const x of g.items||[]){const key=osKey(x.os);if(key){if(!orders.has(key))orders.set(key,new Set());orders.get(key).add(g.unit);}}
   }
  }catch{snapshot=null;groups=[];bindings=[];orders=new Map();}
+ const units=activeUnits(groups),active=units.map(unit=>({unit,cfg:effectiveLeader(configs,unit)})).filter(({cfg})=>cfg&&approved.has(cfg.leader_subject)&&!configured.has(cfg.leader_subject)&&(cfg.daily_enabled||cfg.critical_enabled));
+ for(const unit of units)for(const m of professionalMembers)if(eligibleProfile(m,'daily',unit))active.push({unit,cfg:{leader_subject:m.google_subject,daily_enabled:true,professional_profile:true}});
+ if(!active.length&&!professionalMembers.some(m=>m.professional_profile?.notices?.critical===true))return {created:0,sent:0,noLeader:true};
  const index=await rowsAll(db,'vistoria_report_index?deleted_at=is.null&purged_at=is.null&select=report_id,drive_file_id,revision&order=report_id.asc');
  let complete=true;const documents=[];
  for(let i=0;i<index.length;i+=5){
@@ -279,7 +281,7 @@ export async function drainPendingLaunchNotices({db=teamDb,send=sendNotification
  if(p?.source_id!=='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk'||!Array.isArray(p.groups)||!Number.isFinite(age)||age< -60000||age>15*60000)return {created:0,sent:0,stale:true};
  const bindings=await db('vistoria_weekly_direct_binding?select=unit,week,signature'),members=await rowsAll(db,'vistoria_members?status=eq.approved&select=google_subject,status,role,technician_name,professional_profile&order=google_subject.asc');
  let created=0,sent=0;
- for(const unit of UNITS){
+ for(const unit of activeUnits(p.groups)){
   if(Date.now()>=deadline)break;
   const group=p.groups.find(g=>g.unit===unit&&g.planned&&!g.read_only);
   const transition=p.week_transitions?.[unit];
