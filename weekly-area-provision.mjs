@@ -28,7 +28,8 @@ export function areaRequests(spec,ids,week){
   additions.push({addSheet:{properties:{sheetId,title:name,gridProperties:{rowCount:ROWS,columnCount:width,frozenRowCount:2,frozenColumnCount:first}}}});
   const headers=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação',planned?'HH Estimado':'HH',...(planned?['Executada']:[]),...spec.names.flatMap(n=>[n,'','']),'Total',...(planned?[...spec.names,'Dias',...spec.names,'Dias']:[])];
   const head=Array.from({length:width},()=>({}));head[0]=text(planned?'SEMANA '+week+' | PRONTA':'Atividades corretivas');if(planned)head[base]=text('Utilização Padrão');
-  requests.push({updateCells:{range:range(sheetId,0,2,0,width),rows:[{values:head},{values:headers.map(v=>v?text(v):{})}],fields:'userEnteredValue'}});
+  const headerCells=headers.map(v=>v?text(v):{});if(planned)for(let i=0;i<n;i++){const link=formula('='+col(first+3*i)+'2');headerCells[base+i]=link;headerCells[base+n+1+i]=link;}
+  requests.push({updateCells:{range:range(sheetId,0,2,0,width),rows:[{values:head},{values:headerCells}],fields:'userEnteredValue'}});
   for(let i=0;i<n;i++)requests.push({mergeCells:{range:range(sheetId,1,2,first+3*i,first+3*i+3),mergeType:'MERGE_ALL'}});
   const rows=Array.from({length:ROWS-2},(_,i)=>{const r=i+3,values=Array.from({length:3*n+1},()=>({}));for(let k=0;k<n;k++){const j=first+3*k,a=col(j)+r,b=col(j+1)+r;values[3*k+2]=formula('=IF(COUNT('+a+':'+b+')<2;0;MOD('+b+'-'+a+';1))');}values[3*n]=formula('=SUM('+Array.from({length:n},(_,k)=>col(first+3*k+2)+r).join(';')+')');return {values};});
   requests.push({updateCells:{range:range(sheetId,2,ROWS,first,total+1),rows,fields:'userEnteredValue'}});
@@ -46,7 +47,7 @@ export function areaRequests(spec,ids,week){
   for(let d=0;d<5;d++){const r=d+3;cells[d][n]=text(DAYS[d]);for(let k=0;k<n;k++)cells[d][k]=daySum(k,col(base+n)+r);}
   for(let d=0;d<2;d++){const r=d+3;cells[d][2*n+1]=text(DAYS[d+5]);for(let k=0;k<n;k++)cells[d][n+1+k]=daySum(k,col(base+2*n+1)+r);}
   const sumCol=(prefix,c)=>'SUM('+prefix+c+'3:'+c+ROWS+')';
-  const vals=[formula('='+sumCol('','E')+'/24'),formula('=COUNTA(A3:A'+ROWS+')'),formula('=COUNTIF(F3:F'+ROWS+';"SIM")'),formula('='+sumCol('',pTotal)),formula('=COUNTA('+cr+'!A3:A'+ROWS+')'),formula('='+sumCol(cr+'!',cTotal)),formula('=IFERROR('+col(base)+'13/'+col(base)+'11;"")'),formula('=IFERROR(('+col(base)+'15+'+col(base)+'19)/'+col(base)+'25;"")'), {},formula('=IFERROR('+col(base)+'15/'+col(base)+'9;"")')];
+  const vals=[formula('='+sumCol('','E')),formula('=COUNTA(A3:A'+ROWS+')'),formula('=COUNTIF(F3:F'+ROWS+';"SIM")'),formula('='+sumCol('',pTotal)),formula('=COUNTA('+cr+'!A3:A'+ROWS+')'),formula('='+sumCol(cr+'!',cTotal)),formula('=IFERROR('+col(base)+'13/'+col(base)+'11;"")'),formula('=IFERROR('+col(base)+'9/'+col(base)+'25;"")'), {},formula('=IFERROR('+col(base)+'15*24/'+col(base)+'9;"")')];
   // Cross-sheet range qualifier must occur once, at the start of the range.
   vals[5]=formula('=SUM('+cr+'!'+cTotal+'3:'+cTotal+ROWS+')');
   for(let i=0;i<METRICS.length;i++){cells[5+i*2][0]=text(METRICS[i]);cells[6+i*2][0]=vals[i];}
@@ -55,7 +56,9 @@ export function areaRequests(spec,ids,week){
   requests.push({mergeCells:{range:range(sheetId,28,35,base,width),mergeType:'MERGE_ALL'}});
   fmt(range(sheetId,28,35,base,width),{wrapStrategy:'WRAP',verticalAlignment:'TOP'});
   fmt(range(sheetId,2,7,base,width),{numberFormat:{type:'TIME',pattern:'[h]:mm'}});
-  for(const r of [9,15,19,25])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'TIME',pattern:'[h]:mm'}});
+  for(const r of [15,19])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'TIME',pattern:'[h]:mm'}});
+  for(const r of [9,25])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'NUMBER',pattern:'#,##0.00'}});
+  requests.push({updateCells:{start:{sheetId,rowIndex:24,columnIndex:base},rows:[{values:[{note:'Informe as HH disponíveis da equipe na semana. O valor depende da escala e das ausências; não é estimado automaticamente.'}]}],fields:'note'}});
   for(const r of [21,23,27])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'PERCENT',pattern:'0.0%'}});
  }
  return [...additions,...requests];
