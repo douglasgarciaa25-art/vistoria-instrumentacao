@@ -21,6 +21,58 @@ export function areaSpec(name,technicians){
 const text=v=>({userEnteredValue:{stringValue:v}}),formula=v=>({userEnteredValue:{formulaValue:v}});
 const range=(sheetId,startRowIndex,endRowIndex,startColumnIndex,endColumnIndex)=>({sheetId,startRowIndex,endRowIndex,startColumnIndex,endColumnIndex});
 const quote=s=>"'"+s.replace(/'/g,"''")+"'";
+
+// Visual template adapted from the original DW worksheet; no cell contents are changed.
+export function areaStyleRequests(sheetId,planned,n,rows){
+ if(!Number.isInteger(sheetId)||!Number.isInteger(n)||n<1||n>40||rows<35)throw Error('Estrutura de área inválida');
+ const first=planned?6:5,total=first+3*n,base=total+1,width=planned?base+2*n+2:base,req=[];
+ const rgb=(red,green,blue)=>({red,green,blue});
+ const white=rgb(1,1,1),ink=rgb(.12,.16,.22),blue=rgb(0,.439,.753),gray=rgb(.816,.808,.808),light=rgb(.839,.863,.894),green=rgb(.776,.937,.808);
+ const edge={style:'SOLID',color:rgb(.72,.75,.79)},strong={style:'SOLID',color:rgb(.47,.51,.56)};
+ const fmt=(r,f)=>req.push({repeatCell:{range:r,cell:{userEnteredFormat:f},fields:Object.keys(f).map(k=>'userEnteredFormat.'+k).join(',')}});
+ const font=(size=11,bold=false,color=ink)=>({fontFamily:'Calibri',fontSize:size,bold,foregroundColor:color});
+ const align={horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE',wrapStrategy:'WRAP'};
+ const border=(r,b=edge,inner=true)=>req.push({updateBorders:{range:r,top:b,bottom:b,left:b,right:b,...(inner?{innerHorizontal:b,innerVertical:b}:{})}});
+ const merge=(r)=>req.push({mergeCells:{range:r,mergeType:'MERGE_ALL'}});
+ const size=(dimension,startIndex,endIndex,pixelSize)=>req.push({updateDimensionProperties:{range:{sheetId,dimension,startIndex,endIndex},properties:{pixelSize},fields:'pixelSize'}});
+ const cond=(ranges,condition,format)=>req.push({addConditionalFormatRule:{index:0,rule:{ranges,booleanRule:{condition,format}}}});
+ const gradient=(ranges,zero,mid)=>req.push({addConditionalFormatRule:{index:0,rule:{ranges,gradientRule:{minpoint:{type:'NUMBER',value:'0',color:zero},midpoint:{type:'NUMBER',value:String(4/24),color:mid},maxpoint:{type:'NUMBER',value:String(8/24),color:rgb(.341,.733,.541)}}}}});
+ const duration={type:'TIME',pattern:'[h]:mm'},time={type:'TIME',pattern:'hh:mm'};
+ req.push({updateSheetProperties:{properties:{sheetId,gridProperties:{hideGridlines:true}},fields:'gridProperties.hideGridlines'}});
+ fmt(range(sheetId,0,1,0,width),{...align,backgroundColor:light,textFormat:font(11,true)});
+ fmt(range(sheetId,1,2,0,width),{...align,backgroundColor:blue,textFormat:font(11,true,white)});
+ fmt(range(sheetId,2,rows,0,base),{...align,textFormat:font()});
+ fmt(range(sheetId,2,rows,1,2),{horizontalAlignment:'LEFT'});
+ border(range(sheetId,0,2,0,base));border(range(sheetId,2,rows,0,base));
+ size('COLUMNS',0,1,132);size('COLUMNS',1,2,330);size('COLUMNS',2,3,115);size('COLUMNS',3,4,180);size('COLUMNS',4,first,105);
+ size('COLUMNS',first,total,88);size('COLUMNS',total,total+1,100);size('ROWS',0,1,64);size('ROWS',1,2,32);
+ for(let i=0;i<n;i++){const j=first+3*i;fmt(range(sheetId,2,rows,j,j+2),{...align,textFormat:font(11,true),numberFormat:time});fmt(range(sheetId,2,rows,j+2,j+3),{...align,backgroundColor:gray,textFormat:font(11,true),numberFormat:duration});}
+ fmt(range(sheetId,2,rows,total,total+1),{...align,backgroundColor:green,textFormat:font(11,true,rgb(0,.38,0)),numberFormat:duration});
+ gradient([range(sheetId,2,rows,total,total+1)],white,rgb(.671,.867,.773));
+ if(!planned)return req;
+ const end=base+n+1,weekend=base+n+1;
+ cond([range(sheetId,0,1,0,1)],{type:'TEXT_CONTAINS',values:[{userEnteredValue:'| PRONTA'}]},{backgroundColor:rgb(.82,.937,.859),textFormat:{bold:true,foregroundColor:rgb(.078,.337,.176)}});
+ cond([range(sheetId,0,1,0,1)],{type:'TEXT_CONTAINS',values:[{userEnteredValue:'| EM PREPARAÇÃO'}]},{backgroundColor:rgb(1,.918,.749),textFormat:{bold:true,foregroundColor:rgb(.478,.259,.039)}});
+ const statusRange=[range(sheetId,2,rows,5,6)];
+ cond(statusRange,{type:'TEXT_EQ',values:[{userEnteredValue:'SIM'}]},{backgroundColor:green,textFormat:{bold:true,foregroundColor:rgb(0,.38,0)}});
+ cond(statusRange,{type:'TEXT_EQ',values:[{userEnteredValue:'NÃO'}]},{backgroundColor:rgb(1,.83,.83),textFormat:{bold:true,foregroundColor:rgb(.55,.1,.1)}});
+ size('COLUMNS',base,width,118);
+ merge(range(sheetId,0,1,base,width));fmt(range(sheetId,0,1,base,width),{...align,backgroundColor:light,textFormat:font(13,true)});border(range(sheetId,0,1,base,width),strong,false);
+ border(range(sheetId,1,7,base,end));border(range(sheetId,1,4,weekend,width));
+ fmt(range(sheetId,2,7,base,base+n),{...align,textFormat:font(11,true),numberFormat:duration});
+ fmt(range(sheetId,2,4,weekend,weekend+n),{...align,textFormat:font(11,true),numberFormat:duration});
+ for(const r of [range(sheetId,2,7,base+n,end),range(sheetId,2,4,width-1,width)])fmt(r,{...align,backgroundColor:gray,textFormat:font(11,true)});
+ gradient([range(sheetId,2,7,base,base+n),range(sheetId,2,4,weekend,weekend+n)],rgb(.902,.486,.451),white);
+ for(let row=8;row<=28;row++){
+  const r=range(sheetId,row-1,row,base,end);merge(r);
+  const label=row%2===0,numberFormat=[9,25].includes(row)?{type:'NUMBER',pattern:'#,##0.00'}:[15,19].includes(row)?duration:[21,23,27].includes(row)?{type:'PERCENT',pattern:'0.00%'}:{type:'NUMBER',pattern:'0'};
+  fmt(r,{...align,backgroundColor:label?gray:white,textFormat:font(label?11:14,true),...(label?{}:{numberFormat})});border(r,strong,false);
+ }
+ size('ROWS',7,28,n===1?36:27);
+ const justification=range(sheetId,28,35,base,width);fmt(justification,{backgroundColor:white,horizontalAlignment:'LEFT',verticalAlignment:'TOP',wrapStrategy:'WRAP',textFormat:font()});border(justification,strong,false);
+ return req;
+}
+
 export function areaRequests(spec,ids,week){
  const requests=[],additions=[];
  for(const planned of [true,false]){
@@ -61,7 +113,7 @@ export function areaRequests(spec,ids,week){
   requests.push({updateCells:{range:range(sheetId,24,25,base,base+1),rows:[{values:[{note:'Informe as HH disponíveis da equipe na semana. O valor depende da escala e das ausências; não é estimado automaticamente.'}]}],fields:'note'}});
   for(const r of [21,23,27])fmt(range(sheetId,r-1,r,base,base+1),{numberFormat:{type:'PERCENT',pattern:'0.0%'}});
  }
- return [...additions,...requests];
+ return [...additions,...requests,...areaStyleRequests(ids.planned,true,spec.names.length,ROWS),...areaStyleRequests(ids.corrective,false,spec.names.length,ROWS)];
 }
 export async function provisionArea({name,technicians,week,actor},{db=teamDb,request=weeklyGoogleRequest,canEdit=weeklyGoogleCanEdit,refresh=refreshInstrumentation,now=()=>new Date(),leaseId=randomUUID}={}){
  if(!actor)throw Error('Administrador não identificado.');
