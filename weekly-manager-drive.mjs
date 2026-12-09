@@ -23,7 +23,7 @@ export async function createArchivePdf(archives,week){
  }
  const pages=doc.getPages();pages.forEach((p,i)=>p.drawText('Página '+(i+1)+' / '+pages.length,{x:W-M-95,y:20,size:9,font,color:muted}));return Buffer.from(await doc.save());
 }
-export function archiveAssets(rows){const out=[{key:'json',name:'Programação completa.json',mimeType:'application/json',rows}];for(const unit of ['BV','DW']){const subset=rows.filter(r=>r.unit===unit);if(subset.length)out.push({key:unit,name:'Gerencial '+unit+'.pdf',mimeType:'application/pdf',rows:subset});}if(rows.some(r=>r.unit==='BV')&&rows.some(r=>r.unit==='DW'))out.push({key:'ALL',name:'Gerencial Consolidado.pdf',mimeType:'application/pdf',rows});return out;}
+export function archiveAssets(rows){const out=[{key:'json',name:'Programação completa.json',mimeType:'application/json',rows}];for(const unit of [...new Set(rows.map(r=>r.unit))]){const subset=rows.filter(r=>r.unit===unit);if(subset.length)out.push({key:unit,name:'Gerencial '+unit+'.pdf',mimeType:'application/pdf',rows:subset});}if(rows.some(r=>r.unit==='BV')&&rows.some(r=>r.unit==='DW'))out.push({key:'ALL',name:'Gerencial Consolidado.pdf',mimeType:'application/pdf',rows});return out;}
 export async function syncManagerDrive({db=teamDb,root=checkCentralDrive,reserve=reserveManagerDriveId,write=writeManagerDriveResource,makePdf=createArchivePdf,deadline=Date.now()+35000,now=()=>new Date()}={}){
  const lease=randomUUID(),stamp=now().toISOString(),until=new Date(Date.parse(stamp)+180000).toISOString(),lock='vistoria_weekly_manager_drive_lock?id=eq.1';
  const patch=(path,body,representation=false)=>db(path,{method:'PATCH',headers:{Prefer:representation?'return=representation':'return=minimal'},body:JSON.stringify(body)});
