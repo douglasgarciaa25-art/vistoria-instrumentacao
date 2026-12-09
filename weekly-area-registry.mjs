@@ -14,11 +14,11 @@ export function registeredAreaSpecs(sheets){
    const name=areaTabName(unit,planned),matches=props.filter(p=>p.title===name&&!p.hidden&&(!legacyArea(unit)||p.sheetId===fixed[unit][String(planned)]));
    if(matches.length===1)pair[String(planned)]=[matches[0].sheetId,name];
   }
-  if(pair.true&&pair.false&&pair.true[0]!==pair.false[0])result[unit]=pair;
+  if(legacyArea(unit)?Object.keys(pair).length>0:pair.true&&pair.false&&pair.true[0]!==pair.false[0])result[unit]=pair;
  }
  return result;
 }
-export function registeredWriteIds(sheets){return new Set(Object.values(registeredAreaSpecs(sheets)).flatMap(pair=>[pair.true[0],pair.false[0]]));}
+export function registeredWriteIds(sheets){return new Set(Object.values(registeredAreaSpecs(sheets)).flatMap(pair=>Object.values(pair).map(entry=>entry[0])));}
 export function registeredGroup(groups,unit){
  if(!validAreaUnit(unit)||!Array.isArray(groups))return false;
  const pair=groups.filter(g=>g?.unit===unit&&!g.read_only);
