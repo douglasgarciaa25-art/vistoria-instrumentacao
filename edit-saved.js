@@ -10,20 +10,21 @@
  const options=document.createElement('div');options.id='savedPointOptions';options.hidden=true;options.setAttribute('role','group');options.setAttribute('aria-label','Pontos salvos');
  const select=document.createElement('select');select.id='savedPointPicker';select.hidden=true;select.tabIndex=-1;select.setAttribute('aria-hidden','true');
  picker.append(heading,inputRow,options,hint,select);
- const entry=document.createElement('dialog');entry.id='inspectionEntryActions';entry.className='card inspection-entry';entry.setAttribute('aria-labelledby','inspectionEntryTitle');
- const title=document.createElement('h2');title.id='inspectionEntryTitle';title.textContent='Como deseja iniciar?';
- const cancel=document.createElement('button');cancel.type='button';cancel.className='secondary inspection-entry-cancel';cancel.textContent='Cancelar';
+ const entry=document.createElement('section');entry.id='inspectionEntryActions';entry.className='card inspection-entry';
  const actions=document.createElement('div');actions.className='inspection-entry-buttons';
  const create=document.createElement('button');create.type='button';create.textContent='+ Nova vistoria';
  const edit=document.createElement('button');edit.type='button';edit.className='secondary';edit.textContent='Editar existente';edit.setAttribute('aria-controls',picker.id);edit.setAttribute('aria-expanded','false');
- actions.append(create,edit);entry.append(title,actions,picker,cancel);document.body.append(entry);
- let pickerExpanded=false,chooserOpen=false;
- function closeChooser(){chooserOpen=false;pickerExpanded=false;setMenu(false,false);if(entry.open)entry.close();entry.hidden=true;}
- entry.addEventListener('close',()=>{if(!entry.open){chooserOpen=false;pickerExpanded=false;setMenu(false,false);entry.hidden=true;}});
- cancel.onclick=closeChooser;
- window.VistoriaChooseInspection=()=>{if(!historyReady||busy||historyBusy)return;chooserOpen=true;pickerExpanded=false;entry.hidden=false;refreshPicker();if(!entry.open)entry.showModal();};
- create.onclick=()=>{if(!historyReady||busy||historyBusy)return notify('Aguarde o carregamento dos formulários.');closeChooser();document.querySelector('[data-view="editor"]')?.click();$('newReport').click();};
- edit.onclick=()=>{pickerExpanded=!pickerExpanded;refreshPicker();if(pickerExpanded){setMenu(true);search.focus();}else setMenu(false);};
+ const intro=document.createElement('p');intro.className='inspection-entry-caption';intro.textContent='Como deseja iniciar?';const empty=document.createElement('p');empty.className='inspection-entry-empty';empty.textContent='Selecione uma opção acima para começar.';empty.setAttribute('role','status');
+ actions.append(create,edit);entry.append(intro,actions,picker,empty);
+ const identification=$('identification');const editor=$('view-editor');if(identification)identification.before(entry);else $('formTitle').before(entry);
+ const glyph=path=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
+ create.innerHTML=glyph('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M12 9v7m-3.5-3.5h7"/>')+'<strong>Nova vistoria</strong><small>Iniciar um registro</small>';
+ edit.innerHTML=glyph('<path d="M14 2H5v20h9M14 2v6h5l-5-6M19 8v3"/><circle cx="16" cy="16" r="3"/><path d="m18 18 3 3"/>')+'<strong>Editar existente</strong><small>Buscar TAG ou OS</small>';
+ let pickerExpanded=false,entryMode='choose';
+ function setEntryMode(mode){entryMode=mode;pickerExpanded=mode==='search';if(editor)editor.dataset.inspectionEntry=mode;setMenu(false,false);refreshPicker();}
+ window.VistoriaInspectionEntry={choose:()=>setEntryMode('choose'),show:()=>setEntryMode('form')};
+ create.onclick=()=>{if(!historyReady||busy||historyBusy)return notify('Aguarde o carregamento dos formulários.');$('newReport').click();};
+ edit.onclick=()=>{if(!historyReady||busy||historyBusy)return;setEntryMode(entryMode==='search'?'choose':'search');if(pickerExpanded){setMenu(true);search.focus();}};
  const style=document.createElement('style');style.textContent=`
  #inspectionEntryActions #savedPointSearchBox{background:#f3f4f6;border:1px solid #b7bcc5;border-radius:12px;padding:12px;margin:8px 0 14px;min-width:0;color:#374151}
  #inspectionEntryActions #savedPointSearchBox[hidden],#inspectionEntryActions #savedPointSearchBox [hidden]{display:none!important}
@@ -39,7 +40,7 @@
  #inspectionEntryActions #savedPointOptions button[aria-pressed="true"],#inspectionEntryActions #savedPointOptions button:focus-visible{background:#e5e9ef;outline:2px solid #68768a;outline-offset:-2px}
  #inspectionEntryActions #savedPointOptions small{display:block;color:#64748b;font-size:12px;font-weight:400;margin-top:3px}
  #inspectionEntryActions #savedPointOptions>p{padding:12px;margin:0;color:#64748b;font-size:13px}
- #inspectionEntryActions[hidden]{display:none!important}\n #inspectionEntryActions{padding:16px;margin:auto;min-width:0;width:min(420px,calc(100% - 28px));max-height:85dvh;overflow:auto;border:1px solid #ddd5e6;border-radius:16px;background:white;color:#242333;box-sizing:border-box}\n #inspectionEntryActions::backdrop{background:rgba(32,18,48,.48)}\n #inspectionEntryActions h2{font-size:18px;margin:0 0 14px}\n #inspectionEntryActions .inspection-entry-cancel{width:100%;min-height:44px;margin-top:12px}\n #inspectionEntryActions .inspection-entry-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}\n #inspectionEntryActions .inspection-entry-buttons button{min-width:0;min-height:44px;padding:8px;font-size:13px;margin:0;white-space:normal}\n #inspectionEntryActions #savedPointSearchBox{margin:10px 0 0}\n `;document.head.append(style);
+ #inspectionEntryActions{padding:12px;margin:10px 0;min-width:0}\n #inspectionEntryActions .inspection-entry-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}\n #inspectionEntryActions .inspection-entry-buttons button{min-width:0;min-height:44px;padding:8px;font-size:13px;margin:0;white-space:normal}\n #inspectionEntryActions #savedPointSearchBox{margin:10px 0 0}\n #view-editor[data-inspection-entry='choose']>:not(.view-heading):not(#inspectionEntryActions),#view-editor[data-inspection-entry='search']>:not(.view-heading):not(#inspectionEntryActions){display:none!important}\n #view-editor:not([data-inspection-entry='form'])>.view-heading [data-go='review'],#view-editor:not([data-inspection-entry='form'])>.view-heading p:not(.eyebrow){display:none!important}\n #inspectionEntryActions .inspection-entry-caption{font-size:13px;color:#665775;margin:0 0 10px}\n #inspectionEntryActions .inspection-entry-buttons button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:5px;min-height:108px;padding:13px;text-align:left;border-radius:12px;border:1px solid #e1d6eb;background:#f3eff8;color:#351463;box-shadow:none}\n #inspectionEntryActions .inspection-entry-buttons button:first-child,#inspectionEntryActions .inspection-entry-buttons button[aria-pressed='true']{background:#351463;color:white;border-color:#351463}\n #inspectionEntryActions .inspection-entry-buttons button:first-child:has(+button[aria-pressed='true']){background:#f3eff8;color:#351463;border-color:#e1d6eb}\n #inspectionEntryActions .inspection-entry-buttons svg{width:25px;height:25px;flex:none}\n #inspectionEntryActions .inspection-entry-buttons strong{font-size:14px;line-height:1.25}\n #inspectionEntryActions .inspection-entry-buttons small{font-size:11px;line-height:1.3;opacity:.85;font-weight:400}\n #inspectionEntryActions .inspection-entry-empty{text-align:center;color:#776787;font-size:13px;padding:30px 8px 20px;margin:0}\n #inspectionEntryActions [hidden]{display:none!important}\n `;document.head.append(style);
  let menuOpen=false,menuQuery='';
  function setMenu(open,refresh=true){
   menuOpen=open;menuQuery='';options.hidden=!open;
@@ -53,13 +54,12 @@
  const keyFor=(reportId,point,index)=>JSON.stringify([reportId,point.pointId||'',index]);
  function isWeeklyReport(context,reportId){return Boolean(context&&reportId&&context.reportId===reportId);}
  function refreshPicker(){
-  if(isWeeklyReport(weeklyVistoriaReturn,activeReportId)&&!chooserOpen){
-   picker.hidden=true;entry.hidden=true;pickerExpanded=false;edit.setAttribute('aria-expanded','false');setMenu(false,false);choices.clear();select.replaceChildren();options.replaceChildren();search.value='';return;
+  if(isWeeklyReport(weeklyVistoriaReturn,activeReportId)){
+   picker.hidden=true;entry.hidden=true;if(editor)editor.dataset.inspectionEntry='form';pickerExpanded=false;edit.setAttribute('aria-expanded','false');setMenu(false,false);choices.clear();select.replaceChildren();options.replaceChildren();search.value='';return;
   }
-  if(!chooserOpen){entry.hidden=true;return;}
   const current={id:activeReportId,document:{meta:Object.fromEntries(metaKeys.map(k=>[k,$(k).value])),records}};
   const sources=[...(activeReportId?[current]:[]),...historyItems.filter(row=>row.id!==activeReportId)];
-  entry.hidden=false;const hasPoints=sources.some(row=>row.document?.records?.length);edit.disabled=!hasPoints;picker.hidden=!hasPoints||!pickerExpanded;edit.setAttribute('aria-expanded',String(!picker.hidden));
+  entry.hidden=false;const hasPoints=sources.some(row=>row.document?.records?.length);edit.disabled=!historyReady;picker.hidden=!pickerExpanded;empty.hidden=entryMode!=='choose';create.setAttribute('aria-pressed',String(entryMode==='form'&&editing===null));edit.setAttribute('aria-pressed',String(entryMode==='search'||(entryMode==='form'&&editing!==null)));edit.setAttribute('aria-expanded',String(!picker.hidden));
   const query=normalize(menuQuery);choices=new Map();
   const placeholder=new Option('Selecione um ponto salvo','');
   select.replaceChildren(placeholder);
@@ -95,6 +95,7 @@
   if(editing!==i)$('entries').onclick({target:{dataset:{edit:String(i)}}});
   refreshPicker();
   if(editing!==i)return false;
+  setEntryMode('form');
   select.dispatchEvent(new CustomEvent('vistoria-saved-point-opened',{bubbles:true}));
   if(!window.VistoriaEditorView?.finishPoint?.(ticket,i))save();return true;
  }
@@ -117,10 +118,10 @@
   else list[Math.max(0,Math.min(list.length-1,i+(event.key==='ArrowDown'?1:-1)))].focus();
  });
  select.onchange=()=>{
-  if(!chooserOpen)return;
+  if(isWeeklyReport(weeklyVistoriaReturn,activeReportId))return;
   const target=choices.get(select.value);if(!target)return;
   const locate=list=>target.pointId?list.findIndex(p=>p.pointId===target.pointId):list.findIndex((p,i)=>i===target.index&&p.tag===target.tag&&p.area===target.area);
-  if(target.reportId===activeReportId){const i=locate(records);if(i<0){refreshPicker();return notify('Ponto não encontrado. Atualize a seleção.');}if(openPoint(i)){closeChooser();document.querySelector('[data-view="editor"]')?.click();}return;}
+  if(target.reportId===activeReportId){const i=locate(records);if(i<0){refreshPicker();return notify('Ponto não encontrado. Atualize a seleção.');}openPoint(i);return;}
   if(!confirm('Abrir este ponto na vistoria de origem? O relatório atual será salvo antes de trocar.')){refreshPicker();return;}
   guarded(async()=>{
    await persistCurrent();
@@ -128,7 +129,7 @@
    if(!row)throw Error('A vistoria de origem não está mais disponível.');
    const i=locate(row.document.records||[]);if(i<0)throw Error('O ponto mudou ou foi excluído. Atualize a seleção.');
    reset();activeReportId=row.id;fill(row.document);
-   if(openPoint(i)){closeChooser();document.querySelector('[data-view="editor"]')?.click();}
+   openPoint(i);
    await persistCurrent();refreshPicker();
   }).finally(refreshPicker);
  };
@@ -143,5 +144,5 @@
  };
  window.VistoriaRefreshSavedPointPicker=refreshPicker;
  document.addEventListener('vistoria-history-refreshed',refreshPicker);
- refreshPicker();
+ setEntryMode(editor?.dataset.inspectionEntry==='form'?'form':'choose');
 })();
