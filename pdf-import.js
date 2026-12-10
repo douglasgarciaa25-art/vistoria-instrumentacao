@@ -96,7 +96,7 @@ function vistoriaPdfLegacyFields(events,identity){
   field=null;
  }
  for(const event of events){
-  if(event.photo){flush();if(point&&point.photos.length<20){lastPhoto={src:event.photo,caption:''};point.photos.push(lastPhoto);}continue;}
+  if(event.photo){flush();if(point&&point.photos.length<50){lastPhoto={src:event.photo,caption:''};point.photos.push(lastPhoto);}continue;}
   const v=event.text.trim();if(!v)continue;
   if(event.size!==9)lastPhoto=null;
   if(event.size===16){flush();if(!point&&section!=='control')headingParts.push(v);continue;}
