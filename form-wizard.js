@@ -58,7 +58,9 @@
   box.innerHTML='<label>Grandeza / família<select id="correctiveGroup"></select></label><label>Tipo de instrumento / equipamento<select id="correctiveProfile"></select></label><p class="muted">Selecione o tipo ou use a descrição manual para informar modelo e detalhes específicos.</p>';
   label.before(box);group.set(box,{step:0,optional:false});group.set(label,{step:0,optional:false});
   const family=box.querySelector('#correctiveGroup'),profile=box.querySelector('#correctiveProfile');
-  family.append(new Option('Selecionar grandeza',''),...routineGroups.map(row=>new Option(row[0],row[0])));
+  let familySignature='';
+  function refreshFamilies(keep=''){const rows=sectorGroups();const extra=routineGroups.find(row=>row[0]===keep);const visible=extra&&!rows.includes(extra)?[...rows,extra]:rows;const signature=JSON.stringify(visible.map(row=>row[0]));if(signature!==familySignature){familySignature=signature;family.replaceChildren(new Option('Selecionar família',''),...visible.map(row=>new Option(row[0],row[0])));}family.value=keep;}
+  refreshFamilies();
   const manual='__manual__';
   function options(selected=''){
    const row=routineGroups.find(row=>row[0]===family.value);
@@ -71,21 +73,22 @@
   profile.addEventListener('change',()=>{
    if(profile.value===manual){label.dataset.manual='true';equipment.focus();return;}
    if(!profile.value)return;
-   equipment.value=profile.value;correctiveEquipmentLast=equipment.value;label.dataset.manual='false';
+   equipment.value=profile.value;correctiveEquipmentLast=$('sector').value+'|'+equipment.value.trim();label.dataset.manual='false';
    equipment.dispatchEvent(new Event('input',{bubbles:true}));
   });
   function sync(){
    const value=equipment.value.trim();
-   if(value===correctiveEquipmentLast)return;
-   correctiveEquipmentLast=value;
-   const row=routineGroups.find(row=>row[2].includes(value));
+   const key=$('sector').value+'|'+value;
+   if(key===correctiveEquipmentLast)return;
+   correctiveEquipmentLast=key;
+   const row=sectorGroups().find(row=>row[2].includes(value))||routineGroups.find(row=>row[2].includes(value));
    const inferred=value?inferRoutineProfile(value):'';
-   const suggested=row||routineGroups.find(row=>row[2].includes(inferred));
-   family.value=suggested?.[0]||'';
+   const suggested=row||sectorGroups().find(row=>row[2].includes(inferred));
+   refreshFamilies(suggested?.[0]||'');
    options(row?value:value?manual:'');
    label.dataset.manual=String(Boolean(value&&!row));
   }
-  equipment.addEventListener('input',()=>{if(!routine&&label.dataset.manual==='true'){correctiveEquipmentLast=equipment.value.trim();profile.value=manual;}});
+  equipment.addEventListener('input',()=>{if(!routine&&label.dataset.manual==='true'){correctiveEquipmentLast=$('sector').value+'|'+equipment.value.trim();profile.value=manual;}});
   form.querySelector('.tag-fill')?.addEventListener('click',()=>sync());
   $('tag').addEventListener('change',()=>sync());
   correctiveEquipmentUI={box,sync,label};
@@ -95,60 +98,47 @@
  let correctiveTagUI=null;
  function installCorrectiveTag(){
   const tag=$('tag'),label=tag.closest('label'),oldFill=form.querySelector('.tag-fill');
-  const panel=document.createElement('div');panel.className='corrective-tag-panel';
+  const panel=document.createElement('div');panel.className='corrective-tag-panel';panel.hidden=true;panel.id='correctiveTagResults';
   const qr=[...fields.children].find(node=>node.matches('button')&&node.textContent.trim()==='Ler QR Code da TAG');
   if(qr){qr.classList.add('corrective-qr-button');qr.setAttribute('aria-label','Ler QR Code da TAG');qr.title='Ler QR Code da TAG';label.classList.add('corrective-tag-with-qr');}
-  panel.innerHTML='<div class="corrective-tag-actions"><button type="button" class="secondary" id="correctiveTagToggle" aria-label="Buscar TAG cadastrada" aria-expanded="false" aria-controls="correctiveTagResults">Buscar TAG</button><button type="button" class="secondary" id="correctiveTagNew" aria-label="Cadastrar nova TAG">+ Nova TAG</button></div><div id="correctiveTagResults" hidden></div><p class="muted" id="correctiveTagHint">TAGs novas são cadastradas ao salvar o ponto com a área.</p>';
-  if(qr){label.after(qr);qr.after(panel);}else label.after(panel);group.set(panel,{step:0,optional:false});
-  label.classList.add('corrective-tag-label');oldFill?.classList.add('corrective-tag-legacy');
-  const list=panel.querySelector('#correctiveTagResults'),toggle=panel.querySelector('#correctiveTagToggle');
-  let rows=[],loading=false,loaded=false,request=0,filter='',open=false;
+  if(qr){label.after(qr);qr.after(panel);}else label.after(panel);
+  group.set(panel,{step:0,optional:false});label.classList.add('corrective-tag-label');oldFill?.classList.add('corrective-tag-legacy');
+  tag.placeholder='Buscar ou digitar nova TAG';tag.setAttribute('aria-controls',panel.id);tag.removeAttribute('list');
+  let rows=[],loading=false,loaded=false,open=false,selecting=false,limit=30;
   const normalize=v=>String(v||'').trim().toUpperCase();
+  function close(){open=false;panel.hidden=true;tag.setAttribute('aria-expanded','false');}
   function draw(){
-   list.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(!open)return;
-   list.replaceChildren();
-   const query=document.createElement('input');query.type='search';query.placeholder='Pesquisar TAG, área ou equipamento';query.setAttribute('aria-label','Pesquisar TAG cadastrada');query.value=filter;
-   const results=document.createElement('div');results.className='corrective-tag-results';
-   let limit=60;
-   function matches(){
-    results.replaceChildren();
-    const q=normalize(filter),items=rows.filter(row=>normalize([row.tag,row.area,row.equipment].join(' ')).includes(q));
-    for(const row of items.slice(0,limit)){
-     const button=document.createElement('button');button.type='button';button.className='secondary';
-     const name=document.createElement('strong');name.textContent=row.tag;
-     const detail=document.createElement('small');detail.textContent=[row.area,row.equipment].filter(Boolean).join(' · ');
-     button.append(name,detail);button.onclick=()=>{
-      if(tag.value.trim()&&normalize(tag.value)!==normalize(row.tag)&&!confirm('Trocar a TAG deste ponto? Os textos e as fotos serão mantidos; revise antes de salvar.'))return;
-      tag.value=row.tag;$('area').value=row.area||$('area').value;$('equipment').value=row.equipment||'';
-      if(row.area)window.VistoriaAreaDefault?.markSpecific();
-      correctiveEquipmentLast=null;correctiveEquipmentUI?.sync();open=false;draw();
-      tag.dispatchEvent(new Event('input',{bubbles:true}));save();
-     };results.append(button);
-    }
-    if(items.length){
-     const count=document.createElement('p');count.setAttribute('role','status');count.textContent=Math.min(limit,items.length)+' de '+items.length+' TAGs';results.prepend(count);
-     if(items.length>limit){
-      const more=document.createElement('button');more.type='button';more.textContent='Mostrar mais TAGs';more.onclick=()=>{const first=limit;limit+=60;matches();results.querySelectorAll('button')[first]?.focus();};results.append(more);
-     }
-    }
-    if(!items.length){const message=document.createElement('p');message.className='muted';message.textContent=loading?'Carregando cadastro…':loaded?'Nenhuma TAG encontrada.':'Cadastro indisponível. Digite a TAG manualmente.';results.append(message);}
+   panel.hidden=!open||routine;tag.setAttribute('aria-expanded',String(open&&!routine));if(!open||routine)return;
+   panel.replaceChildren();const results=document.createElement('div');results.className='corrective-tag-results';
+   const query=normalize(tag.value);const items=rows.filter(row=>normalize(row.tag).includes(query));
+   for(const row of items.slice(0,limit)){
+    const button=document.createElement('button');button.type='button';button.className='secondary';
+    const name=document.createElement('strong');name.textContent=row.tag;
+    const detail=document.createElement('small');detail.textContent=[row.area,row.equipment].filter(Boolean).join(' · ');
+    button.append(name,detail);button.onclick=()=>{
+     if(editing!==null&&tag.value.trim()&&normalize(tag.value)!==normalize(row.tag)&&!confirm('Trocar a TAG deste ponto? Os textos e fotos serão mantidos.'))return;
+     selecting=true;tag.value=row.tag;$('area').value=row.area||$('area').value;$('equipment').value=row.equipment||'';
+     if(row.area)window.VistoriaAreaDefault?.markSpecific();
+     correctiveEquipmentLast=null;correctiveEquipmentUI?.sync();close();tag.dispatchEvent(new Event('input',{bubbles:true}));selecting=false;save();tag.blur();
+    };results.append(button);
    }
-   query.oninput=()=>{filter=query.value;limit=60;matches();};list.append(query,results);matches();
+   if(items.length>limit){const more=document.createElement('button');more.type='button';more.textContent='Mostrar mais TAGs';more.onclick=()=>{limit+=30;draw();};results.append(more);}
+   if(!items.length){const message=document.createElement('p');message.className='muted';message.textContent=loading?'Carregando cadastro…':query?'Nova TAG: será cadastrada ao salvar o ponto.':loaded?'Digite a TAG do equipamento.':'Cadastro indisponível. Digite a TAG manualmente.';results.append(message);}
+   panel.append(results);
   }
-  async function load(){
-   const id=++request;loading=true;draw();
-   try{if(!historyReady||!window.exportEquipmentCatalog)throw Error('Cadastro indisponível');const result=await window.exportEquipmentCatalog();if(id!==request)return;rows=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));loaded=true;}catch{if(id!==request)return;loaded=false;}finally{if(id===request){loading=false;draw();if(open)list.querySelector('input')?.focus();}}
-  }
-  toggle.onclick=()=>{open=!open;filter='';draw();if(open)void load();};
-  panel.querySelector('#correctiveTagNew').onclick=()=>{
-   open=false;draw();tag.focus();tag.select();panel.querySelector('#correctiveTagHint').textContent='Digite a nova TAG, informe área e tipo de equipamento e salve a corretiva.';
-  };
-  correctiveTagUI={panel,label,qr,close(){if(open){open=false;draw();}}};
+  async function load(){if(loading)return;loading=true;draw();try{rows=(await window.exportEquipmentCatalog?.()||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));loaded=true;}catch{loaded=false;}finally{loading=false;draw();}}
+  function search(){if(routine||selecting)return;open=true;limit=30;draw();if(!loaded)void load();}
+  tag.addEventListener('focus',search);tag.addEventListener('input',search);
+  tag.addEventListener('keydown',event=>{if(!routine&&event.key==='Escape')close();});
+  tag.addEventListener('focusout',event=>{if(!panel.contains(event.relatedTarget))close();});
+  document.addEventListener('pointerdown',event=>{if(event.target!==tag&&!panel.contains(event.target))close();});
+  document.addEventListener('equipment-saved',()=>{loaded=false;if(open)void load();});
+  correctiveTagUI={panel,label,qr,close,isOpen:()=>open};
  }
  function showCorrectiveEquipment(){
   if(!correctiveEquipmentUI)return;
   correctiveEquipmentUI.box.hidden=routine;
-  if(correctiveTagUI){correctiveTagUI.panel.hidden=routine;if(routine)correctiveTagUI.close();else {const {label,panel,qr}=correctiveTagUI;if(qr&&label.nextElementSibling!==qr)label.after(qr);const anchor=qr||label;if(anchor.nextElementSibling!==panel)anchor.after(panel);}}
+  if(correctiveTagUI){correctiveTagUI.panel.hidden=routine||!correctiveTagUI.isOpen();if(routine)correctiveTagUI.close();else {const {label,panel,qr}=correctiveTagUI;if(qr&&label.nextElementSibling!==qr)label.after(qr);const anchor=qr||label;if(anchor.nextElementSibling!==panel)anchor.after(panel);}}
   if(routine)correctiveEquipmentLast=null;
   else {const {box,label,sync}=correctiveEquipmentUI;if(box.nextSibling!==label)label.before(box);sync();}
  }
@@ -232,6 +222,13 @@
  };
  // Catálogo extensível por grandeza; os perfis legados mantêm nomes e checklists.
  const routineGroups=[["Geral / Outros","Geral",["Geral","Instrumento / transmissor","Chave / detector","Outro instrumento"]],["Pressão / Vácuo","Instrumento / transmissor",["Instrumento de pressão (geral)","Transmissor de pressão relativa","Transmissor de pressão absoluta","Transmissor de pressão diferencial","Transmissor de vácuo","Manômetro","Vacuômetro","Pressostato","Chave de pressão diferencial","Selo diafragma","Sensor de pressão piezorresistivo","Sensor de pressão capacitivo","Sensor de pressão piezoelétrico","Outro instrumento de pressão"],["Tomadas de pressão, linhas de impulso e manifold (quando aplicável)","Condição de vedação e vazamentos aparentes","Zero e resposta à pressão (somente se verificados)"]],["Vazão","Medidor de vazão",["Medidor de vazão","Medidor eletromagnético","Medidor Coriolis (vazão)","Medidor ultrassônico (vazão)","Medidor ultrassônico clamp-on","Medidor Vortex","Medidor de turbina","Rotâmetro","Placa de orifício","Tubo Venturi","Tubo Pitot","Bocal de vazão","Medidor mássico térmico","Medidor de deslocamento positivo","Medidor de engrenagens ovais","Medidor de disco nutante","Medidor de pistão oscilante","Medidor de palhetas","Medidor de área variável","Medidor de canal aberto","Calha Parshall","Vertedor de vazão","Medidor multifásico","Chave de fluxo","Medidor de sólidos em queda","Outro medidor de vazão"],["Condição da montagem e trecho de medição (quando aplicável)","Totalização, zero e diagnóstico (somente se verificados)"]],["Temperatura","Instrumento / transmissor",["Instrumento de temperatura (geral)","Sensor PT100","Sensor PT1000","Termopar","Termistor NTC / PTC","Transmissor de temperatura","Termômetro bimetálico","Termômetro de expansão","Pirômetro infravermelho","Câmera termográfica","Termostato","Chave de temperatura","Poço termométrico","Outro instrumento de temperatura"],["Elemento sensor, poço e conexões (quando aplicável)","Compensação e coerência térmica (quando verificadas)"]],["Nível","Instrumento / transmissor",["Instrumento de nível (geral)","Radar de nível sem contato","Radar de onda guiada","Ultrassônico de nível","Transmissor hidrostático","Transmissor de nível por pressão diferencial","Sensor capacitivo de nível","Chave de nível vibratória","Chave de nível capacitiva","Chave de nível por boia","Chave de nível condutiva","Chave de nível óptica","Chave de nível por pá rotativa","Chave de nível por membrana","Nível radiométrico","Nível por laser","Nível por borbulhamento","Nível por deslocador","Nível magnético","Nível magnetostritivo","Indicador de nível visual","Outro instrumento de nível"],["Montagem, referência de nível e obstruções aparentes","Eco, indicação ou atuação (quando verificados)"]],["Peso / Massa","Instrumento / transmissor",["Balança integradora","Balança dinâmica","Balança estática","Célula de carga","Indicador / integrador de pesagem","Dosador gravimétrico","Sistema de pesagem rodoviária","Sistema de pesagem de silo","Sistema de pesagem de plataforma","Sistema de pesagem de correia","Sistema de pesagem de batelada","Sistema de pesagem de caçamba","Sistema de pesagem de ponte rolante","Sistema de pesagem de ensacadeira","Sistema de pesagem de laboratório","Outro instrumento de pesagem"],["Suportes, apoios e interferências mecânicas","Conexões da célula de carga e indicação (quando aplicável)","Zero e resposta à carga (somente se verificados)"]],["Densidade","Instrumento / transmissor",["Densímetro (geral)","Densímetro radiométrico","Densímetro Coriolis","Densímetro vibratório","Densímetro hidrostático","Densímetro ultrassônico","Densímetro de tubo oscilante","Densímetro de garfo vibratório","Densímetro óptico","Outro densímetro"],["Condição externa do sensor e instalação (sem intervenção em fonte radioativa)","Indicação, compensação e comparação com referência (somente se verificadas)"]],["pH","Analisador de pH",["Analisador de pH","Eletrodo de pH","Sensor digital de pH","Transmissor de pH","pHmetro portátil / bancada","Outro instrumento de pH"],["Condição do eletrodo e sistema de referência (quando aplicável)","Compensação de temperatura (quando verificada)"]],["Condutividade / Salinidade","Instrumento / transmissor",["Condutivímetro","Sensor condutivo de dois eletrodos","Sensor condutivo de quatro eletrodos","Sensor de condutividade indutivo","Sensor de resistividade","Analisador de salinidade","Analisador de sólidos dissolvidos (TDS)","Outro instrumento de condutividade"],["Condição dos eletrodos ou elemento indutivo","Constante de célula e compensação térmica (quando conferidas)"]],["Umidade / Ponto de orvalho","Instrumento / transmissor",["Medidor de umidade (geral)","Sensor de umidade relativa","Medidor de umidade por micro-ondas","Medidor de umidade por infravermelho","Medidor de umidade capacitivo","Medidor de umidade resistivo","Medidor de umidade gravimétrico","Analisador de umidade em sólidos","Higrômetro","Transmissor de ponto de orvalho","Outro instrumento de umidade"],["Condição do elemento sensível e proteção","Coerência da leitura e compensação (quando verificadas)"]],["Velocidade / Rotação","Instrumento / transmissor",["Sensor de velocidade (geral)","Encoder incremental","Encoder absoluto","Tacômetro","Sensor indutivo de rotação","Sensor Hall de rotação","Sensor óptico de rotação","Chave de velocidade / subvelocidade","Sensor de velocidade de correia","Outro instrumento de velocidade"],["Alinhamento, distância e fixação do alvo","Indicação ou pulsos (somente se verificados)"]],["Vibração","Instrumento / transmissor",["Medidor de vibração (geral)","Acelerômetro","Sensor piezoelétrico de vibração","Transmissor de vibração","Sensor de proximidade de eixo","Sensor de velocidade vibratória","Chave de vibração","Analisador de vibração","Outro instrumento de vibração"],["Fixação e orientação do sensor","Sinal e condição vibratória (quando verificados)"]],["Posição / Deslocamento / Distância","Instrumento / transmissor",["Sensor de posição (geral)","Sensor LVDT","Sensor RVDT","Sensor potenciométrico","Sensor magnetostritivo de posição","Sensor laser de distância","Sensor ultrassônico de distância","Sensor de proximidade indutivo","Sensor de proximidade capacitivo","Sensor de proximidade magnético","Sensor fotoelétrico","Chave fim de curso","Resolver","Inclinômetro","Outro instrumento de posição"],["Alinhamento, folga e alvo (quando aplicáveis)","Resposta, curso ou atuação (somente se testados)"]],["Força / Torque / Deformação","Instrumento / transmissor",["Sensor de força","Transdutor de torque","Torquímetro","Extensômetro","Dinamômetro","Outro instrumento de força / torque"],["Condição da montagem e acoplamento","Zero e resposta ao esforço (somente se verificados)"]],["Viscosidade / Reologia","Instrumento / transmissor",["Viscosímetro rotacional","Viscosímetro vibratório","Viscosímetro capilar","Viscosímetro de esfera","Reômetro","Outro instrumento de viscosidade"],["Condição do elemento de medição e temperatura","Comparação com referência (somente se realizada)"]],["Turbidez / Sólidos suspensos","Instrumento / transmissor",["Turbidímetro","Nefelômetro","Sensor óptico de turbidez","Analisador de sólidos suspensos","Sensor de claridade / transparência","Outro instrumento de turbidez"],["Condição e limpeza das superfícies ópticas","Coerência e referência (quando verificadas)"]],["Granulometria / Partículas","Instrumento / transmissor",["Analisador granulométrico a laser","Analisador por imagem","Analisador granulométrico ultrassônico","Contador de partículas","Analisador por peneiramento","Outro analisador granulométrico"],["Amostragem, superfícies de leitura e limpeza","Diagnóstico e resultado (quando verificados)"]],["Concentração / Composição / Teor","Instrumento / transmissor",["Refratômetro","Analisador de teor de sólidos","Analisador de polpa","Analisador XRF","Analisador XRD","Espectrômetro NIR","Espectrômetro Raman","Espectrofotômetro","Analisador de composição online","Analisador de concentração química","Analisador de cor","Analisador de Brix","Outro analisador de composição"],["Condição externa do sistema de amostragem e análise","Diagnóstico e comparação com referência (somente se verificados)"]],["Análise de gases / Emissões","Instrumento / transmissor",["Analisador de gases (geral)","Analisador de oxigênio (O₂)","Analisador de monóxido de carbono (CO)","Analisador de dióxido de carbono (CO₂)","Analisador de sulfeto de hidrogênio (H₂S)","Analisador de metano (CH₄)","Analisador de amônia (NH₃)","Analisador de NOx","Analisador de SO₂","Analisador de hidrogênio (H₂)","Analisador de cloro gasoso","Detector de gás combustível (LEL)","Detector multigás","Detector de gás tóxico","Analisador de VOC","Analisador de gases por infravermelho","Analisador por célula eletroquímica","Analisador de oxigênio por zircônia","Analisador paramagnético","Cromatógrafo de gases","Analisador de emissão de partículas","Opacímetro","Outro analisador de gases"],["Condição externa da amostragem e filtros acessíveis","Alarmes, diagnóstico e teste funcional (somente se verificados conforme procedimento)"]],["Análise de líquidos / Qualidade da água","Instrumento / transmissor",["Analisador ORP / potencial redox","Sensor de oxigênio dissolvido","Analisador de cloro residual","Analisador de ozônio","Analisador de fluoreto","Analisador de nitrato","Analisador de amônio","Analisador de fosfato","Analisador de sílica","Analisador de sódio","Analisador de dureza","Analisador de alcalinidade","Analisador TOC","Analisador DQO","Analisador DBO","Analisador de óleo em água","Analisador de íons seletivos","Outro analisador de líquidos"],["Condição do sensor e sistema de amostragem","Reagentes, referência e diagnóstico (quando aplicáveis e verificados)"]],["Grandezas elétricas / Energia","Instrumento / transmissor",["Transmissor de corrente","Transmissor de tensão","Transmissor de potência","Medidor de energia","Multimedidor elétrico","Amperímetro","Voltímetro","Ohmímetro","Frequencímetro","Medidor de fator de potência","Transformador de corrente (TC)","Transformador de potencial (TP)","Analisador de qualidade de energia","Sensor de corrente Hall","Medidor de isolamento","Medidor de aterramento","Medidor de resistência","Outro instrumento elétrico"],["Condição externa e identificação das conexões (sem acesso energizado não autorizado)","Indicação e coerência das grandezas (quando verificadas)"]],["Radiação","Instrumento / transmissor",["Detector de radiação","Monitor de área radiológico","Dosímetro","Detector Geiger-Müller","Detector de cintilação","Detector de nêutrons","Outro monitor radiológico"],["Condição externa e sinalização (sem intervenção em fontes)","Diagnóstico e registros autorizados (quando verificados)"]],["Corrosão / Erosão","Instrumento / transmissor",["Sonda de corrosão por resistência elétrica","Sonda de polarização linear","Monitor de erosão","Medidor de perda de espessura","Outro instrumento de corrosão"],["Condição externa da sonda e conexões","Indicação de tendência (quando verificada)"]],["Luminosidade / Óptica","Instrumento / transmissor",["Luxímetro","Fotocélula","Sensor de luminosidade","Radiômetro óptico","Sensor UV","Sensor infravermelho","Outro instrumento óptico"],["Limpeza e condição da superfície óptica","Indicação ou atuação (quando verificada)"]],["Acústica / Ruído","Instrumento / transmissor",["Decibelímetro","Dosímetro de ruído","Microfone industrial","Sensor de emissão acústica","Detector ultrassônico de vazamento","Outro instrumento acústico"],["Condição do elemento acústico","Indicação e diagnóstico (quando verificados)"]],["Espessura / Dimensão / Volume","Instrumento / transmissor",["Medidor de espessura ultrassônico","Medidor de espessura a laser","Medidor de espessura radiométrico","Sensor dimensional","Scanner 3D","Medidor de volume","Outro instrumento dimensional"],["Alinhamento, referência e condição do elemento sensor","Comparação dimensional (somente se verificada)"]],["Segurança / Detecção","Chave / detector",["Detector de metais","Detector de rasgo de correia","Chave de desalinhamento de correia","Chave de emergência por cabo","Detector de chama","Detector de fumaça","Detector de incêndio","Barreira fotoelétrica de segurança","Scanner de segurança","Sensor de presença","Outro detector de segurança"],["Condição externa, sinalização e integridade","Atuação e intertravamento (somente se testados conforme procedimento)"]],["Automação / Controle","Painel / CLP",["Painel / CLP","Rede industrial","Inversor / acionamento","Válvula / posicionador","IHM","CLP / PLC","Remota de entradas e saídas","Módulo de entrada analógica","Módulo de saída analógica","Módulo de entrada digital","Módulo de saída digital","Controlador PID","Controlador de processo","Fonte de alimentação","Barreira intrínseca","Isolador galvânico","Conversor de sinal","Conversor I/P","Switch industrial","Gateway industrial","Rádio industrial","Fibra óptica / conversor","Válvula de controle","Válvula on/off","Válvula solenoide","Posicionador eletropneumático","Posicionador digital","Atuador pneumático","Atuador elétrico","Atuador hidráulico","Servoacionamento","Soft starter","Outro equipamento de automação"],["Integridade externa, alimentação e conexões acessíveis","Estado, comunicação ou atuação (somente se verificados)"]]];
+ const electricalGroups=[["Motores elétricos","Geral",["Motor de indução","Motor síncrono","Motor CC","Motorredutor","Motor de média tensão"],["Condição externa, ventilação e fixação","Caixa de ligação e cabos (quando acessíveis)","Ruído, vibração e aquecimento (quando verificados)"]],["Proteção e manobra","Geral",["Disjuntor","Contator","Relé de proteção","Relé térmico","Fusível","Chave seccionadora","Chave de partida"],["Identificação, fixação e integridade externa","Indicação de estado e alarmes (quando verificados)"]],["Painéis e distribuição","Painel / CLP",["CCM","Quadro de distribuição","Painel elétrico","Cubículo de média tensão","Barramento","Transformador","Subestação"],["Integridade das portas e sinalização","Condição externa e aterramento visível"]],["Acionamentos elétricos","Inversor / acionamento",["Inversor de frequência","Soft starter","Servoacionamento","Partida direta"],["Ventilação, alarmes e indicação (quando verificados)"]],["Cabos e infraestrutura","Geral",["Cabo de potência","Cabo de comando","Eletrocalha","Eletroduto","Caixa de passagem","Aterramento","SPDA"],["Integridade aparente, identificação e fixação"]],["Alimentação e iluminação","Geral",["Fonte de alimentação","UPS / nobreak","Banco de baterias","Luminária","Tomada industrial","Banco de capacitores"],["Integridade externa, identificação e indicação (quando verificada)"]]];
+ routineGroups.push(...electricalGroups);
+ const electricalNames=new Set(electricalGroups.map(row=>row[0]));
+ const electricalShared=new Set(['Geral / Outros','Grandezas elétricas / Energia','Automação / Controle','Segurança / Detecção']);
+ function sectorGroups(value=$('sector').value){
+  return routineGroups.filter(row=>value==='Elétrica'?(electricalNames.has(row[0])||electricalShared.has(row[0])):!electricalNames.has(row[0]));
+ }
  for(const [group,base,profiles,extra=[]] of routineGroups){
   for(const profile of profiles){
    if(!routineProfiles[profile]){
@@ -298,10 +295,10 @@
  routinePanel.before(typeBar);
  const routineSelect=$('routineEquipment'),routineObservation=$('routineObservation'),routineInfo=$('routineEquipmentInfo');
  const profileSelect=$('routineProfile'),scaleError=$('routineScaleError'),groupSelect=$('routineGroup');
- for(const [name] of routineGroups)groupSelect.append(new Option(name,name));
+ function refreshRoutineFamilies(keep=''){const rows=sectorGroups();const extra=routineGroups.find(row=>row[0]===keep);const visible=extra&&!rows.includes(extra)?[...rows,extra]:rows;const signature=JSON.stringify(visible.map(row=>row[0]));if(groupSelect.dataset.signature!==signature){groupSelect.dataset.signature=signature;groupSelect.replaceChildren(...visible.map(row=>new Option(row[0],row[0])));}groupSelect.value=keep;}
  function setRoutineProfile(profile){
-  const row=routineGroups.find(r=>r[2].includes(profile))||routineGroups[0];
-  groupSelect.value=row[0];
+  const row=sectorGroups().find(r=>r[2].includes(profile))||routineGroups.find(r=>r[2].includes(profile))||routineGroups[0];
+  refreshRoutineFamilies(row[0]);
   profileSelect.replaceChildren(...row[2].map(p=>new Option(p,p)));
   profileSelect.value=row[2].includes(profile)?profile:row[2][0];
  }
@@ -590,7 +587,7 @@
   paintRoutineProgress();
  }
  function showRoutineUI(){
-  syncRoutineIdentification();
+  refreshRoutineFamilies(groupSelect.value);syncRoutineIdentification();
   form.dataset.inspectionMode=routine?'routine':'corrective';$('problem').required=!routine;
   form.dataset.routineManual=String(routineManual);
   routinePanel.hidden=!routine;modeBar.hidden=routine;
@@ -852,16 +849,17 @@
   const context=String(activeReportId||'')+'|'+String(editing??'novo');
   if(context!==pointOsContext){pointOsContext=context;pointOsManual=false;}
   const different=!!specific&&specific!==general;
-  const visible=different||pointOsManual;
+  const visible=different;
   pointOsLabel.classList.toggle('compact-point-os-hidden',!visible);
-  pointOsToggle.hidden=visible;
+  pointOsToggle.hidden=true;
   pointOsToggle.setAttribute('aria-expanded',String(visible));
  }
  pointOsToggle.addEventListener('click',()=>{pointOsManual=true;expanded[0]=true;render();pointOs.focus();});
  function refreshReportAreaPicker(){
   if(!reportAreaPicker)return;
-  const value=reportAreaInput.value;
-  const names=[...new Set([...Array.from(reportAreaList.options,o=>o.value),value].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const canonical=value=>typeof vistoriaCanonicalAreaName==='function'?vistoriaCanonicalAreaName(value):String(value||'').trim();
+  const value=canonical(reportAreaInput.value);
+  const names=[...new Set([...Array.from(reportAreaList.options,o=>canonical(o.value)),value].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const signature=JSON.stringify(names);
   if(signature!==reportAreaSignature){
    reportAreaSignature=signature;
@@ -881,7 +879,7 @@
   objectiveLabel.firstChild.textContent='Descrição da OS / objetivo (opcional)';
   $('conclusion').closest('label').before(objectiveLabel);
   const sectorLabel=sectorInput.closest('label');sectorPicker=document.createElement('select');sectorPicker.id='compactSectorPicker';sectorPicker.setAttribute('aria-label','Setor da vistoria');sectorInput.before(sectorPicker);sectorInput.classList.add('compact-area-source-hidden');
-  sectorPicker.addEventListener('change',()=>{sectorInput.value=sectorPicker.value;try{const subject=window.VistoriaGoogleDrive?.weeklyOfflineSubject?.();if(subject&&sectorChoices.includes(sectorInput.value))localStorage.setItem('vistoria.sector.'+subject,sectorInput.value);}catch{}sectorInput.dispatchEvent(new Event('input',{bubbles:true}));sectorInput.dispatchEvent(new Event('change',{bubbles:true}));});
+  sectorPicker.addEventListener('change',()=>{sectorInput.value=sectorPicker.value;try{const subject=window.VistoriaGoogleDrive?.weeklyOfflineSubject?.();if(subject&&sectorChoices.includes(sectorInput.value))localStorage.setItem('vistoria.sector.'+subject,sectorInput.value);}catch{}sectorInput.dispatchEvent(new Event('input',{bubbles:true}));sectorInput.dispatchEvent(new Event('change',{bubbles:true}));correctiveEquipmentLast=null;render();});
   refreshSectorPicker();
   reportToggle.hidden=true;
   reportSecondary=[...reportFields.children].filter(node=>node.matches('label')&&!core.includes(node));
@@ -910,8 +908,9 @@
  function refreshReportSummary(){
   if(!reportToggle)return;
   reportToggle.textContent=reportExpanded?'− Ocultar dados complementares':'+ Dados complementares do relatório';
-  refreshReportAreaPicker();refreshSectorPicker();refreshPointOs();
+  refreshReportAreaPicker();refreshSectorPicker();refreshPointOs();refreshCompactPointArea();
  }
+ function refreshCompactPointArea(){const general=$('reportArea').value.trim(),point=$('area');point.closest('label').classList.toggle('compact-point-area-hidden',Boolean(general)||!point.value.trim());}
  function setReportExpanded(open){
   if(!reportToggle)return;
   reportExpanded=Boolean(open);
@@ -925,6 +924,7 @@
  document.getElementById('clear')?.addEventListener('click',()=>setReportExpanded(false));
  const compactMetaStyle=document.createElement('style');
  compactMetaStyle.textContent='#identification .compact-report-secondary-hidden,#identification .compact-area-source-hidden,#form .compact-point-os-hidden,#form .compact-point-os-toggle[hidden]{display:none!important}#identification #meta{gap:10px 12px}#identification #meta>label{min-width:0}#identification #meta input,#identification #meta select{min-height:44px;font-size:16px}#identification #wizardReportToggle{display:none!important}#form .compact-point-os-toggle{grid-column:1/-1;min-height:38px;font-size:12px;text-align:left}';
+ compactMetaStyle.textContent+=' #form .compact-point-area-hidden,#form .compact-point-os-toggle{display:none!important} #form .corrective-tag-panel[hidden]{display:none!important} #form .corrective-tag-results{max-height:250px;overflow:auto} @media(max-width:750px){#identification{padding:13px}#identification #meta{gap:7px}#identification #meta input,#identification #meta select{padding:9px 10px;min-height:44px;margin-top:4px}#form .wizard-mode-bar{margin:7px 0}#form .quick-section-title{margin:6px 0 2px!important;padding:8px 10px!important}}';
  document.head.append(compactMetaStyle);
 
  function hasFilled(node){
@@ -1010,6 +1010,7 @@
   }
  }
  function openField(id,index){
+  if(id==='area'&&!$('area').value.trim()&&!$('reportArea').value.trim()){reportAreaPicker?.scrollIntoView({block:'center'});reportAreaPicker?.focus();notify('Selecione a área da vistoria.');return;}
   expanded[index]=true;
   setStep(index,true);
   const input=document.getElementById(id);
@@ -1077,6 +1078,7 @@
   }
  });
  form.addEventListener('invalid',event=>{
+  if(event.target===$('area')&&!$('reportArea').value.trim()){event.preventDefault();reportAreaPicker?.scrollIntoView({block:'center'});reportAreaPicker?.focus();notify('Selecione a área da vistoria.');return;}
   if(reportFields?.contains(event.target)||reportExtra?.contains(event.target)){
    setReportExpanded(true);
    return;
@@ -1104,7 +1106,7 @@
   const field=$('area'),general=$('reportArea').value.trim(),old=field.value;
   const next=inheritedPointArea(old,inheritedArea,general,editing!==null);
   if(editing===null&&(!old.trim()||old===inheritedArea)){field.value=next;inheritedArea=next;}
-  if(routine)refreshEquipmentChoice();
+  refreshCompactPointArea();if(routine)refreshEquipmentChoice();
  }
  window.VistoriaAreaDefault={
   isInherited:()=>editing===null&&!!inheritedArea&&$('area').value===inheritedArea,
