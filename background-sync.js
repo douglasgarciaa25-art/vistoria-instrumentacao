@@ -49,6 +49,12 @@
   if(!Number.isSafeInteger(revision)||revision<=job.revision)return false;
   return transaction('readwrite',(s,t,done)=>{const q=s.get(keyFor(job.subject,job.id));q.onsuccess=()=>{const current=q.result;if(!current||current.state!=='conflict'||current.generation!==job.generation||current.hash!==job.hash||current.revision!==job.revision){done(false);return;}s.put({...current,state:'sent',document:null,newRevision:revision,incorporated:incorporated===true,finishedAt:new Date().toISOString(),lease:null,leaseUntil:0});done(true);};});
  }
+ // A lost response is not a failed upload. Accept a separately verified remote receipt
+ // only for the same immutable queue generation, with no active transmission.
+ async function confirmReceipt(job,revision){
+  if(!Number.isSafeInteger(revision)||revision<=job.revision)return false;
+  return transaction('readwrite',(s,t,done)=>{const q=s.get(keyFor(job.subject,job.id));q.onsuccess=()=>{const c=q.result;if(!c||!['pending','conflict'].includes(c.state)||c.leaseUntil>Date.now()||c.generation!==job.generation||c.hash!==job.hash||c.revision!==job.revision){done(false);return;}s.put({...c,state:'sent',document:null,newRevision:revision,lastError:null,stage:'confirmado',finishedAt:new Date().toISOString(),lease:null,leaseUntil:0});done(true);};});
+ }
  // Explicit local recovery only: the caller must durably archive the original job first.
  // A conflict is never in flight; pending or changed jobs cannot be removed here.
  async function discardConflict(job){
@@ -218,5 +224,5 @@
   }
   return {authenticated:true,pending:(await list()).filter(j=>j.subject===auth.subject&&j.state==='pending').length};
  }
- root.VistoriaBackground={list,put,putIfAbsent,confirmConflict,discardConflict,cancel,clearFor,run};
+ root.VistoriaBackground={list,put,putIfAbsent,confirmConflict,confirmReceipt,discardConflict,cancel,clearFor,run};
 })(globalThis);
