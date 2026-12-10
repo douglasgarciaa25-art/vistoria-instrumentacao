@@ -98,7 +98,8 @@ test('assistente mostra somente uma seção por vez com opções extras acessív
 test('campos gerais podem ser abertos e os erros trazem o campo à vista',()=>{
  const wizard=readFileSync('form-wizard.js','utf8');
  const sw=readFileSync('sw.js','utf8');
- assert.ok(wizard.includes('reportFields.hidden=!reportExpanded'));
+ assert.ok(wizard.includes('reportFields.hidden=false'));
+ assert.ok(wizard.includes("node.classList.toggle('compact-report-secondary-hidden',!reportExpanded)"));
  assert.ok(wizard.includes('setReportExpanded(true)'));
  assert.ok(wizard.includes('oldSteps.hidden=true'));
  assert.ok(wizard.includes("setReportExpanded(false);return result"));
@@ -175,12 +176,13 @@ test('seletor de etapas aceita setas e Home/End sem salvar dados',()=>{
  assert.match(source,/stepButtons\[target\]\.focus\(\)/);
 });
 
-test('assistente revela metadados inválidos e preserva OS textual no resumo',()=>{
+test('assistente revela metadados inválidos e mantém OS em um único campo principal',()=>{
  const source=readFileSync('form-wizard.js','utf8');
  assert.doesNotThrow(()=>new vm.Script(source));
  assert.match(source,/reportToggle\.setAttribute\('aria-controls','meta'\)/);
- assert.match(source,/const os=document\.getElementById\('workOrder'\)\?\.value\.trim\(\)/);
- assert.match(source,/os\?' · OS '\+os/);
+ assert.match(source,/const general=\$\('workOrder'\)\.value\.trim\(\),specific=pointOs\.value\.trim\(\)/);
+ assert.match(source,/const different=!!specific&&specific!==general/);
+ assert.match(source,/reportAreaPicker\.replaceChildren/);
  assert.match(source,/reportFields\?\.contains\(event\.target\)\|\|reportExtra\?\.contains\(event\.target\)/);
  assert.match(source,/setReportExpanded\(true\);\s*return;/);
 });
@@ -988,4 +990,21 @@ test('troca de tipo confirma uma única vez, nunca ao restaurar ou inicializar',
  assert.match(weekly,/switchInspectionMode\(true,\{initialize:true\}\)/);
  assert.match(source,/if\(event.isTrusted\)switchInspectionMode\(true\)/);
  assert.match(source,/if\(event.isTrusted\)switchInspectionMode\(false\)/);
+});
+
+
+test('OS do ponto fica recolhida se igual à geral e não altera valores antigos',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ const snippet=source.slice(source.indexOf(' function refreshPointOs(){'),source.indexOf(' pointOsToggle.addEventListener'));
+ const general={value:'000123'},pointOs={value:'000123'};
+ let hidden=null;
+ const pointOsLabel={classList:{toggle:(name,value)=>{hidden=value}}};
+ const pointOsToggle={hidden:false,setAttribute(){}};
+ const ctx={pointOs,pointOsLabel,pointOsToggle,activeReportId:'R1',editing:null,pointOsManual:false,pointOsContext:'',$:()=>general};
+ vm.createContext(ctx);vm.runInContext(snippet,ctx);
+ ctx.refreshPointOs();assert.equal(hidden,true);assert.equal(pointOsToggle.hidden,false);
+ pointOs.value='000456';ctx.refreshPointOs();assert.equal(hidden,false);assert.equal(pointOs.value,'000456');
+ pointOs.value='';ctx.refreshPointOs();assert.equal(hidden,true);
+ ctx.pointOsManual=true;ctx.refreshPointOs();assert.equal(hidden,false);
+ ctx.activeReportId='R2';ctx.refreshPointOs();assert.equal(hidden,true);
 });
