@@ -148,7 +148,7 @@
       headers:{Authorization:'Bearer '+fresh.access_token,'Content-Type':'application/json'},body:JSON.stringify(body)});
     };
     let response;
-    if(bytes.length>12000000){await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);continue;}
+    if(bytes.length>60000000){await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);continue;}
     // Verificar os bytes persistidos antes de transmitir. Um registro corrompido ou
     // alterado fora do fluxo normal nunca deve receber recibo de envio válido.
     const calculated=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
