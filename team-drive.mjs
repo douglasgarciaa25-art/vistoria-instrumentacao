@@ -48,16 +48,22 @@ async function readJsonFile(fileId){
  const r=await drive(API+'/'+encodeURIComponent(fileId)+'?alt=media');return r.json();
 }
 
+// Bounded concurrency: preserve reference order and wait for all in-flight operations on error.
+async function drivePhotoPool(items,work){
+ const results=new Array(items.length);let cursor=0,failure=null;
+ const worker=async()=>{while(!failure&&cursor<items.length){const index=cursor++;try{results[index]=await work(items[index],index)}catch(e){failure=e;}}};
+ await Promise.all(Array.from({length:Math.min(4,items.length)},worker));
+ if(failure)throw failure;return results;
+}
 export async function createPrivateReport(reportId,document){
  const folder=await checkCentralDrive();
  const copy=JSON.parse(JSON.stringify(document));
  const groups=[...copy.records.map(r=>r.photos),...(copy.deletedPoints||[]).map(x=>x.point?.photos),copy.pending?.photos].filter(Array.isArray);
- const refs=[];
- for(const group of groups)for(const photo of group){
-  if(typeof photo?.src!=='string'||!/^data:image\/(jpeg|png|webp);base64,/i.test(photo.src))continue;
+ const photos=groups.flat().filter(photo=>typeof photo?.src==='string'&&/^data:image\/(jpeg|png|webp);base64,/i.test(photo.src));
+ const refs=await drivePhotoPool(photos,async(photo,index)=>{
   const file=await createJsonFile(reportId+'_foto',{src:photo.src},folder);
-  refs.push(file);delete photo.src;photo.teamPhotoIndex=refs.length-1;
- }
+  delete photo.src;photo.teamPhotoIndex=index;return file;
+ });
  return createJsonFile(reportId,{format:'vistoria-team-v2',document:copy,photos:refs,contentSha256:reportContentHash(document)},folder);
 }
 export async function readPrivateReport(fileId,{withPhotos=true}={}){
@@ -65,14 +71,13 @@ export async function readPrivateReport(fileId,{withPhotos=true}={}){
  if(packet.format!=='vistoria-team-v2')return packet;
  const doc=packet.document;
  const groups=[...doc.records.map(r=>r.photos),...(doc.deletedPoints||[]).map(x=>x.point?.photos),doc.pending?.photos].filter(Array.isArray);
- for(const group of groups)for(const photo of group){
-  if(!Number.isInteger(photo.teamPhotoIndex)||!withPhotos)continue;
+ if(withPhotos)await drivePhotoPool(groups.flat().filter(photo=>Number.isInteger(photo?.teamPhotoIndex)),async photo=>{
   const id=packet.photos[photo.teamPhotoIndex];
   if(!id)throw Error('Referência de foto ausente');
   const data=await readJsonFile(id);
   if(typeof data.src!=='string')throw Error('Foto inválida');
   photo.src=data.src;delete photo.teamPhotoIndex;
- }
+ });
  if(withPhotos&&packet.contentSha256!==undefined&&reportContentHash(doc)!==packet.contentSha256)throw Error('Integridade SHA-256 da vistoria ou das fotos não confirmada');
  return doc;
 }
