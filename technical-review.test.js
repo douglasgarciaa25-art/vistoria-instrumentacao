@@ -36,14 +36,14 @@ test('extrai só uma sugestão válida; rejeita respostas incompletas',()=>{
  assert.throws(()=>extractReview({choices:[{finish_reason:'length',message:{content:'Incompleto'}}]}));
  assert.throws(()=>extractReview({choices:[{finish_reason:'stop',message:{content:''}}]}));
 });
-test('interface local oferece aprovação e desfazer',()=>{
+test('reescrita desativada no aplicativo e no cache offline; módulo legado permanece isolado',()=>{
  const js=readFileSync('technical-review.js','utf8');
  const drive=readFileSync('google-drive-sync.js','utf8');
  const html=readFileSync('index.html','utf8');
  const sw=readFileSync('sw.js','utf8');
  const vercel=JSON.parse(readFileSync('vercel.json','utf8'));
- assert.ok(html.includes('<script src="technical-review.js"></script>'));
- assert.ok(sw.includes("'/technical-review.js'"));
+ assert.ok(!html.includes('<script src="technical-review.js"></script>'));
+ assert.ok(!sw.includes("'/technical-review.js'"));
  assert.ok(vercel.routes.some(r=>r.src==='/api/technical-review'));
  assert.ok(js.includes("field.value!==pending.original"));
  assert.ok(js.includes('Usar texto revisado'));
