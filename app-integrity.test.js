@@ -860,7 +860,7 @@ test('histórico compacto mantém os comandos originais e unifica situação',()
  assert.doesNotThrow(()=>new vm.Script(pdf));
  assert.match(src,/documentsActions\.append\(\$\('pdfAll'\),\$\('backupAll'\)\)/);
  assert.match(src,/\$\('newReport'\)\.hidden=true/);
- assert.match(src,/\$\('newReport'\)\.click\(\)/);
+ assert.match(readFileSync('edit-saved.js','utf8'),/\$\('newReport'\)\.click\(\)/);
  assert.match(src,/\$\('filterStatus'\)\.closest\('label'\)\.hidden=true/);
  assert.match(src,/vistoriaSetSituation\(situation\.value,situation\)/);
  assert.match(src,/\$\('quickSave'\)\.onclick=\(\)=>\$\('saveReport'\)\.click\(\)/);
