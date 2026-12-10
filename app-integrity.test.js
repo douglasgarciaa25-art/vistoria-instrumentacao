@@ -1047,3 +1047,14 @@ test('editor apresenta nova vistoria e edição antes da identificação e prese
 });
 
  test('escolha explícita não cria rascunho antes do clique e abertura direta mantém formulário',()=>{const edit=readFileSync('edit-saved.js','utf8'),layout=readFileSync('layout.js','utf8'),history=readFileSync('history.js','utf8');assert.ok(layout.includes("show('editor',true,'choose')"));assert.ok(edit.includes("window.VistoriaInspectionEntry={choose:()=>setEntryMode('choose'),show:()=>setEntryMode('form')}"));assert.ok(edit.includes("entryMode==='search'?'choose':'search'"));assert.ok(history.includes("window.VistoriaInspectionEntry?.show();"));assert.ok(layout.includes("entryMode='form'"));});
+
+
+test('cancelar ou descartar ponto recolhe formulário sem excluir pontos salvos',()=>{
+ const source=readFileSync('point-actions.js','utf8');
+ const start=source.indexOf(' function retractAfterCancel(){'),end=source.indexOf(" const cancel=$('cancel')",start);
+ let chosen=0,scroll=0;const context={weeklyVistoriaReturn:null,activeReportId:'A',window:{VistoriaInspectionEntry:{choose:()=>chosen++},scrollTo:()=>scroll++},$:()=>({scrollIntoView(){}})};
+ vm.runInNewContext(source.slice(start,end)+';retractAfterCancel()',context);assert.equal(chosen,1);assert.equal(scroll,1);
+ context.weeklyVistoriaReturn={reportId:'A'};vm.runInNewContext(source.slice(start,end)+';retractAfterCancel()',context);assert.equal(chosen,1);
+ assert.match(source,/originalCancel\?\.call\(this,event\);\s*retractAfterCancel\(\)/);
+ assert.match(source,/reset\(\);render\(\);save\(\);retractAfterCancel\(\)/);
+});
