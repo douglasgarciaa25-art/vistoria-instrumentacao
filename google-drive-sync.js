@@ -589,7 +589,7 @@
   async function reportRequest(method='GET',id='',body=null,history=false,trash=false,version=null,part=null,downloadRevision=null,stateOnly=false){
     assertReady();
     if(method==='POST'&&body?.document){const bytes=new TextEncoder().encode(JSON.stringify(body.document));if(bytes.length>3000000){if(bytes.length>60000000)throw Error('Relatório acima de 60 MB. Reduza as fotos.');const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Acesso não aprovado');const uploadToken=accessToken,uploadSubject=member.google_subject;const checkUploadSession=()=>{if(accessToken!==uploadToken||!validToken()||queueMember?.google_subject!==uploadSubject)throw Error('Sessão alterada durante o envio em partes');};checkUploadSession();const hash=await digest(body.document);const queueKey='vistoria-upload:'+member.google_subject+':'+id;let pending;try{pending=JSON.parse(localStorage.getItem(queueKey)||'null');}catch{}if(!pending||pending.hash!==hash||pending.revision!==body.revision||Date.now()-pending.created>86400000){pending={upload_id:crypto.randomUUID(),hash,revision:body.revision,created:Date.now()};localStorage.setItem(queueKey,JSON.stringify(pending));}const upload_id=pending.upload_id;const size=750000;const total=Math.ceil(bytes.length/size);checkUploadSession();const staged=await reportRequest('POST',id,{action:'upload-status',upload_id,revision:body.revision});if(!Array.isArray(staged.parts)||staged.parts.length>total||staged.parts.some(p=>!Number.isSafeInteger(p)||p<0||p>=total)||new Set(staged.parts).size!==staged.parts.length)throw Error('Recibo de partes inválido');const received=new Set(staged.parts);for(let part=0;part<total;part++){checkUploadSession();if(received.has(part))continue;const chunk=bytes.subarray(part*size,(part+1)*size);let binary='';for(let i=0;i<chunk.length;i+=8192)binary+=String.fromCharCode(...chunk.subarray(i,i+8192));const ack=await reportRequest('POST',id,{action:'upload-part',upload_id,part,payload:btoa(binary),revision:body.revision});if(ack?.ok!==true)throw Error('Parte não confirmada');setTeamSyncStatus('Enviando relatório: '+(part+1)+'/'+total);}const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');checkUploadSession();const result=await reportRequest('POST',id,{action:'upload-finish',upload_id,total,revision:body.revision,sha256,...(body.deletedAt?{deletedAt:body.deletedAt}:{})});if(result.content_sha256!==undefined&&result.content_sha256!==hash)throw Error('Integridade do recibo de envio em partes não confirmada');localStorage.removeItem(queueKey);return result;}}
-    const r=await fetch('/api/team-reports'+(id?'?id='+encodeURIComponent(id)+(history?'&history=1':version!==null?'&version='+encodeURIComponent(version):'')+(part!==null?'&part='+part+'&revision='+encodeURIComponent(downloadRevision):'')+(stateOnly==='trash-details'?'&trash-details=1':stateOnly?'&state=1':''):(trash==='state'?'?trash-state=1':trash?'?trash=1':'')),{method,cache:'no-store',signal:AbortSignal.timeout(60000),headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+    const r=await fetch('/api/team-reports'+(id?'?id='+encodeURIComponent(id)+(history?'&history=1':version!==null?'&version='+encodeURIComponent(version):'')+(part!==null?'&part='+part+'&revision='+encodeURIComponent(downloadRevision):'')+(stateOnly==='trash-details'?'&trash-details=1':stateOnly==='receipt'?'&receipt=1':stateOnly?'&state=1':''):(trash==='state'?'?trash-state=1':trash?'?trash=1':'')),{method,cache:'no-store',signal:AbortSignal.timeout(60000),headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
     const d=await r.json().catch(()=>({error:'Servidor da equipe indisponível (HTTP '+r.status+').'}));if(!r.ok||d.error)throw Object.assign(Error(d.error||'Falha na vistoria compartilhada'),{status:r.status});if(d.segmented){if(!Number.isInteger(d.total)||d.total<1||d.total>80)throw Error('Quantidade de partes inválida');const chunks=[];let length=0;for(let i=0;i<d.total;i++){const p=await reportRequest('GET',id,null,false,false,version,i,d.revision);if(p.part!==i||p.total!==d.total||p.revision!==d.revision)throw Error('Download inconsistente');const chunk=Uint8Array.from(atob(p.payload),c=>c.charCodeAt(0));chunks.push(chunk);length+=chunk.length;}const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}const document=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));if(d.content_sha256!==undefined&&await digest(document)!==d.content_sha256)throw Error('Integridade do download em partes não confirmada');return {...d,document};}if(d.document&&d.content_sha256!==undefined&&await digest(d.document)!==d.content_sha256)throw Error('Integridade do download não confirmada');if(method==='POST'&&body?.document&&d.content_sha256!==undefined&&await digest(body.document)!==d.content_sha256)throw Error('Integridade do recibo não confirmada');return d;
   }
   // Alertas por ID de vistoria, somente após confirmação do servidor.
@@ -742,8 +742,10 @@
     const key='vistoria-team-baseline:'+account,baseline=JSON.parse(localStorage.getItem(key)||'{}');
     const previous=baseline[id];
     if(remote&&previous&&remote.revision>previous.revision){
-      const packet=await reportRequest('GET',id);
-      if(sessionOK()&&packet.revision===remote.revision&&validate({id,document:packet.document})&&sameEditorDocument(row.document,packet.document)){
+      let equal=false;
+      try{equal=await canonicalReceiptMatches(id,remote.revision,row.document);}catch(e){if(e?.status!==404)throw e;}
+      if(!equal){const packet=await reportRequest('GET',id);equal=packet.revision===remote.revision&&validate({id,document:packet.document})&&sameEditorDocument(row.document,packet.document);}
+      if(sessionOK()&&equal){
         const job=(await window.VistoriaBackground?.list?.()||[]).find(j=>j.subject===account&&j.id===id&&['pending','conflict'].includes(j.state));
         if(job&&job.hash===hash&&job.revision<remote.revision)await window.VistoriaBackground?.confirmReceipt?.(job,remote.revision);
         if(!sessionOK()||!await activeMatchesSaved(id,hash))throw Error('Edição alterada; dados preservados.');
@@ -1148,6 +1150,14 @@
   }
   // Uma revisão posterior pode conter outras edições. Confirmar o envio antigo
   // apenas por igualdade de conteúdo em uma revisão autenticada, nunca pela revisão numérica.
+  async function canonicalReceiptMatches(id,revision,document){
+    const receipt=await reportRequest('GET',id,null,false,false,revision,null,null,'receipt');
+    if(receipt.report_id!==id||receipt.revision!==revision||!/^[a-f0-9]{64}$/.test(receipt.canonical_sha256||''))return false;
+    const {canonicalReport}=await import('./team-merge.mjs');
+    const bytes=new TextEncoder().encode(canonicalReport(document));
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    return hash===receipt.canonical_sha256;
+  }
   async function verifiedQueuedReceipt(job,item,account,token){
     const sessionOK=()=>token===accessToken&&validToken()&&queueMember?.google_subject===account&&job.subject===account;
     if(!sessionOK()||!item||item.report_id!==job.id||item.revision<=job.revision)return null;
@@ -1155,8 +1165,11 @@
     for(const revision of revisions){
       if(!sessionOK())return null;
       try{
+        if(job.document&&!job.integrityError&&await digest(job.document)===job.hash){
+          try{if(await canonicalReceiptMatches(job.id,revision,job.document)&&sessionOK())return {revision,document:job.document};}catch(e){if(e?.status!==404)throw e;}
+        }
         const packet=await reportRequest('GET',job.id,null,false,false,revision);
-        if(packet.revision===revision&&packet.document&&await confirmedTeamBase(packet.document,job.hash)&&sessionOK())return packet;
+        if(packet.revision===revision&&packet.document&&(await confirmedTeamBase(packet.document,job.hash)||(job.document&&!job.integrityError&&await digest(job.document)===job.hash&&sameEditorDocument(packet.document,job.document)))&&sessionOK())return {revision,document:job.document||packet.document};
       }catch(e){if(e?.status!==404)throw e;}
     }
     return null;
