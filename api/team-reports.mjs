@@ -109,6 +109,20 @@ async function teamTrend(){
  if(!trendPending)trendPending=buildTeamTrend().then(data=>{trendCache={at:Date.now(),data};return data;}).finally(()=>{trendPending=null;});
  return trendPending;
 }
+// Revisões do Drive são imutáveis. Reutilizar os bytes de um único relatório grande
+// por instância reduz releituras das mesmas fotos durante o download segmentado.
+let largeDownload=null;
+async function readDownloadBytes(fileId,partRequested){
+ const now=Date.now();
+ if(partRequested&&largeDownload?.fileId===fileId&&largeDownload.expires>now){
+  largeDownload.expires=now+120000;return largeDownload.value;
+ }
+ const document=await readPrivateReport(fileId);
+ const bytes=Buffer.from(JSON.stringify(document),'utf8');
+ const value={document,bytes,content_sha256:createHash('sha256').update(bytes).digest('hex')};
+ if(bytes.length>3000000&&bytes.length<=60000000)largeDownload={fileId,expires:now+120000,value:{bytes,content_sha256:value.content_sha256}};
+ return value;
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  const reply=(s,b)=>res.status(s).json(b);
@@ -176,9 +190,7 @@ export default async function handler(req,res){
  if(req.query?.history==='1'){const history=await teamDb('vistoria_audit?report_id=eq.'+encodeURIComponent(id)+'&select=action,revision,occurred_at,actor_subject,actor_name,drive_file_id&order=occurred_at.desc');const pointHistory=await teamDb('vistoria_point_audit?report_id=eq.'+encodeURIComponent(id)+'&select=point_id,action,revision,occurred_at,actor_subject,actor_name,tag_snapshot,work_order_snapshot,previous_status,current_status&order=occurred_at.desc&limit=500');const members=await teamDb('vistoria_members?select=google_subject,email');const names=new Map(members.map(v=>[v.google_subject,v.email]));return reply(200,{history:history.map(({drive_file_id,...event})=>({...event,actor_email:names.get(event.actor_subject)||null,available:!!drive_file_id})),pointHistory:pointHistory.map(event=>({...event,actor_email:names.get(event.actor_subject)||null}))});}
  let fileId=old.drive_file_id;let selectedRevision=old.revision;
  if(req.query?.version){const version=String(req.query.version);if(!/^\d{1,12}$/.test(version))return reply(400,{error:'Revisão inválida'});const requested=Number(version);if(requested===old.revision&&old.drive_file_id){fileId=old.drive_file_id;}else{const events=await teamDb('vistoria_audit?report_id=eq.'+encodeURIComponent(id)+'&revision=eq.'+version+'&select=drive_file_id');const file=events.find(e=>e.drive_file_id)?.drive_file_id;if(!file)return reply(404,{error:'Conteúdo desta revisão não está indexado'});fileId=file;}selectedRevision=requested;}
- const document=await readPrivateReport(fileId);
- const bytes=Buffer.from(JSON.stringify(document),'utf8');
- const content_sha256=createHash('sha256').update(bytes).digest('hex');
+ const {document,bytes,content_sha256}=await readDownloadBytes(fileId,req.query?.part!==undefined);
  if(req.query?.part!==undefined){const part=Number(req.query.part);const total=Math.ceil(bytes.length/750000);if(String(req.query.revision)!==String(selectedRevision))return reply(409,{error:'Revisão alterada durante download'});if(!Number.isInteger(part)||part<0||part>=total)return reply(400,{error:'Parte inválida'});return reply(200,{payload:bytes.subarray(part*750000,(part+1)*750000).toString('base64'),part,total,revision:selectedRevision});}
  if(bytes.length>3000000)return reply(200,{segmented:true,total:Math.ceil(bytes.length/750000),revision:selectedRevision,owner:old.owner_subject,content_sha256});
  return reply(200,{document,revision:selectedRevision,owner:old.owner_subject});
@@ -224,16 +236,37 @@ export default async function handler(req,res){
  const scope='vistoria_upload_parts?owner_subject=eq.'+encodeURIComponent(m.google_subject)+'&report_id=eq.'+encodeURIComponent(id)+'&upload_id=eq.'+upload;
  if(req.body.action==='upload-status'){const parts=await teamDb(scope+'&select=part&order=part.asc');return reply(200,{parts:parts.map(p=>p.part)});}
  if(req.body.action==='upload-part'){
- const {part,payload}=req.body;if(!Number.isInteger(part)||part<0||part>15||typeof payload!=='string'||payload.length>1000000||! /^[A-Za-z0-9+/=]+$/.test(payload))return reply(400,{error:'Parte inválida'});
- const existing=await teamDb(ownerScope+'&select=report_id,upload_id,part&limit=65');if(existing.length>=64&&!existing.some(p=>p.report_id===id&&p.upload_id===upload&&p.part===part))return reply(429,{error:'Limite de envios temporários atingido. Conclua os envios pendentes.'});
+ const {part,payload}=req.body;if(!Number.isInteger(part)||part<0||part>79||typeof payload!=='string'||payload.length>1000000||! /^[A-Za-z0-9+/=]+$/.test(payload))return reply(400,{error:'Parte inválida'});
+ const existing=await teamDb(ownerScope+'&select=report_id,upload_id,part&limit=241');if(existing.length>=240&&!existing.some(p=>p.report_id===id&&p.upload_id===upload&&p.part===part))return reply(429,{error:'Limite de envios temporários atingido. Conclua os envios pendentes.'});
  await teamDb('vistoria_upload_parts?on_conflict=owner_subject,report_id,upload_id,part',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({owner_subject:m.google_subject,report_id:id,upload_id:upload,part,payload})});return reply(200,{ok:true});
  }
- const total=req.body.total;if(!Number.isInteger(total)||total<1||total>16)return reply(400,{error:'Quantidade inválida'});
- const parts=await teamDb(scope+'&select=part,payload&order=part.asc');if(parts.length!==total||parts.some((p,i)=>p.part!==i))return reply(409,{error:'Envio incompleto'});
- try{const bytes=Buffer.concat(parts.map(p=>Buffer.from(p.payload,'base64')));if(req.body.sha256&&createHash('sha256').update(bytes).digest('hex')!==req.body.sha256)return reply(400,{error:'Integridade do envio inválida'});doc=JSON.parse(bytes.toString('utf8'));}catch{return reply(400,{error:'Documento inválido'});}
+ const total=req.body.total;if(!Number.isInteger(total)||total<1||total>80)return reply(400,{error:'Quantidade inválida'});
+ const staged=await teamDb(scope+'&select=part&order=part.asc');
+ if(!Array.isArray(staged)||staged.length!==total||staged.some((p,i)=>p.part!==i))return reply(409,{error:'Envio incompleto'});
+ try{
+  // Ler em páginas pequenas evita respostas de dezenas de MB da API do banco.
+  const chunks=new Array(total);
+  for(let start=0;start<total;start+=12){
+   const ranges=[];for(let from=start;from<Math.min(start+12,total);from+=4)ranges.push([from,Math.min(from+3,total-1)]);
+   await Promise.all(ranges.map(async([from,to])=>{
+    const rows=await teamDb(scope+'&select=part,payload&order=part.asc&part=gte.'+from+'&part=lte.'+to);
+    if(!Array.isArray(rows)||rows.length!==to-from+1||rows.some((p,i)=>p.part!==from+i))throw Error('Envio incompleto');
+    for(const p of rows){
+     if(typeof p.payload!=='string'||p.payload.length>1000000)throw Error('Parte inválida');
+     const chunk=Buffer.from(p.payload,'base64');
+     if(!chunk.length||chunk.length>750000||(p.part<total-1&&chunk.length!==750000))throw Error('Tamanho de parte inválido');
+     chunks[p.part]=chunk;
+    }
+   }));
+  }
+  const bytes=Buffer.concat(chunks);
+  if(bytes.length>60000000)return reply(400,{error:'Vistoria acima de 60 MB'});
+  if(!/^[a-f0-9]{64}$/.test(req.body.sha256||'')||createHash('sha256').update(bytes).digest('hex')!==req.body.sha256)return reply(400,{error:'Integridade do envio inválida'});
+  doc=JSON.parse(bytes.toString('utf8'));
+ }catch{return reply(400,{error:'Documento inválido ou incompleto'});}
  }
 
- if(!doc||typeof doc!=='object'||Array.isArray(doc)||!doc.meta||!Array.isArray(doc.records)||Buffer.byteLength(JSON.stringify(doc),'utf8')>(['upload-finish','patch-fields'].includes(req.body?.action)?12000000:3500000))return reply(400,{error:'Documento inválido ou grande demais'});
+ if(!doc||typeof doc!=='object'||Array.isArray(doc)||!doc.meta||!Array.isArray(doc.records)||Buffer.byteLength(JSON.stringify(doc),'utf8')>(['upload-finish','patch-fields'].includes(req.body?.action)?60000000:3500000))return reply(400,{error:'Documento inválido ou grande demais'});
  if(old?.deleted_at||Number(req.body.revision)!==(old?.revision||0))return reply(409,{error:'Versão desatualizada'});
  // Somente diferenças entre IDs permanentes recebem autoria verificável.
  let events;
