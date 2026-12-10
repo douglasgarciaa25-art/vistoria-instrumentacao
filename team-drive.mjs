@@ -66,6 +66,12 @@ export async function createPrivateReport(reportId,document){
  });
  return createJsonFile(reportId,{format:'vistoria-team-v2',document:copy,photos:refs,contentSha256:reportContentHash(document)},folder);
 }
+// The manifest hash is recorded only after every photo write passes its Drive MD5 check.
+export async function readReportReceipt(fileId){
+ const packet=await readJsonFile(fileId);
+ if(packet.format!=='vistoria-team-v2'||!packet.document?.meta||!Array.isArray(packet.document.records)||!Array.isArray(packet.photos)||!/^[a-f0-9]{64}$/.test(packet.contentSha256||''))return null;
+ return {canonical_sha256:packet.contentSha256,photo_count:packet.photos.length};
+}
 export async function readPrivateReport(fileId,{withPhotos=true}={}){
  const packet=await readJsonFile(fileId);
  if(packet.format!=='vistoria-team-v2')return packet;
