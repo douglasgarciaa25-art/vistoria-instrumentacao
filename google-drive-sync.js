@@ -1165,11 +1165,12 @@
     for(const revision of revisions){
       if(!sessionOK())return null;
       try{
-        if(job.document&&!job.integrityError&&await digest(job.document)===job.hash){
+        const validJob=job.document&&!job.integrityError&&await digest(job.document)===job.hash;
+        if(validJob){
           try{if(await canonicalReceiptMatches(job.id,revision,job.document)&&sessionOK())return {revision,document:job.document};}catch(e){if(e?.status!==404)throw e;}
         }
         const packet=await reportRequest('GET',job.id,null,false,false,revision);
-        if(packet.revision===revision&&packet.document&&(await confirmedTeamBase(packet.document,job.hash)||(job.document&&!job.integrityError&&await digest(job.document)===job.hash&&sameEditorDocument(packet.document,job.document)))&&sessionOK())return {revision,document:job.document||packet.document};
+        if(packet.revision===revision&&packet.document&&(await confirmedTeamBase(packet.document,job.hash)||(validJob&&sameEditorDocument(packet.document,job.document)))&&sessionOK())return {revision,document:validJob?job.document:packet.document};
       }catch(e){if(e?.status!==404)throw e;}
     }
     return null;
