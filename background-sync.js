@@ -43,7 +43,7 @@
  const putIfAbsent=job=>{
   const key=keyFor(job?.subject,job?.id);
   if(job.state!=='pending'||!job.document||!job.hash||!job.generation)throw Error('Envio inválido');
-  return transaction('readwrite',(s,t,done)=>{const q=s.get(key);q.onsuccess=()=>{const current=q.result;if(current&&!(current.state==='sent'&&current.newRevision===job.revision)){done(false);return;}s.put({...job,key,queuedAt:new Date().toISOString()});done(true);};});
+  return transaction('readwrite',(s,t,done)=>{const q=s.get(key);q.onsuccess=()=>{const current=q.result;if(current&&!(current.state==='sent'&&Number.isSafeInteger(current.newRevision)&&current.newRevision<=job.revision)){done(false);return;}s.put({...job,key,queuedAt:new Date().toISOString()});done(true);};});
  };
  async function confirmConflict(job,revision,incorporated=false){
   if(!Number.isSafeInteger(revision)||revision<=job.revision)return false;
@@ -121,8 +121,8 @@
   const time=j=>{const t=Date.parse(j.queuedAt);return Number.isFinite(t)?t:0;};
   return [...jobs].sort((a,b)=>{const ta=time(a),tb=time(b),oldA=now-ta>=300000,oldB=now-tb>=300000;if(oldA!==oldB)return oldA?-1:1;return oldA?ta-tb:tb-ta;});
  }
- async function run(expectedSubject=null,foregroundSession=null){
-  const jobs=(await list()).filter(j=>j.state==='pending');
+ async function run(expectedSubject=null,foregroundSession=null,onlyId=null){
+  const jobs=(await list()).filter(j=>j.state==='pending'&&(!onlyId||j.id===onlyId));
   if(!jobs.length)return {authenticated:false,pending:0};
   const session=async()=>{if(foregroundSession)return await foregroundSession();const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(20000):undefined});return response.ok?await response.json():null;};
   const auth=await session();if(!auth)return;
@@ -148,6 +148,7 @@
       headers:{Authorization:'Bearer '+fresh.access_token,'Content-Type':'application/json'},body:JSON.stringify(body)});
     };
     let response;
+    await checkpoint(job,lease,{lastError:null,stage:'verificando',lastAttempt:new Date().toISOString()});
     if(bytes.length>60000000){await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);continue;}
     // Verificar os bytes persistidos antes de transmitir. Um registro corrompido ou
     // alterado fora do fluxo normal nunca deve receber recibo de envio válido.
@@ -163,10 +164,11 @@
      const upload_id=job.upload_id||crypto.randomUUID();
      await checkpoint(job,lease,{upload_id});
      const base={upload_id,revision:job.revision};
+     await checkpoint(job,lease,{stage:'consultando partes'});
      const staged=await request({...base,action:'upload-status'});
      if(!staged.ok){
       if([400,403,404,409].includes(staged.status)){await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);continue;}
-      throw Error('Falha temporária ao consultar partes');
+      throw Error('Consulta de partes: HTTP '+staged.status);
      }
      const size=750000,total=Math.ceil(bytes.length/size);
      // Um recibo de partes malformado não pode autorizar pular bytes.
@@ -183,12 +185,13 @@
       const chunk=bytes.subarray(part*size,(part+1)*size);
       let binary='';for(let i=0;i<chunk.length;i+=8192)binary+=String.fromCharCode(...chunk.subarray(i,i+8192));
       const result=await request({...base,action:'upload-part',part,payload:btoa(binary)});
-      if(!successStatus(result.status))throw Error('Parte não enviada');
+      if(!successStatus(result.status))throw Error('Parte '+(part+1)+'/'+total+': HTTP '+result.status);
       // HTTP 2xx sozinho não comprova que a parte foi armazenada.
       const receipt=await result.json();
       if(!receipt||receipt.ok!==true)throw Error('Recibo da parte inválido');
-      await checkpoint(job,lease,{progress:part+1,total});
+      await checkpoint(job,lease,{stage:'enviando partes',progress:part+1,total});
      }
+     await checkpoint(job,lease,{stage:'confirmando revisão'});
      response=await request({...base,action:'upload-finish',total,sha256:job.hash});
     }
     if(response.ok){
@@ -198,11 +201,14 @@
      await change(job,{document:null,state:'sent',newRevision:result.revision,finishedAt:new Date().toISOString(),lease:null,leaseUntil:0},lease);
     }else if([400,403,404,409].includes(response.status))
      await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);
-    else throw Error('Envio temporariamente indisponível');
+    else throw Error('Confirmação de envio: HTTP '+response.status);
    }catch(error){
     // Uma falha de rede, recibo ou JSON de um ponto não deve impedir os demais
     // pontos da mesma conta de serem enviados. A cópia permanece na fila.
     // Não persistir tokens, respostas do servidor nem detalhes sensíveis.
+    const message=String(error?.message||'Falha de rede');
+    const safe=/^(Consulta de partes: HTTP \d{3}|Parte \d+\/\d+: HTTP \d{3}|Confirmação de envio: HTTP \d{3}|Recibo de partes inválido|Recibo da parte inválido|Recibo da revisão inválido|Integridade do recibo não confirmada|Sessão não disponível para continuar o envio|Conta alterada durante o envio|Fila alterada.*)$/.test(message)?message:'Falha de rede ou armazenamento local';
+    await change(job,{lastError:safe,lastAttempt:new Date().toISOString()},lease).catch(()=>{});
     if(typeof console!=='undefined'&&console.warn)
      console.warn('Envio em segundo plano pendente; nova tentativa necessária.');
    }finally{
