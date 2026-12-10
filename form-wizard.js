@@ -1102,7 +1102,7 @@
  $('reportArea').addEventListener('change',()=>{applyReportArea();save();});
  $('area').addEventListener('input',()=>{inheritedArea='';});
  const oldBlankReport=blankReport;
- blankReport=function(){const result=oldBlankReport.apply(this,arguments);reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
+ blankReport=function(){const result=oldBlankReport.apply(this,arguments);$('author').value=window.VistoriaGoogleDrive?.currentTechnician?.()||'';reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
  const oldReset=reset;
  reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
