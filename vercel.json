@@ -43,7 +43,10 @@
           "node_modules/pdfjs-dist/legacy/build/pdf.min.mjs",
           "node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs",
           "node_modules/pdfjs-dist/LICENSE",
-          "node_modules/pdfjs-dist/package.json"
+          "node_modules/pdfjs-dist/package.json",
+          "node_modules/heic-to/dist/iife/heic-to.js",
+          "node_modules/heic-to/LICENSE",
+          "node_modules/heic-to/package.json"
         ]
       }
     },
@@ -116,6 +119,14 @@
     }
   ],
   "routes": [
+    {
+      "src": "/photo-codec/1\\.6\\.7/decoder\\.js",
+      "dest": "/api/pdf-preview-assets.mjs?asset=heic"
+    },
+    {
+      "src": "/photo-codec/1\\.6\\.7/license\\.txt",
+      "dest": "/api/pdf-preview-assets.mjs?asset=heicLicense"
+    },
     {
       "src": "/api/finalized-pdf-index",
       "dest": "/api/team-trash-retention.mjs?pdfIndex=1"
