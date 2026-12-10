@@ -885,7 +885,7 @@ async function restoreBackup(files){
  if(window.importEquipmentCatalog&&Array.isArray(backup.equipment))await window.importEquipmentCatalog(backup.equipment);
  notify(imported.length+' importada(s) · '+identical+' idêntica(s) · '+skipped+' diferença(s) mantida(s) apenas no aparelho.');
 }
-function checkPending(d){if(!d.pending)return true;const p=d.pending;return p.fields&&itemKeys.every(k=>typeof p.fields[k]==='string'||(['pointWorkOrder','inspectionType','checklistData','completionDate','completionWork','completionBy','analysisHistory','analysisDraft'].includes(k)&&p.fields[k]===undefined))&&Array.isArray(p.photos)&&p.photos.length<=20&&p.photos.every(v=>typeof v.caption==='string'&&typeof v.src==='string'&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(v.src))&&(p.editing===null||Number.isInteger(p.editing)&&p.editing>=0&&p.editing<d.records.length)}
+function checkPending(d){if(!d.pending)return true;const p=d.pending;return p.fields&&itemKeys.every(k=>typeof p.fields[k]==='string'||(['pointWorkOrder','inspectionType','checklistData','completionDate','completionWork','completionBy','analysisHistory','analysisDraft'].includes(k)&&p.fields[k]===undefined))&&Array.isArray(p.photos)&&p.photos.length<=50&&p.photos.every(v=>typeof v.caption==='string'&&typeof v.src==='string'&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(v.src))&&(p.editing===null||Number.isInteger(p.editing)&&p.editing>=0&&p.editing<d.records.length)}
 $('restore').onchange=async e=>{const files=Array.from(e.target.files||[]);if(!files.length)return;try{await guarded(()=>restoreBackup(files));}finally{e.target.value='';}};
 // Block typing only while loading the previous draft so it cannot overwrite new input.
 document.querySelector('main').inert=true;
