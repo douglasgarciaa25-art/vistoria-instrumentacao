@@ -7,7 +7,7 @@ import {approvedMember,teamDb} from '../team-auth.mjs';
 import {pointChanges} from '../point-audit-core.mjs';
 import {applyReportDelta,canonicalReport} from '../team-merge.mjs';
 import {parseTeamOsQuery,parseTeamOsBatch,scanTeamOsPage} from '../team-os-search.mjs';
-import {createPrivateReport,readPrivateReport} from '../team-drive.mjs';
+import {createPrivateReport,readPrivateReport,readReportReceipt} from '../team-drive.mjs';
 // Resumo da revisão excluída, sem transferir fotos nem o documento completo.
 export async function trashSummary(row,{db=teamDb,read=readPrivateReport}={}){
  const clean=(v,n=180)=>typeof v==='string'?v.trim().slice(0,n):'';
@@ -190,6 +190,13 @@ export default async function handler(req,res){
  if(req.query?.history==='1'){const history=await teamDb('vistoria_audit?report_id=eq.'+encodeURIComponent(id)+'&select=action,revision,occurred_at,actor_subject,actor_name,drive_file_id&order=occurred_at.desc');const pointHistory=await teamDb('vistoria_point_audit?report_id=eq.'+encodeURIComponent(id)+'&select=point_id,action,revision,occurred_at,actor_subject,actor_name,tag_snapshot,work_order_snapshot,previous_status,current_status&order=occurred_at.desc&limit=500');const members=await teamDb('vistoria_members?select=google_subject,email');const names=new Map(members.map(v=>[v.google_subject,v.email]));return reply(200,{history:history.map(({drive_file_id,...event})=>({...event,actor_email:names.get(event.actor_subject)||null,available:!!drive_file_id})),pointHistory:pointHistory.map(event=>({...event,actor_email:names.get(event.actor_subject)||null}))});}
  let fileId=old.drive_file_id;let selectedRevision=old.revision;
  if(req.query?.version){const version=String(req.query.version);if(!/^\d{1,12}$/.test(version))return reply(400,{error:'Revisão inválida'});const requested=Number(version);if(requested===old.revision&&old.drive_file_id){fileId=old.drive_file_id;}else{const events=await teamDb('vistoria_audit?report_id=eq.'+encodeURIComponent(id)+'&revision=eq.'+version+'&select=drive_file_id');const file=events.find(e=>e.drive_file_id)?.drive_file_id;if(!file)return reply(404,{error:'Conteúdo desta revisão não está indexado'});fileId=file;}selectedRevision=requested;}
+ if(req.query?.receipt==='1'){
+  const receipt=await readReportReceipt(fileId);
+  if(!receipt)return reply(404,{error:'Recibo de conteúdo indisponível'});
+  const latest=(await teamDb(filter))[0];
+  if(!latest||latest.deleted_at||latest.purged_at||latest.revision!==old.revision)return reply(409,{error:'Revisão alterada durante confirmação'});
+  return reply(200,{report_id:id,revision:selectedRevision,...receipt});
+ }
  const {document,bytes,content_sha256}=await readDownloadBytes(fileId,req.query?.part!==undefined);
  if(req.query?.part!==undefined){const part=Number(req.query.part);const total=Math.ceil(bytes.length/750000);if(String(req.query.revision)!==String(selectedRevision))return reply(409,{error:'Revisão alterada durante download'});if(!Number.isInteger(part)||part<0||part>=total)return reply(400,{error:'Parte inválida'});return reply(200,{payload:bytes.subarray(part*750000,(part+1)*750000).toString('base64'),part,total,revision:selectedRevision});}
  if(bytes.length>3000000)return reply(200,{segmented:true,total:Math.ceil(bytes.length/750000),revision:selectedRevision,owner:old.owner_subject,content_sha256});
