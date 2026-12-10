@@ -112,7 +112,7 @@
  const current=document.createElement('div');current.className='current-bar';current.innerHTML='<div><span class="current-dot"></span><span id="activeLabel">Vistoria em edição</span></div><button type="button" class="secondary" id="quickSave">'+icon('check')+'Salvar</button>';editor.insertBefore(current,meta);
  main.append(weekly);
  function show(view,focus=false,entryMode='form'){if(view==='editor'){editor.dataset.inspectionEntry=entryMode;window.VistoriaInspectionEntry?.[entryMode==='choose'?'choose':'show']?.();}if(view==='home'&&home.hidden)filters.open=false;updateWeeklyVistoriaReturn();for(const el of [home,editor,report,storage,weekly])el.hidden=el.id!=='view-'+view;nav.querySelectorAll('button').forEach(b=>{const active=b.dataset.view===view;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});if(focus){window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});const heading=$('view-'+view).querySelector('h2');heading.setAttribute('tabindex','-1');heading.focus({preventScroll:true})}update();if(view==='weekly')document.dispatchEvent(new Event('vistoria-weekly-open'));}
- nav.addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b)show(b.dataset.view,true,b.dataset.view==='editor'&&e.isTrusted&&!weeklyVistoriaReturn?'choose':'form')});
+ nav.addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b)show(b.dataset.view,true,b.dataset.view==='editor'&&e.isTrusted?'choose':'form')});
  main.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)show(b.dataset.go,true)});
  function homeDraftEligible(doc){
   if(!doc||doc.meta?.finalizedAt)return false;
