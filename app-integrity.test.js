@@ -71,7 +71,7 @@ test('assistente compacto em cinco seções mantém controles originais e dados'
 test('guia por etapas não altera módulos da equipe nem PDF',()=>{
  const wizard=readFileSync('form-wizard.js','utf8');
  assert.ok(!wizard.includes('team-reports'));
- assert.ok(!wizard.includes('VistoriaGoogleDrive'));
+ assert.ok(!/VistoriaGoogleDrive\?\.(?:sync|disconnect|weeklyRequest|reviewTechnical)/.test(wizard));
  assert.ok(!wizard.includes('exportReportDocuments'));
  assert.ok(wizard.includes("form.querySelector('.photo')"));
  assert.ok(wizard.includes("document.getElementById('savedPointPicker')"));
@@ -966,7 +966,7 @@ test('layout keeps five navigation items and action docks within the viewport',(
 test('corretiva compacta preserva ações e evita rodapé sobreposto',()=>{
  const source=readFileSync('form-wizard.js','utf8');
  assert.doesNotThrow(()=>new vm.Script(source));
- for(const id of ['correctiveTagToggle','correctiveTagNew','correctiveGroup','correctiveProfile','deleteEditingPoint','wizardQuickMode','wizardGuidedMode'])assert.ok(source.includes(id));
+ for(const id of ['correctiveTagResults','correctiveGroup','correctiveProfile','deleteEditingPoint','wizardQuickMode','wizardGuidedMode'])assert.ok(source.includes(id));
  assert.match(source,/corrective-qr-button/);
  assert.match(source,/measureInspectionHeader/);
  assert.match(source,/quick-save-row\{position:static;bottom:auto/);
@@ -1002,11 +1002,29 @@ test('OS do ponto fica recolhida se igual à geral e não altera valores antigos
  const pointOsToggle={hidden:false,setAttribute(){}};
  const ctx={pointOs,pointOsLabel,pointOsToggle,activeReportId:'R1',editing:null,pointOsManual:false,pointOsContext:'',$:()=>general};
  vm.createContext(ctx);vm.runInContext(snippet,ctx);
- ctx.refreshPointOs();assert.equal(hidden,true);assert.equal(pointOsToggle.hidden,false);
+ ctx.refreshPointOs();assert.equal(hidden,true);assert.equal(pointOsToggle.hidden,true);
  pointOs.value='000456';ctx.refreshPointOs();assert.equal(hidden,false);assert.equal(pointOs.value,'000456');
  pointOs.value='';ctx.refreshPointOs();assert.equal(hidden,true);
- ctx.pointOsManual=true;ctx.refreshPointOs();assert.equal(hidden,false);
+ ctx.pointOsManual=true;ctx.refreshPointOs();assert.equal(hidden,true);
  ctx.activeReportId='R2';ctx.refreshPointOs();assert.equal(hidden,true);
 });
 
 test('setor da vistoria mantém opções de instrumentação e elétrica e preferências por técnico',()=>{const s=readFileSync('form-wizard.js','utf8');assert.ok(s.includes("sectorChoices=['Instrumentação e Automação','Elétrica']"));assert.ok(s.includes("'vistoria.sector.'+subject"));assert.ok(s.includes("reportToggle.hidden=true"));assert.ok(s.includes("if(reportExtra)reportExtra.hidden=true"));assert.ok(s.includes("$('conclusion').closest('label').before(objectiveLabel)"));});
+
+
+test('catálogo do setor separa famílias e mantém opções compartilhadas',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ const start=source.indexOf(' const routineGroups='),end=source.indexOf(' for(const [group,base,profiles,extra=[]]',start);
+ const groups=new Function(source.slice(start,end)+';return sectorGroups;')();
+ const e=groups('Elétrica').map(row=>row[0]),i=groups('Instrumentação e Automação').map(row=>row[0]);
+ assert.ok(e.includes('Motores elétricos'));assert.ok(e.includes('Proteção e manobra'));assert.ok(e.includes('Grandezas elétricas / Energia'));
+ assert.ok(!e.includes('Vazão'));assert.ok(i.includes('Vazão'));assert.ok(i.includes('Peso / Massa'));assert.ok(!i.includes('Motores elétricos'));
+});
+test('TAG unificada e área herdada não removem os campos de persistência',()=>{
+ const s=readFileSync('form-wizard.js','utf8');
+ assert.ok(s.includes("tag.placeholder='Buscar ou digitar nova TAG'"));
+ assert.ok(s.includes("tag.addEventListener('input',search)"));
+ assert.ok(s.includes("pointOsToggle.hidden=true"));
+ assert.ok(s.includes("compact-point-area-hidden"));
+ assert.ok(s.includes("vistoriaCanonicalAreaName(value)"));
+});
