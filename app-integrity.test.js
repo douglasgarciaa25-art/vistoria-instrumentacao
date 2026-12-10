@@ -1028,3 +1028,16 @@ test('TAG unificada e área herdada não removem os campos de persistência',()=
  assert.ok(s.includes("compact-point-area-hidden"));
  assert.ok(s.includes("vistoriaCanonicalAreaName(value)"));
 });
+
+
+test('editor apresenta nova vistoria e edição antes da identificação e preserva abertura pelo apontamento',()=>{
+ const edit=readFileSync('edit-saved.js','utf8'),wizard=readFileSync('form-wizard.js','utf8');
+ assert.doesNotThrow(()=>new vm.Script(edit));assert.doesNotThrow(()=>new vm.Script(wizard));
+ assert.ok(edit.includes('identification.before(entry)'));
+ assert.ok(edit.includes("create.textContent='+ Nova vistoria'"));
+ assert.ok(edit.includes("edit.textContent='Editar existente'"));
+ assert.ok(edit.includes("picker.hidden=!hasPoints||!pickerExpanded"));
+ assert.ok(edit.includes("picker.hidden=true;entry.hidden=true"));
+ assert.ok(wizard.includes("identification.before(typeSection)"));
+ assert.ok(wizard.includes("02 / IDENTIFICAÇÃO DO RELATÓRIO"));
+});
