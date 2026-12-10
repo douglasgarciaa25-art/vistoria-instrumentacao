@@ -314,7 +314,7 @@
   // Atualização solicitada: não iniciar novos ciclos; concluir a unidade de trabalho atual.
   let appUpdatePriority=false;
   async function sync(receiveOnly=false) {
-    if(appUpdatePriority)return;
+    if(appUpdatePriority||manualReportPriority)return;
     if (!enabled || running) return;
     if (!navigator.onLine) { display('Offline: vistorias preservadas no aparelho.'); return; }
     if (!validToken()) { enabled=false; void restoreSession(); return; }
@@ -710,14 +710,23 @@
    }
   }
   // Reenvio individual: usa a revisão remota confirmada e nunca elimina a fila nem a cópia local.
+  let manualReportPriority=null;
   async function retryReportNow(id,button){
    if(!validToken()||navigator.onLine===false)return notify('Conecte-se à internet e à conta Google.');
-   if(teamRunning||fullSyncRunning||historyBusy||busy||appUpdatePriority)return notify('Há uma operação em andamento. O registro permanece salvo.');
+   if(manualReportPriority)return notify('Já existe um envio individual solicitado.');
+   if(appUpdatePriority)return notify('Atualização do aplicativo em andamento.');
    const token=accessToken,account=queueMember?.google_subject;
    if(!account)return notify('Conta da equipe não confirmada.');
    const sessionOK=()=>accessToken===token&&validToken()&&queueMember?.google_subject===account&&!appUpdatePriority;
-   button.disabled=true;button.textContent='Conferindo e enviando…';teamRunning=true;
+   manualReportPriority=id;let ownsTeamLock=false;button.disabled=true;button.textContent='Envio priorizado · aguardando operação atual…';
    try{
+    // Reservar a próxima janela de envio; não interromper uma gravação em curso.
+    while(teamRunning||fullSyncRunning||running||historyBusy||busy){
+     if(!sessionOK()||navigator.onLine===false)throw Error('Conexão alterada; registro preservado.');
+     await new Promise(resolve=>setTimeout(resolve,250));
+    }
+    if(!sessionOK())throw Error('Sessão alterada.');
+    teamRunning=true;ownsTeamLock=true;button.textContent='Conferindo e enviando…';
     if(saveTimer)await persistCurrent();else await persistQueue;
     if(!sessionOK())throw Error('Sessão alterada.');
     const approved=(await teamRequest()).member;if(!sessionOK()||approved?.status!=='approved'||approved.google_subject!==account)throw Error('Conta não confirmada.');
@@ -739,7 +748,7 @@
     await rememberTeamSnapshot(account,id,receipt.revision,row.document);markTeamRenewed(id,receipt.revision);syncRecordFailures.delete(id);
     notify('Envio confirmado na nuvem — revisão '+receipt.revision+'.');
    }catch(e){syncRecordFailures.set(id,e?.message||'Envio não confirmado');notify(e?.message||'Envio não confirmado; dados preservados.');}
-   finally{teamRunning=false;button.disabled=false;button.textContent='Forçar envio desta vistoria';if(sessionOK())await showPendingQueue(queueMember);}
+   finally{if(ownsTeamLock)teamRunning=false;manualReportPriority=null;button.disabled=false;button.textContent='Forçar envio desta vistoria';if(sessionOK()){await showPendingQueue(queueMember);scheduleTeamSync(1000);}}
   }
   async function showPendingQueue(member){
     const host=$('gdrive-queue');if(!host||queueRunning||!member)return;
@@ -1293,7 +1302,7 @@
    finally{equipmentSyncRunning=false;if(equipmentSyncAgain){equipmentSyncAgain=false;void syncSharedEquipment(true);}}
   }
   async function syncTeam(receiveOnly=false){
-    if(appUpdatePriority)return;
+    if(appUpdatePriority||manualReportPriority)return;
     if(teamRunning||!validToken()||navigator.onLine===false)return;
     teamRunning=true;
     const runToken=accessToken;
@@ -1363,7 +1372,7 @@
       let local=await reports();
       const remoteIdsForTrash=new Set(remote.map(x=>x.report_id));
       for(const row of local){
-        if(appUpdatePriority)return;
+        if(appUpdatePriority||manualReportPriority)return;
         if(remoteIdsForTrash.has(row.id)||!isSharedTrashReport(row.id))continue;
         try{
           // O índice recém-validado contém tombstones autenticados. Consultar individualmente apenas IDs ausentes.
@@ -1380,7 +1389,7 @@
       if(receiveOnly!==true){
         const remoteIds=new Set(remote.map(x=>x.report_id));
         for(const item of local){
-          if(appUpdatePriority)return;
+          if(appUpdatePriority||manualReportPriority)return;
           if(queueMember?.google_subject!==member.google_subject||!validToken()||accessToken!==runToken)break;
           if(remoteIds.has(item.id)||held.has(item.id)||queued.has(item.id)||(typeof queuedConflicts!=='undefined'&&queuedConflicts.some(j=>j.id===item.id))||isTeamReport(item.id)||baseline[item.id])continue;
           if(localOnlyDraft(item,baseline[item.id]))continue;
@@ -1407,7 +1416,7 @@
       }
       // A revisão recebida deve atualizar também a vistoria que está aberta.
       for(const item of remote){
-        if(appUpdatePriority)return;
+        if(appUpdatePriority||manualReportPriority)return;
         if(queueMember?.google_subject!==member.google_subject||!validToken()||accessToken!==runToken)break;
         try{
         const marker=await idbReq(db.transaction('draft').objectStore('draft').get('deleted-report:'+item.report_id));
@@ -1552,7 +1561,7 @@
       if(receiveOnly===true&&(teamDeferred||teamConflicts))setResult('Recebimento parcial para PDF. Pendências: '+teamDeferred+'; conflitos: '+teamConflicts+'.'+(failures.length?' '+failures.slice(0,8).join(' | '):''));
       if(receiveOnly===true){await refreshHistory();return;}
       for(const item of remote){
-        if(appUpdatePriority)return;
+        if(appUpdatePriority||manualReportPriority)return;
         if(queued.has(item.report_id))continue;
         if(queueMember?.google_subject!==member.google_subject||!validToken()||accessToken!==runToken)break;
         try{
@@ -2281,7 +2290,7 @@
    throw Error(r.status===403?'Confira a autorização da conta na equipe.':'Conexão automática temporariamente indisponível.');
   }
   async function synchronizeEverything(interactive=false){
-   if(appUpdatePriority)return;
+   if(appUpdatePriority||manualReportPriority)return;
    if(fullSyncRunning)return;
    const visit=frontVisit;
    if(navigator.onLine===false){frontFailureGate.reset();paintFrontSyncAlert();return;}
@@ -2301,10 +2310,10 @@
    const waitIdle=async()=>{for(let i=0;i<100&&(running||teamRunning||areaSyncRunning||equipmentSyncRunning);i++)await new Promise(resolve=>setTimeout(resolve,200));return !(running||teamRunning||areaSyncRunning||equipmentSyncRunning);};
    try{
     if(!await waitIdle()||historyBusy||busy||!historyReady){frontWaitReason=frontBlocker()||'Aguardando disponibilidade dos serviços';return;}
-    if(appUpdatePriority){frontWaitReason='Atualização em andamento';return;}
+    if(appUpdatePriority||manualReportPriority){frontWaitReason=manualReportPriority?'Envio individual priorizado':'Atualização em andamento';return;}
     fullSyncDetail='';frontTeamOutcome=null;if(!retryTeamOnly){frontOtherConfirmation=null;resetFrontStages();frontStageAt=Date.now();}
     if(retryTeamOnly){
-     markFrontStage(1,'running');markFrontStage(6,'running');const team=await syncTeam();markTeamStages(team);
+     markFrontStage(1,'running');markFrontStage(6,'running');const team=await syncTeam();if(manualReportPriority)return;markTeamStages(team);
      if(token!==accessToken||previousOther.epoch!==fullSyncEpoch||!validToken())return;
      if(editorOnlyPending(team)){fullSyncState='pending';fullSyncDetail='Vistoria aguardando salvamento ou conferência local.';frontFailureGate.reset();return;}
      if(!frontTeamOK(team)||!frontTrashOK(team))throw Error(frontTeamDescription(team));
@@ -2322,21 +2331,21 @@
     try{if(core)weekly=await weeklyRequest('POST',core.monday(today),{action:'sync-own-status',retry:interactive||persistentSessionConfirmed});}catch{}
     const weeklyOk=weekly.available===true&&weekly.pending===0&&weekly.conflicts===0;markFrontStage(5,weeklyOk?'ok':'pending');
     if(token!==accessToken||!validToken())return;
-    if(appUpdatePriority)return;
-    markFrontStage(1,'running');markFrontStage(6,'running');let team=await syncTeam();markTeamStages(team);
+    if(appUpdatePriority||manualReportPriority)return;
+    markFrontStage(1,'running');markFrontStage(6,'running');let team=await syncTeam();if(manualReportPriority)return;markTeamStages(team);
     const firstTeamLocal=frontTeamOK(team)&&frontTrashOK(team)?await digest(await reports()):null;
-    if(appUpdatePriority)return;
+    if(appUpdatePriority||manualReportPriority)return;
     if(!await waitIdle())return;
     markFrontStage(2,'running');const areas=await syncSharedAreas(true);markFrontStage(2,areas?'ok':'pending');
-    if(appUpdatePriority)return;
+    if(appUpdatePriority||manualReportPriority)return;
     markFrontStage(3,'running');const equipment=await syncSharedEquipment(true);markFrontStage(3,equipment?'ok':'pending');
     if(!await waitIdle()||historyBusy||busy)return;
-    if(appUpdatePriority)return;
+    if(appUpdatePriority||manualReportPriority)return;
     markFrontStage(4,'running');enabled=true;const drive=await sync();markFrontStage(4,drive?'ok':'pending');
 
     // O Drive e as filas podem completar alterações durante a primeira passagem.
     // Confirmar novamente depois dos demais serviços, usando o último resultado real.
-    if(appUpdatePriority)return;
+    if(appUpdatePriority||manualReportPriority)return;
     if(queueMember&&token===accessToken&&validToken())await armBackgroundSync(queueMember);
     if(!await waitIdle()||token!==accessToken||!validToken())return;
     // Uma confirmação recente e sem alterações locais não precisa repetir a lixeira inteira.
@@ -2356,7 +2365,7 @@
   // Um ciclo de diagnóstico por vez; não contar consultas parciais, operações em curso
   // nem uma mesma falha repetida em vários serviços no mesmo intervalo.
   async function checkFrontSync(){
-   if(document.visibilityState!=='visible'||frontCheckRunning||fullSyncRunning||frontPermissionBusy)return;
+   if(document.visibilityState!=='visible'||frontCheckRunning||fullSyncRunning||frontPermissionBusy||manualReportPriority)return;
    if(appUpdatePriority||historyBusy||busy||!historyReady||connecting){frontWaitReason=frontBlocker();paintFrontSyncAlert();return;}
    frontWaitReason='';
    const t=Date.now();if(lastFrontCheck!==null&&t-lastFrontCheck<FRONT_RETRY_MS)return;
