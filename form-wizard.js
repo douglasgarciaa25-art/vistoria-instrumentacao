@@ -829,45 +829,92 @@
   return ids?.length?ids.every(id=>String(document.getElementById(id)?.value||'').trim()):null;
  }
  let current=0;
- // Os dados gerais continuam editáveis, mas não ocupam a tela toda durante o campo.
+ // Identificação compacta: os controles e IDs originais permanecem como fonte persistida.
  const reportPanel=document.getElementById('identification');
  const reportFields=document.getElementById('meta');
  const reportExtra=reportPanel?.querySelector(':scope > details.advanced');
- let reportExpanded=false;
- let reportToggle=null;
+ let reportExpanded=false,reportToggle=null,reportAreaPicker=null,reportAreaManual=false;
+ let reportSecondary=[],reportAreaSignature='';
+ const reportAreaInput=$('reportArea'),reportAreaList=$('vistoriaAreaOptions');
+ const pointOs=$('pointWorkOrder'),pointOsLabel=pointOs.closest('label');
+ let pointOsManual=false,pointOsContext='';
+ const pointOsToggle=document.createElement('button');
+ pointOsToggle.type='button';pointOsToggle.className='secondary compact-point-os-toggle';
+ pointOsToggle.textContent='+ Informar OS diferente para este ponto';
+ pointOsToggle.setAttribute('aria-controls','pointWorkOrder');
+ pointOsLabel.before(pointOsToggle);group.set(pointOsToggle,{step:0,optional:false});
+ // Só mostra um segundo campo quando o ponto realmente possui outra OS, ou por escolha explícita.
+ function refreshPointOs(){
+  const general=$('workOrder').value.trim(),specific=pointOs.value.trim();
+  const context=String(activeReportId||'')+'|'+String(editing??'novo');
+  if(context!==pointOsContext){pointOsContext=context;pointOsManual=false;}
+  const different=!!specific&&specific!==general;
+  const visible=different||pointOsManual;
+  pointOsLabel.classList.toggle('compact-point-os-hidden',!visible);
+  pointOsToggle.hidden=visible;
+  pointOsToggle.setAttribute('aria-expanded',String(visible));
+ }
+ pointOsToggle.addEventListener('click',()=>{pointOsManual=true;expanded[0]=true;render();pointOs.focus();});
+ function refreshReportAreaPicker(){
+  if(!reportAreaPicker)return;
+  const value=reportAreaInput.value;
+  const names=[...new Set([...Array.from(reportAreaList.options,o=>o.value),value].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const signature=JSON.stringify(names);
+  if(signature!==reportAreaSignature){
+   reportAreaSignature=signature;
+   reportAreaPicker.replaceChildren(new Option('Selecione a área',''),...names.map(n=>new Option(n,n)),new Option('Outra área / digitar…','__vistoria_manual_area__'));
+  }
+  reportAreaPicker.value=reportAreaManual?'__vistoria_manual_area__':value;
+  reportAreaInput.classList.toggle('compact-area-source-hidden',!reportAreaManual);
+ }
  if(reportPanel&&reportFields){
   reportToggle=document.createElement('button');
-  reportToggle.type='button';
-  reportToggle.id='wizardReportToggle';
-  reportToggle.className='secondary wizard-meta-toggle';
+  reportToggle.type='button';reportToggle.id='wizardReportToggle';
+  reportToggle.className='secondary wizard-meta-toggle wide';
   reportToggle.setAttribute('aria-controls','meta');
-  reportFields.before(reportToggle);
+  const core=['reportArea','workOrder','date','author'].map(id=>$(id).closest('label'));
+  reportSecondary=[...reportFields.children].filter(node=>node.matches('label')&&!core.includes(node));
+  reportFields.prepend(...core,reportToggle);
   reportToggle.addEventListener('click',()=>setReportExpanded(!reportExpanded));
+  const areaLabel=reportAreaInput.closest('label');
+  areaLabel.firstChild.textContent='Área da vistoria';
+  reportAreaPicker=document.createElement('select');reportAreaPicker.id='compactReportAreaPicker';
+  reportAreaPicker.setAttribute('aria-label','Selecionar área da vistoria');
+  reportAreaInput.before(reportAreaPicker);
+  reportAreaPicker.addEventListener('change',()=>{
+   const next=reportAreaPicker.value;
+   reportAreaManual=next==='__vistoria_manual_area__';
+   if(reportAreaManual){refreshReportAreaPicker();reportAreaInput.focus();return;}
+   reportAreaInput.value=next;
+   reportAreaInput.dispatchEvent(new Event('input',{bubbles:true}));
+   reportAreaInput.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  reportAreaInput.addEventListener('blur',()=>{if(reportAreaInput.value.trim()){reportAreaManual=false;refreshReportAreaPicker();}});
+  if(typeof MutationObserver==='function')new MutationObserver(refreshReportAreaPicker).observe(reportAreaList,{childList:true,subtree:true});
   const oldSteps=document.querySelector('#view-editor .editor-steps');
   if(oldSteps)oldSteps.hidden=true;
-  ['title','date','number','workOrder','reportArea','author'].forEach(id=>document.getElementById(id)?.addEventListener('input',refreshReportSummary));
+  ['title','date','number','workOrder','reportArea','author','pointWorkOrder'].forEach(id=>$(id)?.addEventListener('input',refreshReportSummary));
   setReportExpanded(false);
  }
  function refreshReportSummary(){
   if(!reportToggle)return;
-  const number=document.getElementById('number')?.value.trim();
-  const title=document.getElementById('title')?.value.trim()||'Vistoria sem título';
-  const os=document.getElementById('workOrder')?.value.trim();
-  const label=(number||title)+(os?' · OS '+os:'');
-  const area=document.getElementById('reportArea')?.value.trim(),date=document.getElementById('date')?.value;
-  const detail=[area,label,date?date.split('-').reverse().join('/'):''].filter(Boolean).join(' · ');
-  reportToggle.textContent=(reportExpanded?'− Ocultar':'＋ Dados do relatório')+(reportExpanded?' dados do relatório':'')+' · '+detail.slice(0,120);
+  reportToggle.textContent=reportExpanded?'− Ocultar dados complementares':'+ Dados complementares do relatório';
+  refreshReportAreaPicker();refreshPointOs();
  }
  function setReportExpanded(open){
   if(!reportToggle)return;
   reportExpanded=Boolean(open);
-  reportFields.hidden=!reportExpanded;
+  reportFields.hidden=false;
+  for(const node of reportSecondary)node.classList.toggle('compact-report-secondary-hidden',!reportExpanded);
   if(reportExtra)reportExtra.hidden=!reportExpanded;
   reportToggle.setAttribute('aria-expanded',String(reportExpanded));
   refreshReportSummary();
  }
- document.getElementById('newReport')?.addEventListener('click',()=>setReportExpanded(true));
- document.getElementById('clear')?.addEventListener('click',()=>setReportExpanded(true));
+ document.getElementById('newReport')?.addEventListener('click',()=>setReportExpanded(false));
+ document.getElementById('clear')?.addEventListener('click',()=>setReportExpanded(false));
+ const compactMetaStyle=document.createElement('style');
+ compactMetaStyle.textContent='#identification .compact-report-secondary-hidden,#identification .compact-area-source-hidden,#form .compact-point-os-hidden,#form .compact-point-os-toggle[hidden]{display:none!important}#identification #meta{gap:10px 12px}#identification #meta>label{min-width:0}#identification #meta input,#identification #meta select{min-height:44px;font-size:16px}#identification #wizardReportToggle{margin:0;font-size:13px;min-height:42px}#form .compact-point-os-toggle{grid-column:1/-1;min-height:38px;font-size:12px;text-align:left}';
+ document.head.append(compactMetaStyle);
 
  function hasFilled(node){
   return [...node.querySelectorAll('input[id],select[id],textarea[id]')].some(input=>{
@@ -883,6 +930,7 @@
   if(document.getElementById('status')?.value==='Corrigido')expanded[3]=true;
  }
  function render(){
+  refreshReportSummary();
   syncRoutineIdentification();
   showCorrectiveEquipment();
   const discard=$('deleteEditingPoint');
@@ -1054,11 +1102,11 @@
  $('reportArea').addEventListener('change',()=>{applyReportArea();save();});
  $('area').addEventListener('input',()=>{inheritedArea='';});
  const oldBlankReport=blankReport;
- blankReport=function(){const result=oldBlankReport.apply(this,arguments);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
+ blankReport=function(){const result=oldBlankReport.apply(this,arguments);reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
  const oldReset=reset;
- reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
+ reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
- fill=function(){const result=oldFill.apply(this,arguments);inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
+ fill=function(){const result=oldFill.apply(this,arguments);reportAreaManual=false;pointOsManual=false;inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
  const fillWithView=fill;
  fill=function(document){
   const source=document?structuredClone(document):null;
