@@ -99,7 +99,7 @@ test('campos gerais podem ser abertos e os erros trazem o campo à vista',()=>{
  const wizard=readFileSync('form-wizard.js','utf8');
  const sw=readFileSync('sw.js','utf8');
  assert.ok(wizard.includes('reportFields.hidden=false'));
- assert.ok(wizard.includes("node.classList.toggle('compact-report-secondary-hidden',!reportExpanded)"));
+ assert.ok(wizard.includes("node.classList.toggle('compact-report-secondary-hidden',true)"));
  assert.ok(wizard.includes('setReportExpanded(true)'));
  assert.ok(wizard.includes('oldSteps.hidden=true'));
  assert.ok(wizard.includes("setReportExpanded(false);return result"));
@@ -1008,3 +1008,5 @@ test('OS do ponto fica recolhida se igual à geral e não altera valores antigos
  ctx.pointOsManual=true;ctx.refreshPointOs();assert.equal(hidden,false);
  ctx.activeReportId='R2';ctx.refreshPointOs();assert.equal(hidden,true);
 });
+
+test('setor da vistoria mantém opções de instrumentação e elétrica e preferências por técnico',()=>{const s=readFileSync('form-wizard.js','utf8');assert.ok(s.includes("sectorChoices=['Instrumentação e Automação','Elétrica']"));assert.ok(s.includes("'vistoria.sector.'+subject"));assert.ok(s.includes("reportToggle.hidden=true"));assert.ok(s.includes("if(reportExtra)reportExtra.hidden=true"));assert.ok(s.includes("$('conclusion').closest('label').before(objectiveLabel)"));});
