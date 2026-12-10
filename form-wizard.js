@@ -115,20 +115,20 @@
     const button=document.createElement('button');button.type='button';button.className='secondary';
     const name=document.createElement('strong');name.textContent=row.tag;
     const detail=document.createElement('small');detail.textContent=[row.area,row.equipment].filter(Boolean).join(' · ');
-    button.append(name,detail);button.onclick=()=>{
+    button.append(name,detail);button.addEventListener('pointerdown',event=>event.preventDefault());button.onclick=()=>{
      if(editing!==null&&tag.value.trim()&&normalize(tag.value)!==normalize(row.tag)&&!confirm('Trocar a TAG deste ponto? Os textos e fotos serão mantidos.'))return;
      selecting=true;tag.value=row.tag;$('area').value=row.area||$('area').value;$('equipment').value=row.equipment||'';
      if(row.area)window.VistoriaAreaDefault?.markSpecific();
      correctiveEquipmentLast=null;correctiveEquipmentUI?.sync();close();tag.dispatchEvent(new Event('input',{bubbles:true}));selecting=false;save();tag.blur();
     };results.append(button);
    }
-   if(items.length>limit){const more=document.createElement('button');more.type='button';more.textContent='Mostrar mais TAGs';more.onclick=()=>{limit+=30;draw();};results.append(more);}
+   if(items.length>limit){const more=document.createElement('button');more.type='button';more.textContent='Mostrar mais TAGs';more.addEventListener('pointerdown',event=>event.preventDefault());more.onclick=()=>{limit+=30;draw();};results.append(more);}
    if(!items.length){const message=document.createElement('p');message.className='muted';message.textContent=loading?'Carregando cadastro…':query?'Nova TAG: será cadastrada ao salvar o ponto.':loaded?'Digite a TAG do equipamento.':'Cadastro indisponível. Digite a TAG manualmente.';results.append(message);}
    panel.append(results);
   }
   async function load(){if(loading)return;loading=true;draw();try{rows=(await window.exportEquipmentCatalog?.()||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));loaded=true;}catch{loaded=false;}finally{loading=false;draw();}}
   function search(){if(routine||selecting)return;open=true;limit=30;draw();if(!loaded)void load();}
-  tag.addEventListener('focus',search);tag.addEventListener('input',search);
+  tag.addEventListener('focus',search);tag.addEventListener('click',()=>{if(!open)search();});tag.addEventListener('input',search);
   tag.addEventListener('keydown',event=>{if(!routine&&event.key==='Escape')close();});
   tag.addEventListener('focusout',event=>{if(!panel.contains(event.relatedTarget))close();});
   document.addEventListener('pointerdown',event=>{if(event.target!==tag&&!panel.contains(event.target))close();});
@@ -1043,6 +1043,7 @@
  more.addEventListener('click',()=>{expanded[current]=!expanded[current];render()});
  form.addEventListener('submit',event=>{
   if(routine){
+   if(!$('area').value.trim()&&!$('reportArea').value.trim()){event.preventDefault();event.stopImmediatePropagation();reportAreaPicker?.scrollIntoView({block:'center'});reportAreaPicker?.focus();notify('Selecione a área da vistoria.');return;}
    if(!$('tag').value.trim()||!$('area').value.trim()){event.preventDefault();event.stopImmediatePropagation();routineManual=true;showRoutineUI();notify('Selecione um equipamento cadastrado ou informe TAG e área.');return;}
    if(profileSelect.value.startsWith('Balança')&&scaleError.value.trim()&&!/^[+-]?\d+(?:[,.]\d+)?$/.test(scaleError.value.trim())){event.preventDefault();event.stopImmediatePropagation();notify('Informe o erro percentual como número, por exemplo -0,0259.');scaleError.focus();return;}
    if(access.value==='blocked'&&!routineObservation.value.trim()){event.preventDefault();event.stopImmediatePropagation();notify('Informe o motivo da inspeção não realizada.');routineObservation.focus();return;}
