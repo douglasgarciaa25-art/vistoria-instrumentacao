@@ -622,8 +622,8 @@ test('HTTP 429 temporário preserva documento, libera lease e permite recuperaç
  assert.equal(attempts,2);
 });
 
-test('limite de 12 MB impede transmissão e preserva dados para revisão',async()=>{
- const document={meta:{os:'00009999'},evidence:'A'.repeat(12_000_000)};
+test('limite de 60 MB impede transmissão e preserva dados para revisão',async()=>{
+ const document={meta:{os:'00009999'},evidence:'A'.repeat(60_000_000)};
  const {queue,calls}=setup();
  await queue.put(fixture('over-limit','conta-A',0,document));
  await queue.run();
