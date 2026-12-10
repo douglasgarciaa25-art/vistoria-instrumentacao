@@ -7,6 +7,7 @@ const ASSETS=Object.freeze({
  worker:['legacy/build/pdf.worker.min.mjs','text/javascript; charset=utf-8'],
  license:['LICENSE','text/plain; charset=utf-8'],
  heic:['dist/iife/heic-to.js','text/javascript; charset=utf-8','heic-to'],
+ heicWorker:['dist/next/heic-to.js','text/javascript; charset=utf-8','heic-to'],
  heicLicense:['LICENSE','text/plain; charset=utf-8','heic-to']
 });
 export default async function handler(req,res){
