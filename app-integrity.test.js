@@ -1036,7 +1036,11 @@ test('editor apresenta nova vistoria e edição antes da identificação e prese
  assert.ok(edit.includes('identification.before(entry)'));
  assert.ok(edit.includes("create.textContent='+ Nova vistoria'"));
  assert.ok(edit.includes("edit.textContent='Editar existente'"));
- assert.ok(edit.includes("picker.hidden=!hasPoints||!pickerExpanded"));
+ assert.ok(edit.includes("picker.hidden=!pickerExpanded"));
+ assert.ok(edit.includes("editor.dataset.inspectionEntry=mode"));
+ assert.ok(edit.includes("data-inspection-entry='choose'"));
+ assert.ok(edit.includes("data-inspection-entry='search'"));
+ const layout=readFileSync('layout.js','utf8');assert.ok(layout.includes("show('editor',true,'choose')"));
  assert.ok(edit.includes("picker.hidden=true;entry.hidden=true"));
  assert.ok(wizard.includes("identification.before(typeSection)"));
  assert.ok(wizard.includes("02 / IDENTIFICAÇÃO DO RELATÓRIO"));
