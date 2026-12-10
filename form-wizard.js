@@ -834,7 +834,10 @@
  const reportFields=document.getElementById('meta');
  const reportExtra=reportPanel?.querySelector(':scope > details.advanced');
  let reportExpanded=false,reportToggle=null,reportAreaPicker=null,reportAreaManual=false;
- let reportSecondary=[],reportAreaSignature='';
+ let reportSecondary=[],reportAreaSignature='',sectorPicker=null;
+ const sectorInput=$('sector'),sectorChoices=['Instrumentação e Automação','Elétrica'];
+ function preferredSector(){try{const subject=window.VistoriaGoogleDrive?.weeklyOfflineSubject?.();const value=subject?localStorage.getItem('vistoria.sector.'+subject):'';return sectorChoices.includes(value)?value:sectorChoices[0];}catch{return sectorChoices[0];}}
+ function refreshSectorPicker(){if(!sectorPicker)return;const value=sectorInput.value.trim();const choices=[...sectorChoices,...(value&&!sectorChoices.includes(value)?[value]:[])];const signature=JSON.stringify(choices);if(sectorPicker.dataset.signature!==signature){sectorPicker.replaceChildren(new Option('Selecionar setor',''),...choices.map(n=>new Option(n,n)));sectorPicker.dataset.signature=signature;}sectorPicker.value=value;}
  const reportAreaInput=$('reportArea'),reportAreaList=$('vistoriaAreaOptions');
  const pointOs=$('pointWorkOrder'),pointOsLabel=pointOs.closest('label');
  let pointOsManual=false,pointOsContext='';
@@ -872,7 +875,15 @@
   reportToggle.type='button';reportToggle.id='wizardReportToggle';
   reportToggle.className='secondary wizard-meta-toggle wide';
   reportToggle.setAttribute('aria-controls','meta');
-  const core=['reportArea','workOrder','date','author'].map(id=>$(id).closest('label'));
+  const core=['sector','reportArea','workOrder','date','author'].map(id=>$(id).closest('label'));
+  // A descrição importada da OS permanece editável na revisão do relatório.
+  const objectiveLabel=$('objective').closest('label');
+  objectiveLabel.firstChild.textContent='Descrição da OS / objetivo (opcional)';
+  $('conclusion').closest('label').before(objectiveLabel);
+  const sectorLabel=sectorInput.closest('label');sectorPicker=document.createElement('select');sectorPicker.id='compactSectorPicker';sectorPicker.setAttribute('aria-label','Setor da vistoria');sectorInput.before(sectorPicker);sectorInput.classList.add('compact-area-source-hidden');
+  sectorPicker.addEventListener('change',()=>{sectorInput.value=sectorPicker.value;try{const subject=window.VistoriaGoogleDrive?.weeklyOfflineSubject?.();if(subject&&sectorChoices.includes(sectorInput.value))localStorage.setItem('vistoria.sector.'+subject,sectorInput.value);}catch{}sectorInput.dispatchEvent(new Event('input',{bubbles:true}));sectorInput.dispatchEvent(new Event('change',{bubbles:true}));});
+  refreshSectorPicker();
+  reportToggle.hidden=true;
   reportSecondary=[...reportFields.children].filter(node=>node.matches('label')&&!core.includes(node));
   reportFields.prepend(...core,reportToggle);
   reportToggle.addEventListener('click',()=>setReportExpanded(!reportExpanded));
@@ -893,27 +904,27 @@
   if(typeof MutationObserver==='function')new MutationObserver(refreshReportAreaPicker).observe(reportAreaList,{childList:true,subtree:true});
   const oldSteps=document.querySelector('#view-editor .editor-steps');
   if(oldSteps)oldSteps.hidden=true;
-  ['title','date','number','workOrder','reportArea','author','pointWorkOrder'].forEach(id=>$(id)?.addEventListener('input',refreshReportSummary));
+  ['title','date','number','workOrder','reportArea','author','pointWorkOrder','sector'].forEach(id=>$(id)?.addEventListener('input',refreshReportSummary));
   setReportExpanded(false);
  }
  function refreshReportSummary(){
   if(!reportToggle)return;
   reportToggle.textContent=reportExpanded?'− Ocultar dados complementares':'+ Dados complementares do relatório';
-  refreshReportAreaPicker();refreshPointOs();
+  refreshReportAreaPicker();refreshSectorPicker();refreshPointOs();
  }
  function setReportExpanded(open){
   if(!reportToggle)return;
   reportExpanded=Boolean(open);
   reportFields.hidden=false;
-  for(const node of reportSecondary)node.classList.toggle('compact-report-secondary-hidden',!reportExpanded);
-  if(reportExtra)reportExtra.hidden=!reportExpanded;
-  reportToggle.setAttribute('aria-expanded',String(reportExpanded));
+  for(const node of reportSecondary)node.classList.toggle('compact-report-secondary-hidden',true);
+  if(reportExtra)reportExtra.hidden=true;
+  reportToggle.setAttribute('aria-expanded','false');
   refreshReportSummary();
  }
  document.getElementById('newReport')?.addEventListener('click',()=>setReportExpanded(false));
  document.getElementById('clear')?.addEventListener('click',()=>setReportExpanded(false));
  const compactMetaStyle=document.createElement('style');
- compactMetaStyle.textContent='#identification .compact-report-secondary-hidden,#identification .compact-area-source-hidden,#form .compact-point-os-hidden,#form .compact-point-os-toggle[hidden]{display:none!important}#identification #meta{gap:10px 12px}#identification #meta>label{min-width:0}#identification #meta input,#identification #meta select{min-height:44px;font-size:16px}#identification #wizardReportToggle{margin:0;font-size:13px;min-height:42px}#form .compact-point-os-toggle{grid-column:1/-1;min-height:38px;font-size:12px;text-align:left}';
+ compactMetaStyle.textContent='#identification .compact-report-secondary-hidden,#identification .compact-area-source-hidden,#form .compact-point-os-hidden,#form .compact-point-os-toggle[hidden]{display:none!important}#identification #meta{gap:10px 12px}#identification #meta>label{min-width:0}#identification #meta input,#identification #meta select{min-height:44px;font-size:16px}#identification #wizardReportToggle{display:none!important}#form .compact-point-os-toggle{grid-column:1/-1;min-height:38px;font-size:12px;text-align:left}';
  document.head.append(compactMetaStyle);
 
  function hasFilled(node){
@@ -1102,7 +1113,7 @@
  $('reportArea').addEventListener('change',()=>{applyReportArea();save();});
  $('area').addEventListener('input',()=>{inheritedArea='';});
  const oldBlankReport=blankReport;
- blankReport=function(){const result=oldBlankReport.apply(this,arguments);$('author').value=window.VistoriaGoogleDrive?.currentTechnician?.()||'';reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
+ blankReport=function(){const result=oldBlankReport.apply(this,arguments);$('author').value=window.VistoriaGoogleDrive?.currentTechnician?.()||'';$('sector').value=preferredSector();$('company').value='CMOC Brasil — Unidade Nióbio Planta';$('watermark').value='';reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
  const oldReset=reset;
  reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
