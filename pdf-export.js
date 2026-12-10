@@ -110,7 +110,7 @@ async function exportReportDocuments(documents,ids=[],options={}){
  }
  newPage();if(sourcePdfFailed)detail('Aviso de anexação','O PDF de origem não pôde ser incorporado. Confira o arquivo original antes de enviar este relatório.');else if(m.sourcePdf)detail('Documento externo de referência',m.sourcePdfName||'PDF original disponível separadamente na vistoria.');for(const t of wrap(m.title||'Relatório de levantamento técnico',16,CW,bold))bodyLine(t,16,bold,ink,5);y-=8;
  grid([['Data da vistoria',datefmt(m.date)],['Código / referência',m.number||'Não informado'],['Ordem de serviço (OS)',m.workOrder||'Não informado'],['Responsável pelo levantamento',m.author],['Empresa / unidade',m.company],['Setor',m.sector]],3);
- heading('1. Objetivo');const selected=Boolean(reportDocument.exportPointNumbers?.length||reportDocument.exportPointNumber);detail('Objetivo do levantamento',selected?'Documentar as condições, evidências e encaminhamentos dos pontos selecionados: '+records.map(r=>r.tag||r.equipment||'Ponto sem identificação').join(', ')+'.':m.objective);
+ heading('1. Objetivo');const selected=Boolean(reportDocument.exportPointNumbers?.length||reportDocument.exportPointNumber);detail('Objetivo do levantamento',selected?'Documentar as condições, evidências e encaminhamentos dos pontos selecionados: '+records.map(r=>r.tag||r.equipment||'Ponto sem identificação').join(', ')+'.':(m.objective||'Registrar as condições dos equipamentos inspecionados, evidências e encaminhamentos.'));
  
  heading('Síntese técnica e prioridades');summaryMetrics(records);
  const counts={};records.forEach(r=>counts[r.priority]=(counts[r.priority]||0)+1);
