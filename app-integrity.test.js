@@ -669,7 +669,7 @@ test('seletor de vistorias existentes fica oculto apenas no relatório aberto pe
  assert.equal(ctx.isWeeklyReport({reportId:'a'},'b'),false);
  assert.equal(ctx.isWeeklyReport(null,'a'),false);
  assert.equal(ctx.isWeeklyReport({reportId:null},null),false);
- assert.match(source,/if\(isWeeklyReport\(weeklyVistoriaReturn,activeReportId\)\)\{\s*picker.hidden=true/);
+ assert.match(source,/if\(isWeeklyReport\(weeklyVistoriaReturn,activeReportId\)&&entryMode==='form'\)\{\s*picker.hidden=true/);
  assert.match(history,/window\.VistoriaRefreshSavedPointPicker\?\.\(\)/);
 });
 
@@ -1045,3 +1045,5 @@ test('editor apresenta nova vistoria e edição antes da identificação e prese
  assert.ok(wizard.includes("identification.before(typeSection)"));
  assert.ok(wizard.includes("02 / IDENTIFICAÇÃO DO RELATÓRIO"));
 });
+
+ test('escolha explícita não cria rascunho antes do clique e abertura direta mantém formulário',()=>{const edit=readFileSync('edit-saved.js','utf8'),layout=readFileSync('layout.js','utf8'),history=readFileSync('history.js','utf8');assert.ok(layout.includes("show('editor',true,'choose')"));assert.ok(edit.includes("window.VistoriaInspectionEntry={choose:()=>setEntryMode('choose'),show:()=>setEntryMode('form')}"));assert.ok(edit.includes("entryMode==='search'?'choose':'search'"));assert.ok(history.includes("window.VistoriaInspectionEntry?.show();"));assert.ok(layout.includes("entryMode='form'"));});
