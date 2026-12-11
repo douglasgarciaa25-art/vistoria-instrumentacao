@@ -892,6 +892,7 @@
   // Retry actual persistence, not just a network check, when the local
   // editor's source is verified. The transaction checks this source again.
   async function recoverEditorCheckpoint(){
+    if(window.VistoriaExplicitEdit?.active())return false;
     if(!historyReady||historyBusy||busy||saveTimer||!activeReportId||!editorOrigin)return false;
     const id=activeReportId,origin=editorOrigin;
     if(origin.id!==id)return false;
@@ -911,6 +912,7 @@
   }
   async function activeMatchesSaved(id,savedHash) {
     if(typeof activeReportId==='undefined'||activeReportId!==id)return true;
+    if(window.VistoriaExplicitEdit?.active())return false;
     const reason=message=>{if(typeof editorGuardReasons!=='undefined')editorGuardReasons.set(id,message);};
     if(saveTimer||historyBusy||busy||!historyReady){reason(saveTimer?'Salvamento local agendado':historyBusy?'Operação no histórico em andamento':busy?'Processamento de arquivo ou formulário em andamento':'Armazenamento local ainda indisponível');return false;}
     const snapshot=JSON.stringify(data()),live=JSON.parse(snapshot);
