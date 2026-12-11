@@ -1,0 +1,21 @@
+import {approvedMember} from '../team-auth.mjs';
+import {listTechnicalLibrary,readTechnicalLibrary,uploadTechnicalLibrary} from '../team-drive.mjs';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+export default async function handler(req,res){
+ res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
+ try{
+  if(!await approvedMember(req))return res.status(403).json({error:'Biblioteca disponível para integrantes aprovados. Conecte sua conta Google na aba Nuvem.'});
+  if(req.method==='GET'){
+   if(req.query?.id){try{const {meta,response}=await readTechnicalLibrary(String(req.query.id));res.setHeader('Content-Type',meta.mimeType);res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(meta.name));await pipeline(Readable.fromWeb(response.body),res);return;}catch(e){if(res.headersSent){res.end();return;}return res.status(404).json({error:'Não foi possível abrir pela nuvem da equipe. Confira o acesso no Drive.'});}}
+   return res.status(200).json(await listTechnicalLibrary());
+  }
+  if(req.method==='POST'){
+   const {name,category,manufacturer,data}=req.body||{};
+   if(typeof name!=='string'||!name.trim()||name.length>150||!name.toLowerCase().endsWith('.pdf')||typeof category!=='string'||category.length>60||typeof manufacturer!=='string'||manufacturer.length>60||typeof data!=='string'||data.length>4000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data))return res.status(400).json({error:'Selecione um PDF de até 3 MB e preencha os dados.'});
+   const bytes=Buffer.from(data,'base64');if(bytes.length>3000000||bytes.subarray(0,5).toString()!=='%PDF-')return res.status(400).json({error:'Arquivo PDF inválido ou maior que 3 MB.'});
+   return res.status(200).json(await uploadTechnicalLibrary({name:name.trim(),category:category.trim(),manufacturer:manufacturer.trim(),bytes}));
+  }
+  return res.status(405).json({error:'Método indisponível'});
+ }catch(e){return res.status(503).json({error:'Não foi possível confirmar a operação na biblioteca compartilhada. Tente atualizar ou utilize a pasta do Drive.'});}
+}
