@@ -458,13 +458,13 @@
       if(owner!==offlineSubject()||data?.member?.subject!==owner||period?.week!==selectedWeek||!(period.ready||period.archived)||period.archive_missing)throw error;
       const groups=data.direct.groups,planned=groups.find(g=>g.unit===unit&&g.planned);
       if(!planned?.manager)throw error;
-      fresh={manager:{...C.activeManager(planned.manager,planned.active_techs||planned.techs),local_copy_at:cached.savedAt,unplanned_orders:C.managerUnplanned(groups.find(g=>g.unit===unit&&!g.planned)),unplanned_partial:!data.member.admin},confirmed:true};
+      fresh={manager:{...C.activeManager(planned.manager,planned.active_techs||planned.techs),justifications:C.scopeManagerJustifications(planned.manager.justifications,groups.filter(g=>g.unit===unit),selectedWeek),local_copy_at:cached.savedAt,unplanned_orders:C.managerUnplanned(groups.find(g=>g.unit===unit&&!g.planned)),unplanned_partial:!data.member.admin},confirmed:true};
      }
     }
     if(week()!==selectedWeek||$('wdUnit').value!==unit||owner!==offlineSubject())throw Error('A conta, área ou semana mudou. Gere o PDF novamente.');
     if(!fresh.manager||!Array.isArray(fresh.manager.justifications)||fresh.manager.metrics?.length!==10)throw Error('Dados do relatório não confirmados.');
     const reportGroups=direct?.groups?.filter(g=>g.unit===unit)||[];
-    const reportManager={...fresh.manager,justifications:C.scopeManagerJustifications(fresh.manager.justifications,reportGroups,selectedWeek)};
+    const reportManager=fresh.confirmed===true?fresh.manager:{...fresh.manager,justifications:C.scopeManagerJustifications(fresh.manager.justifications,reportGroups,selectedWeek)};
     await downloadManagerPdf(unit,reportManager,fresh.confirmed===true,selectedWeek);
     status.textContent=fresh.manager.local_copy_at?'PDF da cópia local gerado. Confira os downloads.':'PDF atualizado gerado. Confira os downloads.';
    }catch(e){status.textContent='Não foi possível gerar o PDF: '+e.message;}finally{button.disabled=false;}
