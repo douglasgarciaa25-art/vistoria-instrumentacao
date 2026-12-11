@@ -93,8 +93,9 @@
  let editSession=null;
  const autoSave=save, durableSave=persistCurrent;
  const inSession=()=>editSession&&editSession.id===activeReportId;
+ window.VistoriaExplicitEdit={active:()=>!!inSession()};
  save=function(){if(inSession()){if(!editSession.committing)$('saveState').textContent='Edição não salva · confirme ou descarte as alterações.';return;}return autoSave.apply(this,arguments);};
- persistCurrent=async function(){if(inSession()&&!editSession.committing)return false;return durableSave.apply(this,arguments);};
+ persistCurrent=async function(){if(inSession()&&(!editSession.committing||editSession.discarding))return false;return durableSave.apply(this,arguments);};
  function paintEditActions(){
   const active=!!inSession(),form=$('form');
   form.classList.toggle('explicit-point-edit',active);
@@ -137,7 +138,7 @@
  async function discardExplicitEdit(){
   const session=editSession;if(!inSession()||session.committing||busy||historyBusy)return;
   if(!confirm('Descartar as alterações desta edição? A vistoria salva será preservada.'))return;
-  session.committing=true;
+  session.committing=true;session.discarding=true;
   try{
    const row=await requestResult(db.transaction('reports').objectStore('reports').get(session.id));
    if(!row)throw Error('Vistoria não encontrada no armazenamento local.');
@@ -147,7 +148,7 @@
    editSession=null;paintEditActions();render();
    if(!returnFromWeeklyVistoria(session.id))document.querySelector('[data-view="home"]')?.click();
    notify('Alterações descartadas. Vistoria original preservada.');
-  }catch(e){session.committing=false;paintEditActions();notify(e.message);}
+  }catch(e){session.committing=false;session.discarding=false;paintEditActions();notify(e.message);}
  }
  // Capture the action after the original validation and point-ID preserving handlers.
  const explicitSubmit=$('form').onsubmit;
@@ -173,7 +174,7 @@
  },true);
  $('entries').addEventListener('click',event=>{const b=event.target.closest('[data-edit]');if(!b)return;event.preventDefault();event.stopImmediatePropagation();openPoint(Number(b.dataset.edit));},true);
  const explicitStyle=document.createElement('style');
- explicitStyle.textContent='#form.explicit-point-edit>.quick-save-row{display:flex!important;flex-wrap:wrap;gap:8px}#form.explicit-point-edit>.quick-save-row #submit,#form.explicit-point-edit>.quick-save-row #cancel{display:block!important;flex:1 0 100%;min-height:48px;width:100%}#form.explicit-point-edit>.quick-save-row #deleteEditingPoint{display:none!important}';
+ explicitStyle.textContent='#form.explicit-point-edit>.quick-save-row:not([data-wizard-hidden="true"]){display:flex!important;flex-wrap:wrap;gap:8px}#form.explicit-point-edit>.quick-save-row #submit,#form.explicit-point-edit>.quick-save-row #cancel{display:block!important;flex:1 0 100%;min-height:48px;width:100%}#form.explicit-point-edit>.quick-save-row #deleteEditingPoint{display:none!important}';
  document.head.append(explicitStyle);
  search.addEventListener('focus',()=>{if(!menuOpen)setMenu(true);});
  search.addEventListener('click',()=>{if(!menuOpen)setMenu(true);});
