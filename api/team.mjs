@@ -1,3 +1,4 @@
+import technicalLibraryHandler from '../technical-library-server.mjs';
 import {normalizeProfile} from '../professional-profile-core.mjs';
 import {registeredGroup,validAreaUnit} from '../weekly-area-registry.mjs';
 import {availabilityAction} from '../team-availability-server.mjs';
@@ -15,6 +16,7 @@ export function summarizeSyncDevices(devices,now=Date.now(),includeCounts=false)
  return {state:!latest?'unconfirmed':pending?'pending':confirmed?'confirmed':'stale',checked_at:latest,confirmed_at:confirmedTimes.length?new Date(Math.max(...confirmedTimes)).toISOString():null,device_counts:{confirmed,pending,stale},devices:entries,old_pending:oldIssues};
 }
 export default async function handler(req,res){
+ if(req.query?.technicalLibrary==='1')return technicalLibraryHandler(req,res);
  res.setHeader('Cache-Control','no-store');
  const reply=(s,b)=>res.status(s).json(b);
  try{

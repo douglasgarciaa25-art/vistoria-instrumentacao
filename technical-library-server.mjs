@@ -1,5 +1,5 @@
-import {approvedMember} from '../team-auth.mjs';
-import {listTechnicalLibrary,readTechnicalLibrary,uploadTechnicalLibrary} from '../team-drive.mjs';
+import {approvedMember} from './team-auth.mjs';
+import {listTechnicalLibrary,readTechnicalLibrary,uploadTechnicalLibrary} from './team-drive.mjs';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 export default async function handler(req,res){

@@ -5,13 +5,6 @@
   ],
   "builds": [
     {
-      "src": "api/technical-library.mjs",
-      "use": "@vercel/node",
-      "config": {
-        "maxDuration": 60
-      }
-    },
-    {
       "src": "api/weekly-v2.mjs",
       "use": "@vercel/node",
       "config": {
@@ -129,7 +122,7 @@
   "routes": [
     {
       "src": "/api/technical-library",
-      "dest": "/api/technical-library.mjs"
+      "dest": "/api/team.mjs?technicalLibrary=1"
     },
     {
       "src": "/photo-codec/1\\.6\\.7/worker-codec\\.mjs",
