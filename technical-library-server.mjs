@@ -2,6 +2,15 @@ import {approvedMember,teamDb} from './team-auth.mjs';
 import {listTechnicalLibrary,readTechnicalLibrary,uploadTechnicalLibrary,beginLibraryUpload,sendLibraryChunk} from './team-drive.mjs';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
+async function importedLibrary(){const rows=await teamDb('vistoria_library_import?verified=eq.true&select=id,name,mime_type,size_bytes,sha256');return rows.map(m=>({id:m.id,name:m.name,mimeType:m.mime_type,size:m.size_bytes,sha256:m.sha256,source:'shared',category:'',manufacturer:''}));}
+async function importedFile(id,res){
+ if(!/^[A-Za-z0-9_-]{10,200}$/.test(id))return false;
+ const rows=await teamDb('vistoria_library_import?verified=eq.true&id=eq.'+encodeURIComponent(id)+'&select=id,name,mime_type,size_bytes,sha256');
+ const m=rows?.[0];if(!m)return false;
+ const count=Math.ceil(m.size_bytes/786432);
+ const parts=async function*(){let total=0;for(let i=0;i<count;i++){const row=(await teamDb('vistoria_library_import_part?id=eq.'+encodeURIComponent(id)+'&part=eq.'+i+'&select=data'))?.[0];if(!row||typeof row.data!=='string'||!/^\\\\x[0-9a-f]+$/i.test(row.data))throw Error('Parte indisponível');const bytes=Buffer.from(row.data.slice(2),'hex');if(bytes.length!==Math.min(786432,m.size_bytes-total))throw Error('Parte incompleta');total+=bytes.length;yield bytes;}if(total!==m.size_bytes)throw Error('Arquivo incompleto');};
+ res.setHeader('Content-Type',m.mime_type);res.setHeader('Content-Length',String(m.size_bytes));res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(m.name));await pipeline(Readable.from(parts()),res);return true;
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
  try{
@@ -10,8 +19,8 @@ export default async function handler(req,res){
    const canAuthorize=member.role==='admin'&&(await teamDb('vistoria_drive_config?id=eq.1&select=owner_subject'))?.[0]?.owner_subject===member.google_subject;
    if(req.query?.authorize==='1'){if(!canAuthorize)return res.status(403).json({error:'Somente o proprietário da conexão central pode autorizar manuais.'});const developerKey=process.env.VISTORIA_GOOGLE_PICKER_KEY||'',appId=process.env.VISTORIA_GOOGLE_PROJECT_NUMBER||'';if(!developerKey||!/^\d+$/.test(appId))return res.status(503).json({error:'Google Picker ainda não configurado.'});return res.status(200).json({developerKey,appId,folderId:'1tj_4hO1m5pYUq88XyDxc2DufKf_e_X1n'});}
 
-   if(req.query?.id){try{const {meta,response}=await readTechnicalLibrary(String(req.query.id));res.setHeader('Content-Type',meta.mimeType);res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(meta.name));await pipeline(Readable.fromWeb(response.body),res);return;}catch(e){if(res.headersSent){res.end();return;}return res.status(404).json({error:'Não foi possível abrir pela nuvem da equipe. Confira o acesso no Drive.'});}}
-   return res.status(200).json({...await listTechnicalLibrary(),canAuthorize});
+   if(req.query?.id){try{const id=String(req.query.id);if(await importedFile(id,res))return;const {meta,response}=await readTechnicalLibrary(id);res.setHeader('Content-Type',meta.mimeType);res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(meta.name));await pipeline(Readable.fromWeb(response.body),res);return;}catch(e){if(res.headersSent){res.end();return;}return res.status(404).json({error:'Não foi possível abrir pela nuvem da equipe. Confira o acesso no Drive.'});}}
+   const library=await listTechnicalLibrary();const imported=await importedLibrary();const byId=new Map(library.files.map(f=>[f.id,f]));for(const f of imported)byId.set(f.id,f);const files=[...byId.values()];return res.status(200).json({...library,files,canAuthorize});
   }
   if(req.method==='POST'){
    const body=req.body||{};
