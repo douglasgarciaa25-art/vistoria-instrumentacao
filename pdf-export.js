@@ -1,13 +1,13 @@
 const PDF_PREVIEW_ENGINE='/pdf-preview-assets/5.4.624/engine.mjs', PDF_PREVIEW_WORKER='/pdf-preview-assets/5.4.624/worker.mjs';
 function loadPdfPreviewEngine(){return import(PDF_PREVIEW_ENGINE)}
-async function previewGeneratedPdf(blob,name){
+async function previewGeneratedPdf(blob,name,options={}){
  const dialog=document.createElement('dialog');
  dialog.className='pdf-preview-dialog';
  dialog.style.cssText='width:min(96vw,960px);max-width:calc(100vw - 16px);height:min(92dvh,960px);max-height:calc(100vh - 16px);box-sizing:border-box;padding:0;border:0;border-radius:14px;overflow:hidden;background:#fff;color:#20232b';
  const make=(tag,text,style='')=>{const el=document.createElement(tag);if(text)el.textContent=text;if(style)el.style.cssText=style;return el};
  const shell=make('div','','display:flex;flex-direction:column;height:100%;min-height:0');
  const header=make('div','','padding:12px 14px;border-bottom:1px solid #e3e5e8;display:flex;align-items:center;gap:8px;justify-content:space-between');
- const heading=make('h2','Prévia do relatório','font-size:18px;margin:0;line-height:1.2');heading.id='pdf-preview-title';dialog.setAttribute('aria-labelledby',heading.id);
+ const heading=make('h2',options.title||'Prévia do relatório','font-size:18px;margin:0;line-height:1.2;min-width:0;overflow-wrap:anywhere');heading.id='pdf-preview-title';dialog.setAttribute('aria-labelledby',heading.id);
  const url=URL.createObjectURL(blob);
  const button=(text,action)=>{const b=make('button',text,'min-height:40px;padding:7px 12px;font-size:13px;white-space:nowrap;border-radius:8px');b.type='button';b.onclick=action;return b};
  const close=button('Fechar',()=>dialog.close());header.append(heading,close);
@@ -27,7 +27,7 @@ async function previewGeneratedPdf(blob,name){
  const save=button('Baixar PDF',()=>{});save.onclick=()=>download(blob,name);footer.append(link,save);
  shell.append(header,controls,view,footer);dialog.append(shell);document.body.append(dialog);
  const update=()=>{prev.disabled=!pdf||current<=1;next.disabled=!pdf||current>=pdf.numPages;smaller.disabled=!pdf||zoom<=1;larger.disabled=!pdf||zoom>=2;status.textContent=pdf?'Página '+current+' / '+pdf.numPages:'Carregando…';zoomLabel.textContent=Math.round(zoom*100)+'%'};
- const showError=()=>{if(closed)return;status.textContent='Prévia indisponível';view.replaceChildren(make('p','Não foi possível exibir as páginas neste dispositivo. O PDF foi gerado e pode ser aberto ou baixado pelos botões abaixo.','text-align:center;padding:24px 10px;color:#52636c'));prev.disabled=next.disabled=smaller.disabled=larger.disabled=true};
+ const showError=()=>{if(closed)return;status.textContent='Prévia indisponível';view.replaceChildren(make('p','Não foi possível exibir as páginas neste dispositivo. O PDF pode ser aberto ou baixado pelos botões abaixo.','text-align:center;padding:24px 10px;color:#52636c'));prev.disabled=next.disabled=smaller.disabled=larger.disabled=true};
  async function render(){
   if(!pdf||closed)return;
   const token=++revision;update();if(renderTask){try{renderTask.cancel()}catch{}renderTask=null}
@@ -37,7 +37,7 @@ async function previewGeneratedPdf(blob,name){
    const viewport=page.getViewport({scale:(width/base.width)*zoom});
    const ratio=Math.min(window.devicePixelRatio||1,2,Math.sqrt(6000000/(viewport.width*viewport.height)));
    const canvas=make('canvas','','display:block;background:white;margin:0 auto;box-shadow:0 1px 5px #0002;max-width:none');
-   canvas.width=Math.max(1,Math.floor(viewport.width*ratio));canvas.height=Math.max(1,Math.floor(viewport.height*ratio));canvas.style.width=viewport.width+'px';canvas.style.height=viewport.height+'px';canvas.setAttribute('aria-label','Página '+current+' do relatório');
+   canvas.width=Math.max(1,Math.floor(viewport.width*ratio));canvas.height=Math.max(1,Math.floor(viewport.height*ratio));canvas.style.width=viewport.width+'px';canvas.style.height=viewport.height+'px';canvas.setAttribute('aria-label','Página '+current+(options.library?' do manual':' do relatório'));
    const ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error('Canvas indisponível');
    const task=page.render({canvas,canvasContext:ctx,viewport,transform:[ratio,0,0,ratio,0,0]});renderTask=task;
    await task.promise;if(closed||token!==revision)return;
@@ -48,7 +48,8 @@ async function previewGeneratedPdf(blob,name){
  const refit=()=>{const width=view.clientWidth;if(closed||!width||width===lastWidth)return;lastWidth=width;cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(()=>void render());};
  const observer=typeof ResizeObserver==='function'?new ResizeObserver(refit):null;
  observer?.observe(view);window.addEventListener('resize',refit);
- dialog.addEventListener('close',()=>{closed=true;observer?.disconnect();window.removeEventListener('resize',refit);cancelAnimationFrame(resizeFrame);revision++;try{renderTask?.cancel()}catch{}try{const cleanup=loadingTask?.destroy();cleanup?.catch?.(()=>{})}catch{}dialog.remove();URL.revokeObjectURL(url)},{once:true});
+ const closeOnAccountChange=()=>{if(dialog.open)dialog.close()};if(options.library)window.addEventListener('vistoria-weekly-account',closeOnAccountChange);
+ dialog.addEventListener('close',()=>{closed=true;if(options.library)window.removeEventListener('vistoria-weekly-account',closeOnAccountChange);observer?.disconnect();window.removeEventListener('resize',refit);cancelAnimationFrame(resizeFrame);revision++;try{renderTask?.cancel()}catch{}try{const cleanup=loadingTask?.destroy();cleanup?.catch?.(()=>{})}catch{}dialog.remove();URL.revokeObjectURL(url)},{once:true});
  update();dialog.showModal();
  try{
   const lib=await loadPdfPreviewEngine();if(closed)return;
