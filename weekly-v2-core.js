@@ -98,6 +98,19 @@
   return out;
  }
 
+ // Restrict reporting to the actual orders of the requested weekly area; never modify the source.
+ function scopeManagerJustifications(lines,groups,selectedWeek){
+  const key=v=>clean(v).normalize('NFC').toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');
+  const orders=(Array.isArray(groups)?groups:[]).flatMap(g=>(g.items||[]).map(item=>({item,planned:g.planned})));
+  return (Array.isArray(lines)?lines:[]).filter(raw=>{
+   const e=parseManagerJustification(raw),f=e.fields;
+   if(selectedWeek!==undefined&&managerJustificationWeek(e)!==selectedWeek)return false;
+   const os=key(f.os).replace(/^os\s+/i,''),tag=key(f.tag);
+   if(!os||!tag||!clean(f.Motivo))return false;
+   const type=key(f.type);
+   return orders.some(({item,planned})=>key(item.os)===os&&key(item.tag)===tag&&(!e.moved||((/\bcorretiva\b/.test(type)?planned===false:/\bprogramada\b/.test(type)?planned===true:true)))&&(!e.moved||!f.Atividade||key(item.description)===key(f.Atividade)));
+  });
+ }
  function notExecutedJustification(item,group,week){
   if(!group?.planned||norm(item?.executed)!=='nao'||!validDate(week)||!clean(item?.os)||!clean(item?.tag)||!clean(item?.day))return '';
   const identity=group.items?.filter(x=>clean(x.os)===clean(item.os)&&clean(x.tag)===clean(item.tag)&&clean(x.day)===clean(item.day));
@@ -136,5 +149,5 @@
  else {const rows=g.items.filter(x=>directRowKey(x)===body.row_key);if(rows.length!==1)throw Error('A OS foi alterada ou removida. Horários preservados; confira a atividade.');const slot=rows[0].technicians.find(t=>t.name===technician);if(!slot||((body.edit||body.reset)?(directTime(slot.start)!==body.previous_start||directTime(slot.end)!==body.previous_end):Boolean(slot.start||slot.end)))throw Error('Os horários desta OS foram alterados. Horários preservados; confira o registro antes de editar.');}
  return {...body,signature:fresh.signatures[body.unit]};
  }
- root.VistoriaWeeklyCore={managerUnplanned,plannedWorkedRows,directMassReset,directPeriodReady,parseManagerJustification,groupManagerJustifications,notExecutedJustification,directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directHoursConflict,weeklyInspectionContext,directRowKey,readMoveNote,writeMoveNote,directTime,rebaseDirectSubmission,plannedVariance,differenceJustificationPrefix,chooseDirectTechnician};
+ root.VistoriaWeeklyCore={scopeManagerJustifications,managerUnplanned,plannedWorkedRows,directMassReset,directPeriodReady,parseManagerJustification,groupManagerJustifications,notExecutedJustification,directTeamDone,directTeamSummary,activeManager,monday,addDays,areaFromTag,parsePlan,duration,metrics,validDate,originalLog,overlaps,sameEntry,consolidate,directSignature,directTechnician,directDay,directHoursConflict,weeklyInspectionContext,directRowKey,readMoveNote,writeMoveNote,directTime,rebaseDirectSubmission,plannedVariance,differenceJustificationPrefix,chooseDirectTechnician};
 })(globalThis);
