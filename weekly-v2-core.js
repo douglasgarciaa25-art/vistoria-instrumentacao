@@ -101,15 +101,31 @@
  // Restrict reporting to the actual orders of the requested weekly area; never modify the source.
  function scopeManagerJustifications(lines,groups,selectedWeek){
   const key=v=>clean(v).normalize('NFC').toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');
+  const day=v=>norm(v).replace(/feira$/,'');
   const orders=(Array.isArray(groups)?groups:[]).flatMap(g=>(g.items||[]).map(item=>({item,planned:g.planned})));
-  return (Array.isArray(lines)?lines:[]).filter(raw=>{
-   const e=parseManagerJustification(raw),f=e.fields;
-   if(selectedWeek!==undefined&&managerJustificationWeek(e)!==selectedWeek)return false;
-   const os=key(f.os).replace(/^os\s+/i,''),tag=key(f.tag);
-   if(!os||!tag||!clean(f.Motivo))return false;
-   const type=key(f.type);
-   return orders.some(({item,planned})=>key(item.os)===os&&key(item.tag)===tag&&(!e.moved||((/\bcorretiva\b/.test(type)?planned===false:/\bprogramada\b/.test(type)?planned===true:true)))&&(!e.moved||!f.Atividade||key(item.description)===key(f.Atividade)));
-  });
+  const matches=[],latestMoves=new Map();
+  for(const [index,raw] of (Array.isArray(lines)?lines:[]).entries()){
+   const e=parseManagerJustification(raw),f=e.fields,w=managerJustificationWeek(e);
+   if(selectedWeek!==undefined&&w!==selectedWeek)continue;
+   const os=key(f.os).replace(/^os\s+/i,''),tag=key(f.tag),type=key(f.type);
+   if(!os||!tag||!clean(f.Motivo))continue;
+   const rows=orders.filter(({item,planned})=>key(item.os)===os&&key(item.tag)===tag&&(!e.moved||(/\bcorretiva\b/.test(type)?planned===false:/\bprogramada\b/.test(type)?planned===true:true))&&(!f.Atividade||key(item.description)===key(f.Atividade)));
+   if(e.moved){
+    const current=rows.filter(({item})=>day(item.day)===day(f.Para)&&!!day(f.Para));
+    if(!current.length)continue;
+    const identity=JSON.stringify([w,os,tag,type,key(f.Atividade),day(f.Para)]);
+    const candidate={index,raw,stamp:managerJustificationTime(f['Data/hora'])};
+    const prev=latestMoves.get(identity);
+    if(!prev||(prev.stamp!==null&&candidate.stamp!==null?candidate.stamp>prev.stamp||candidate.stamp===prev.stamp&&index>prev.index:index>prev.index))latestMoves.set(identity,candidate);
+    continue;
+   }
+   // The present day and execution status prevail over older reasons.
+   if(!type){
+    if(!rows.some(({item,planned})=>planned===true&&norm(item.executed)==='nao'&&!!day(f.day)&&day(item.day)===day(f.day)))continue;
+   }else if(!rows.some(({item,planned})=>planned===true&&!!day(f.day)&&day(item.day)===day(f.day)))continue;
+   matches.push({index,raw});
+  }
+  return [...matches,...latestMoves.values()].sort((a,b)=>a.index-b.index).map(x=>x.raw);
  }
  function notExecutedJustification(item,group,week){
   if(!group?.planned||norm(item?.executed)!=='nao'||!validDate(week)||!clean(item?.os)||!clean(item?.tag)||!clean(item?.day))return '';
