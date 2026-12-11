@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v322-biblioteca-background-sync';
+const CACHE='vistoria-shell-v323-biblioteca-download-partes';
 importScripts('/background-sync.js','/weekly-v2-core.js','/weekly-offline.js');
 const FILES=['/technical-library.js','/photo-import-worker.js','/work-hours.js','/weekly-v2-core.js','/weekly-offline.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -175,8 +175,8 @@ async function libBgRun(){
   if(self.navigator?.connection?.saveData)return;
   const k=libBgKey(state.subject,f.id),cached=await libBgRead(k);if(libBgValid(cached,f))continue;
   if(count>=2||Date.now()-started>35000||await libBgWindows())throw Error('Manuais pendentes: continuar quando o navegador permitir');
-  const r=await libBgRequest(state,'?id='+encodeURIComponent(f.id));if(!r)return;
-  const blob=await r.blob();
+  const size=Number(f.size),base='?id='+encodeURIComponent(f.id);let blob;
+  if(Number.isSafeInteger(size)&&size>1048576){const parts=[];for(let offset=0;offset<size;offset+=1048576){if(await libBgWindows())throw Error('Aplicativo aberto');const end=Math.min(size-1,offset+1048575),r=await libBgRequest(state,base+'&offset='+offset+'&limit=1048576');if(!r)return;if(r.status!==206||r.headers.get('content-range')!=='bytes '+offset+'-'+end+'/'+size)throw Error('Parte não confirmada');const part=await r.blob();if(part.size!==end-offset+1)throw Error('Parte incompleta');parts.push(part);}blob=new Blob(parts,{type:f.mimeType});}else{const r=await libBgRequest(state,base);if(!r)return;blob=await r.blob();}
   if(!blob.size||(f.size&&blob.size!==Number(f.size))||(f.mimeType==='application/pdf'&&await blob.slice(0,5).text()!=='%PDF-'))throw Error('Arquivo incompleto');
   if(!await libBgSession(state))return;
   if(!await libBgWrite(state,k,{rev:libBgRevision(f),blob,expires:Date.now()+LIB_BG_TTL}))return;
