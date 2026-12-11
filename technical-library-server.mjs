@@ -40,6 +40,9 @@ export default async function handler(req,res){
     const {name,mimeType,size,category,manufacturer,hash}=body;
     const ext={'application/pdf':'.pdf','text/plain':'.txt','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'.xlsx'}[mimeType];
     if(!ext||typeof name!=='string'||name.length>200||!name.toLowerCase().endsWith(ext)||typeof category!=='string'||category.length>60||typeof manufacturer!=='string'||manufacturer.length>60||!Number.isSafeInteger(size)||size<1||size>50*1024*1024||typeof hash!=='string'||!/^[a-f0-9]{64}$/.test(hash))return res.status(400).json({error:'Selecione um PDF, TXT ou XLSX de até 50 MB.'});
+    const imported=await teamDb('vistoria_library_import?verified=eq.true&sha256=eq.'+hash+'&size_bytes=eq.'+size+'&select=id,mime_type');
+    const existing=imported.find(f=>f.mime_type===mimeType);
+    if(existing)return res.status(200).json({id:existing.id,duplicate:true,done:true});
     return res.status(200).json(await beginLibraryUpload({subject:member.google_subject,name:name.trim(),mimeType,size,category:category.trim(),manufacturer:manufacturer.trim(),hash}));
    }
    if(body.action==='chunk'){
