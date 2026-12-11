@@ -31,7 +31,7 @@ export async function readLiveManager(unit,tools=googleAdapter()){
   if(header.slice(0,5).join('|')!=='Ordem|TxtDesc.Oper.|Programação|Loc.instalação|'+(planned?'HH Estimado':'HH')||total<=start||(total-start)%3)throw Error('Colunas de HH não confirmadas.');
   const str=v=>String(v??'').trim(),minutes=v=>{const m=str(v).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:null;};
   const starts=Array.from({length:(total-start)/3},(_,i)=>start+i*3),techs=starts.map(i=>str(header[i])),active_techs=techs.filter(n=>n&&!n.startsWith('[INATIVO] '));
-  const items=values.slice(2).filter(r=>str(r[0])&&str(r[1])).map(r=>({os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),total_minutes:minutes(r[total]),technicians:starts.map((j,k)=>({name:techs[k],start:str(r[j]),end:str(r[j+1]),minutes:minutes(r[j+2])}))}));
+  const items=values.slice(2).filter(r=>str(r[0])&&str(r[1])).map(r=>({os:str(r[0]),description:str(r[1]),day:str(r[2]),tag:str(r[3]),executed:planned?str(r[5]):'',total_minutes:minutes(r[total]),technicians:starts.map((j,k)=>({name:techs[k],start:str(r[j]),end:str(r[j+1]),minutes:minutes(r[j+2])}))}));
   const manager=planned?await nativeManager(tools,spreadsheet_id,name,values,total):null;
   if(planned&&!manager)throw Error('Quadro gerencial não confirmado na planilha.');
   return {unit,planned,techs,active_techs,items,manager};
