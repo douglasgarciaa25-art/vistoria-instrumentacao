@@ -101,7 +101,7 @@
   const r=await window.VistoriaLibraryRequest();const d=await r.json();
   if(id!==epoch||subjectNow()!==subject)return;
   if(!Array.isArray(d.files))throw Error('Resposta da biblioteca incompleta.');
-  files=d.files;loaded=true;offlineMode=false;account=subject;lastRefresh=Date.now();failCount=0;clearTimeout(retryTimer);if(subject){try{await localPut(key(subject,'catalog'),{docs:files.filter(f=>f.source==='shared'),expires:Date.now()+OFFLINE_TTL});await offlineIndex(subject,files,d.teamVerified!==false);}catch{offlineIds.clear();}}if(id!==epoch||subject!==subjectNow())return;
+  files=d.files;loaded=true;if(offlineMode&&viewMode==='offline')viewMode='all';offlineMode=false;account=subject;lastRefresh=Date.now();failCount=0;clearTimeout(retryTimer);if(subject){try{await localPut(key(subject,'catalog'),{docs:files.filter(f=>f.source==='shared'),expires:Date.now()+OFFLINE_TTL});await offlineIndex(subject,files,d.teamVerified!==false);}catch{offlineIds.clear();}}if(id!==epoch||subject!==subjectNow())return;
   const n=files.filter(f=>f.source==='shared').length,pending=files.length-n;
   status(n+' disponíveis à equipe · '+pending+' aguardando acesso'+(d.teamVerified===false?' · Drive central não confirmado':'')+(pending&&d.canAuthorize?' · Autorize os originais no Drive.':''));
   canAuthorize=d.canAuthorize===true;pick('#libAuthorize').textContent='Autorizar todos ('+pending+')';pick('#libAuthorize').hidden=pending===0||!canAuthorize;pick('#libImport').hidden=pending===0;paint();if(autoEnabled(subject))void downloadOffline(true);
@@ -109,7 +109,7 @@
   if(id!==epoch||subjectNow()!==subject)return;
   canAuthorize=false;pick('#libAuthorize').hidden=true;pick('#libImport').hidden=true;
   if(e.status===401||e.status===403){files=[];loaded=false;offlineIds.clear();account='';offlineMode=false;try{await removeOffline(subject);}catch{}}
-  else if(!(await restoreCatalog(subject,id))){if(account===subject&&loaded){offlineMode=true;await offlineIndex(subject,files);viewMode='offline';}else{files=[];loaded=false;offlineIds.clear();}}
+  else if(!(await restoreCatalog(subject,id))){files=[];loaded=false;offlineIds.clear();offlineMode=true;account=subject;}
   if(id!==epoch||subject!==subjectNow())return;paint();
   failCount++;status((e.message||'Falha de sincronização')+(loaded?' · Exibindo a última consulta.':'')+(navigator.onLine&&failCount<5?' · Nova tentativa automática.':''));scheduleRetry();
  }finally{syncBusy=false;button.disabled=false;if((id!==epoch||refreshQueued)&&!host.hidden){refreshQueued=false;refresh();}}
