@@ -9,7 +9,7 @@
  header.before(skip);
  header.innerHTML='<div class="brand">'+header.querySelector('img').outerHTML+'<div><span class="brand-divider"></span><small>MANUTENÇÃO ELÉTRICA E INSTRUMENTAÇÃO</small><h1>Vistoria Técnica</h1></div></div><span id="connectionBadge" class="connection"></span>';
  const nav=document.createElement('nav');nav.className='app-nav';nav.setAttribute('aria-label','Navegação principal');nav.innerHTML=[['home','Início','home'],['editor','Vistoria','edit'],['review','Relatório','report'],['cloud','Nuvem','cloud']].map(([v,t,i])=>'<button type="button" data-view="'+v+'">'+icon(i)+'<span>'+t+'</span></button>').join('');header.after(nav);
- const weeklyLink=document.createElement('button');weeklyLink.type='button';weeklyLink.innerHTML=icon('report')+'<span>Apontamento</span>';weeklyLink.setAttribute('aria-label','Abrir apontamento semanal');weeklyLink.dataset.view='weekly';nav.append(weeklyLink);
+ const weeklyLink=document.createElement('button');weeklyLink.type='button';weeklyLink.innerHTML=icon('report')+'<span>Apont.</span>';weeklyLink.setAttribute('aria-label','Abrir apontamento semanal');weeklyLink.dataset.view='weekly';nav.append(weeklyLink);
  const libraryLink=document.createElement('button');libraryLink.type='button';libraryLink.dataset.view='library';libraryLink.setAttribute('aria-label','Abrir biblioteca técnica');libraryLink.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l3-1 5 15-4 1z"/></svg><span>Biblioteca</span>';nav.insertBefore(libraryLink,weeklyLink);
  // Measure actual chrome instead of assuming a fixed navigation height.
  function measureAppNavigation(){
