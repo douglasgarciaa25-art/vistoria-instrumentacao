@@ -8,7 +8,7 @@ async function importedFile(id,res){
  const rows=await teamDb('vistoria_library_import?verified=eq.true&id=eq.'+encodeURIComponent(id)+'&select=id,name,mime_type,size_bytes,sha256');
  const m=rows?.[0];if(!m)return false;
  const count=Math.ceil(m.size_bytes/786432);
- const parts=async function*(){let total=0;for(let i=0;i<count;i++){const row=(await teamDb('vistoria_library_import_part?id=eq.'+encodeURIComponent(id)+'&part=eq.'+i+'&select=data'))?.[0];if(!row||typeof row.data!=='string'||!/^\\\\x[0-9a-f]+$/i.test(row.data))throw Error('Parte indisponível');const bytes=Buffer.from(row.data.slice(2),'hex');if(bytes.length!==Math.min(786432,m.size_bytes-total))throw Error('Parte incompleta');total+=bytes.length;yield bytes;}if(total!==m.size_bytes)throw Error('Arquivo incompleto');};
+ const parts=async function*(){let total=0;for(let i=0;i<count;i++){const row=(await teamDb('vistoria_library_import_part?id=eq.'+encodeURIComponent(id)+'&part=eq.'+i+'&select=data'))?.[0];if(!row||typeof row.data!=='string'||!row.data.startsWith(String.fromCharCode(92)+'x')||!/^[0-9a-f]+$/i.test(row.data.slice(2)))throw Error('Parte indisponível');const bytes=Buffer.from(row.data.slice(2),'hex');if(bytes.length!==Math.min(786432,m.size_bytes-total))throw Error('Parte incompleta');total+=bytes.length;yield bytes;}if(total!==m.size_bytes)throw Error('Arquivo incompleto');};
  res.setHeader('Content-Type',m.mime_type);res.setHeader('Content-Length',String(m.size_bytes));res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(m.name));await pipeline(Readable.from(parts()),res);return true;
 }
 export default async function handler(req,res){
@@ -20,7 +20,7 @@ export default async function handler(req,res){
    if(req.query?.authorize==='1'){if(!canAuthorize)return res.status(403).json({error:'Somente o proprietário da conexão central pode autorizar manuais.'});const developerKey=process.env.VISTORIA_GOOGLE_PICKER_KEY||'',appId=process.env.VISTORIA_GOOGLE_PROJECT_NUMBER||'';if(!developerKey||!/^\d+$/.test(appId))return res.status(503).json({error:'Google Picker ainda não configurado.'});return res.status(200).json({developerKey,appId,folderId:'1tj_4hO1m5pYUq88XyDxc2DufKf_e_X1n'});}
 
    if(req.query?.id){try{const id=String(req.query.id);if(await importedFile(id,res))return;const {meta,response}=await readTechnicalLibrary(id);res.setHeader('Content-Type',meta.mimeType);res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(meta.name));await pipeline(Readable.fromWeb(response.body),res);return;}catch(e){if(res.headersSent){res.end();return;}return res.status(404).json({error:'Não foi possível abrir pela nuvem da equipe. Confira o acesso no Drive.'});}}
-   const library=await listTechnicalLibrary();const imported=await importedLibrary();const byId=new Map(library.files.map(f=>[f.id,f]));for(const f of imported)byId.set(f.id,f);const files=[...byId.values()];return res.status(200).json({...library,files,canAuthorize});
+   const library=await listTechnicalLibrary();const imported=await importedLibrary();const byId=new Map(library.files.map(f=>[f.id,f]));for(const f of imported){const same=library.files.find(x=>x.source==='shared'&&x.name.normalize('NFC').toLowerCase()===f.name.normalize('NFC').toLowerCase()&&x.mimeType===f.mimeType&&x.size===f.size);if(same){if(same.id!==f.id)byId.delete(f.id);}else byId.set(f.id,f);}const files=[...byId.values()];return res.status(200).json({...library,files,canAuthorize});
   }
   if(req.method==='POST'){
    const body=req.body||{};
