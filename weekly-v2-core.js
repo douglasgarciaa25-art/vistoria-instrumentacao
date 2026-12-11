@@ -65,11 +65,21 @@
   if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(?:Z|[+-]\d{2}:\d{2})$/.test(s)&&Number.isFinite(Date.parse(s)))return Date.parse(s);
   return null;
  }
- function groupManagerJustifications(lines){
+ // Weekly report boundary: prefer explicit origin week, infer only dated legacy records.
+ function managerJustificationWeek(entry){
+  const f=entry.fields,explicit=clean(f.week);
+  if(explicit){const w=explicit.replace(/^Semana\s+/i,'');return validDate(w)&&monday(w)===w?w:null;}
+  const stamp=managerJustificationTime(f['Data/hora']);
+  if(stamp===null)return null;
+  // Local calendar in Brazil (UTC-03 for the supported operational periods).
+  return monday(new Date(stamp-3*3600000).toISOString().slice(0,10));
+ }
+ function groupManagerJustifications(lines,selectedWeek){
   const groups=new Map(),out=[];
   const keyText=v=>clean(v).normalize('NFC').toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');
   for(const [index,raw] of (Array.isArray(lines)?lines:[]).entries()){
    const entry=parseManagerJustification(raw),f=entry.fields;
+   if(selectedWeek!==undefined&&(!validDate(selectedWeek)||monday(selectedWeek)!==selectedWeek||managerJustificationWeek(entry)!==selectedWeek))continue;
    const week=clean(f.week).replace(/^Semana\s+/i,''),os=clean(f.os).replace(/^OS\s+/i,'');
    // Remanejamentos are actual transitions; HH differences are separate operations.
    // Unknown week/technician/tag/day or extra description ambiguity must stay separate.
