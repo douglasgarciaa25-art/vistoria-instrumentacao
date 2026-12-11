@@ -20,7 +20,19 @@ export default async function handler(req,res){
    if(req.query?.authorize==='1'){if(!canAuthorize)return res.status(403).json({error:'Somente o proprietário da conexão central pode autorizar manuais.'});const developerKey=process.env.VISTORIA_GOOGLE_PICKER_KEY||'',appId=process.env.VISTORIA_GOOGLE_PROJECT_NUMBER||'';if(!developerKey||!/^\d+$/.test(appId))return res.status(503).json({error:'Google Picker ainda não configurado.'});return res.status(200).json({developerKey,appId,folderId:'1tj_4hO1m5pYUq88XyDxc2DufKf_e_X1n'});}
 
    if(req.query?.id){try{const id=String(req.query.id);if(await importedFile(id,res))return;const {meta,response}=await readTechnicalLibrary(id);res.setHeader('Content-Type',meta.mimeType);res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(meta.name));await pipeline(Readable.fromWeb(response.body),res);return;}catch(e){if(res.headersSent){res.end();return;}return res.status(404).json({error:'Não foi possível abrir pela nuvem da equipe. Confira o acesso no Drive.'});}}
-   const library=await listTechnicalLibrary();const imported=await importedLibrary();const byId=new Map(library.files.map(f=>[f.id,f]));for(const f of imported){const same=library.files.find(x=>x.source==='shared'&&x.name.normalize('NFC').toLowerCase()===f.name.normalize('NFC').toLowerCase()&&x.mimeType===f.mimeType&&x.size===f.size);if(same){if(same.id!==f.id)byId.delete(f.id);}else byId.set(f.id,f);}const files=[...byId.values()];return res.status(200).json({...library,files,canAuthorize});
+   const library=await listTechnicalLibrary();const imported=await importedLibrary();
+   const byId=new Map(library.files.map(f=>[f.id,f]));
+   const identity=f=>String(f.name).normalize('NFC').trim().toLowerCase()+'|'+f.mimeType;
+   const sameBytes=(a,b)=>identity(a)===identity(b)&&Number(a.size)>0&&Number(a.size)===Number(b.size);
+   for(const f of imported){
+    const same=[...byId.values()].find(x=>x.source==='shared'&&x.storage!=='import'&&sameBytes(x,f));
+    if(same){if(same.id!==f.id)byId.delete(f.id);}
+    else byId.set(f.id,{...f,storage:'import'});
+   }
+   const entries=[...byId.values()];
+   const shared=entries.filter(f=>f.source==='shared');
+   const files=entries.filter(f=>f.source==='shared'||!shared.some(s=>s.id===f.id||sameBytes(s,f)));
+   return res.status(200).json({...library,files,canAuthorize,confirmedCount:files.filter(f=>f.source==='shared').length,pendingCount:files.filter(f=>f.source!=='shared').length});
   }
   if(req.method==='POST'){
    const body=req.body||{};
