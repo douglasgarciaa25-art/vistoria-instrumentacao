@@ -727,11 +727,12 @@
     if(packet&&(packet.revision!==revision||!packet.document))throw Error('Revisão remota mudou; nova tentativa necessária.');
     const queue=window.VistoriaBackground;
     const pending=(await queue?.list?.()||[]).find(j=>j.subject===account&&j.id===id&&['pending','conflict'].includes(j.state));
-    if(pending&&(pending.state==='pending'||pending.leaseUntil>Date.now()||(job&&pending.generation!==job.generation)))throw Error('Envio anterior em andamento; nova tentativa necessária.');
+    if(pending&&(pending.leaseUntil>Date.now()||(job&&pending.generation!==job.generation)))throw Error('Envio anterior em andamento; nova tentativa necessária.');
     await check();
     const tx=db.transaction('draft','readwrite'),done=txDone(tx);
     tx.objectStore('draft').put({reportId:id,account,remoteRevision:revision,local:row.document,remote:packet?.document??null,queuedConflict:pending??null,reason:'local-conflict-priority',created:new Date().toISOString()},'team-conflict:'+account+':'+id+':'+crypto.randomUUID());
     await done;
+    if(pending&&(!queue.holdForOverwrite||!await queue.holdForOverwrite(pending)))throw Error('Fila alterada; nova tentativa necessária.');
     await check();
     let confirmed=revision;
     let equal=false;
@@ -786,7 +787,11 @@
     const key='vistoria-team-baseline:'+account,baseline=JSON.parse(localStorage.getItem(key)||'{}');
     const previous=baseline[id];
     if(!remote&&isTeamReport(id)&&previous?.revision>0)throw Error('Registro compartilhado ausente; conferir lixeira antes de recriar.');
-    const receipt=await publishLocalConflict(account,row,remote);
+    let receipt;
+    for(let attempt=0;attempt<3;attempt++){
+      const state=attempt===0?remote:await teamState(id);
+      try{receipt=await publishLocalConflict(account,row,state);break;}catch(e){if(e?.status!==409||attempt===2)throw e;}
+    }
     if(!sessionOK())throw Error('Recibo não confirmado neste aparelho.');
     notify('Envio confirmado na nuvem — revisão '+receipt.revision+'.');
    }catch(e){syncRecordFailures.set(id,e?.message||'Envio não confirmado');notify(e?.message||'Envio não confirmado; dados preservados.');}
@@ -920,7 +925,7 @@
   // Retry actual persistence, not just a network check, when the local
   // editor's source is verified. The transaction checks this source again.
   async function recoverEditorCheckpoint(){
-    if(window.VistoriaExplicitEdit?.active())return false;
+    if(globalThis.window?.VistoriaExplicitEdit?.active())return false;
     if(!historyReady||historyBusy||busy||saveTimer||!activeReportId||!editorOrigin)return false;
     const id=activeReportId,origin=editorOrigin;
     if(origin.id!==id)return false;
@@ -940,7 +945,7 @@
   }
   async function activeMatchesSaved(id,savedHash) {
     if(typeof activeReportId==='undefined'||activeReportId!==id)return true;
-    if(window.VistoriaExplicitEdit?.active())return false;
+    if(globalThis.window?.VistoriaExplicitEdit?.active())return false;
     const reason=message=>{if(typeof editorGuardReasons!=='undefined')editorGuardReasons.set(id,message);};
     if(saveTimer||historyBusy||busy||!historyReady){reason(saveTimer?'Salvamento local agendado':historyBusy?'Operação no histórico em andamento':busy?'Processamento de arquivo ou formulário em andamento':'Armazenamento local ainda indisponível');return false;}
     const snapshot=JSON.stringify(data()),live=JSON.parse(snapshot);
