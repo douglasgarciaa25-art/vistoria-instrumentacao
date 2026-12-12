@@ -1071,3 +1071,20 @@ test('forçar envio publica integralmente a vistoria local sobre revisão remota
  confirm=true;await send('tech',row,{revision:8});assert.equal(revision,8);assert.deepEqual(cloud,local);assert.equal(events.filter(e=>e[0]==='send').length,1);assert.equal(events[0][1].remote,remote);assert.equal(events.at(-1)[0],'clear');assert.equal(JSON.parse(cache.get('vistoria-team-baseline:tech')).a.revision,8);
  await assert.rejects(send('tech',row,{revision:8,deleted_at:'2026-12-12'}),/excluído/);
 });
+
+test('equipe recupera resposta HTTP 200 não JSON sem reenviar POST às cegas',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  async function teamJsonRequest('),src.indexOf('  async function teamRequest('));
+ let calls=0,invalid=2;const options={method:'GET'};
+ const ctx={accessToken:'token',validToken:()=>true,navigator:{onLine:true},setTimeout:fn=>fn(),fetch:async()=>{calls++;return calls<=invalid?new Response('<html>erro</html>',{status:200}):Response.json({revision:9});}};
+ const run=vm.runInNewContext(block+';teamJsonRequest',ctx);
+ assert.equal((await run('/api/team-reports',options)).data.revision,9);assert.equal(calls,3);
+ calls=0;invalid=1;await assert.rejects(run('/api/team-reports',{method:'POST'}),e=>e.status===503&&e.uncertain===true);assert.equal(calls,1);
+});
+test('envio manual não fica aguardando operação indefinidamente e fila pendente divergente entra na resolução automática',()=>{
+ const src=file('google-drive-sync.js');
+ assert.match(src,/const waitDeadline=Date.now\(\)\+25000/);
+ assert.match(src,/if\(Date.now\(\)>=waitDeadline\)throw Error/);
+ assert.match(src,/j.state==='pending'&&remote.some\(item=>item.report_id===j.id&&item.revision>j.revision\)/);
+ assert.match(src,/queued.delete\(job.id\);teamRecovered\+\+;teamSent\+\+/);
+});
