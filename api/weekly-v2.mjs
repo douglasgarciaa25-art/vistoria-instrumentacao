@@ -17,6 +17,7 @@ export const currentProgrammingWeek=(now=new Date())=>C.monday(new Intl.DateTime
 const uuid=v=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 async function pageAll(db,path){const out=[];for(let i=0;i<20;i++){const page=await db(path+'&limit=500&offset='+(i*500));if(!Array.isArray(page))throw Error('Resposta inválida');out.push(...page);if(page.length<500)return out;}throw Error('Semana acima do limite de consulta');}
 export async function readLiveManager(unit,tools=googleAdapter()){
+ const liveWeek=currentProgrammingWeek();
  const spreadsheet_id='1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk';
  if(!validAreaUnit(unit))throw Error('Área inválida.');
  const metadata=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
@@ -38,7 +39,7 @@ export async function readLiveManager(unit,tools=googleAdapter()){
  };
  const [planned,corrective]=await Promise.all([read(true),read(false)]);
  const manager=C.activeManager(reconcileManagerHours(planned,corrective),planned.active_techs);
- return {...manager,justifications:C.scopeManagerJustifications(manager.justifications,[planned,corrective]),unplanned_orders:C.managerUnplanned(corrective)};
+ return {...manager,justifications:C.scopeManagerJustifications(manager.justifications,[planned,corrective],liveWeek),unplanned_orders:C.managerUnplanned(corrective)};
 }
 export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterImmediate,hoursSync=syncHoursAndNotify,dayMove=moveWeeklyOrderDay,notExecuted=markWeeklyNotExecuted,justifyDifference=justifyWeeklyDifference,liveManager=readLiveManager,areaProvision=provisionArea,areaArchive=archiveArea}={}){
  return async function handler(req,res){
