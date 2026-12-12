@@ -42,7 +42,7 @@ test('instalação fica visível abaixo do backup na aba Nuvem',()=>{
 
 
 test('atualização tem prioridade sobre a sincronização e salva antes de recarregar',async()=>{const s=setup({cloudBusy:true});const pending=s.click();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(s.events,['prioridade']);s.finishCloud();for(const cb of [...s.timers.values()])cb();await pending;assert.deepEqual(s.events,['prioridade','save','activate','reload']);});
-test('sincronização cede nos limites seguros de cada registro',()=>{const cloud=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.match(cloud,/setUpdatePriority:value=>/);assert.match(cloud,/for \(const row of local\) \{\s*if\(appUpdatePriority\)return/);assert.match(cloud,/for\(const item of remote\)\{\s*if\(appUpdatePriority\)return/);});
+test('sincronização cede nos limites seguros de cada registro',()=>{const cloud=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');assert.match(cloud,/setUpdatePriority:value=>/);assert.match(cloud,/for \(const row of local\) \{\s*if\(appUpdatePriority(?:\|\|manualReportPriority)?\)return/);assert.match(cloud,/for\(const item of remote\)\{\s*if\(appUpdatePriority(?:\|\|manualReportPriority)?\)return/);});
 
 test('versão vem do cache do service worker ativo sem número fixo no painel',()=>{
  const worker=readFileSync(new URL('./sw.js',import.meta.url),'utf8');
