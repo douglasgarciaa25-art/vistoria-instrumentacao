@@ -366,8 +366,8 @@ function vistoriaApplySharedAreas(remote,sent){
  localStorage.setItem(VISTORIA_AREA_ALIAS_KEY,aliasJson);
  for(const row of remote)if(!row.deleted&&vistoriaAreaKey(row.name))merged.set(vistoriaAreaKey(row.name),vistoriaAreaName(row.name));
  // Preserve local changes made while the request was in flight.
- for(const name of vistoriaReadAreaArray(VISTORIA_AREA_KEY))if(!known.has(vistoriaAreaKey(name))){const canonical=vistoriaCanonicalAreaName(name);if(canonical)merged.set(vistoriaAreaKey(canonical),canonical);}
- for(const op of pending){const key=vistoriaAreaKey(op.name);if(op.action==='delete')merged.delete(key);else if(op.action==='add'&&key){const canonical=vistoriaCanonicalAreaName(op.name);if(canonical)merged.set(vistoriaAreaKey(canonical),canonical);}}
+ for(const name of vistoriaReadAreaArray(VISTORIA_AREA_KEY)){const canonical=vistoriaCanonicalAreaName(name),key=vistoriaAreaKey(canonical);if(key&&!known.has(key)&&!remoteByKey.get(key)?.deleted)merged.set(key,canonical);}
+ for(const op of pending){const canonical=vistoriaCanonicalAreaName(op.name),key=vistoriaAreaKey(canonical);if(op.action==='delete')merged.delete(key);else if(op.action==='add'&&key)merged.set(key,canonical);}
  // Normalize every entry again, including edits arriving while the catalog was in flight.
  const canonical=new Map();
  for(const value of merged.values()){const name=vistoriaCanonicalAreaName(value),key=vistoriaAreaKey(name),row=remoteByKey.get(key);if(key&&(!row?.deleted||pending.some(op=>op.action==='add'&&vistoriaAreaKey(op.name)===key&&!row.renamed_to)))canonical.set(key,name);}
