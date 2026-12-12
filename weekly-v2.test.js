@@ -661,7 +661,7 @@ test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confi
   const p=Array.from({length:35},()=>Array(15).fill('')),c=Array.from({length:35},()=>Array(15).fill(''));
   p[0][10]='Utilização Padrão';p[1]=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executada','Roger','','','Total','Roger','Dias'];
   c[1]=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH','Roger','','','Total'];
-  p[2].splice(0,6,'1','Teste','QUINTA','TAG','1','NÃO');p[2][11]='QUINTA';p[2][10]='0:00';c[2]=['1','Teste','QUINTA','TAG','1','08:00','09:00','1:00','1:00'];
+  p[2].splice(0,6,'1','Teste','QUINTA','TAG','1','NÃO');p[2][9]='0:00';p[2][11]='QUINTA';p[2][10]='0:00';c[2]=['1','Teste','QUINTA','TAG','1','08:00','09:00','1:00','1:00'];
   labels.forEach((l,i)=>{p[7+i*2][10]=l;p[8+i*2][10]=i===4?'0':i===5?'0:00':'0';});
   p[28][10]='[VT abcdefabcdefabcdefabcdef] Semana 2026-11-30 | OS 1 | TAG | QUINTA | Motivo: teste atualizado';
   const names=['Programadas','Corretivas'].map(s=>s+' Instrumentação '+unit);
