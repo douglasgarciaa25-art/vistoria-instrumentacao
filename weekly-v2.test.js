@@ -212,7 +212,7 @@ test('criação a partir do apontamento preserva a vistoria anterior e preenche 
  const fn=src.slice(src.indexOf('async function createVistoriaFromWeekly('),src.indexOf("$('newReport').onclick=createNew"));
  const calls=[],fields=Object.fromEntries(['workOrder','pointWorkOrder','tag','objective','author','reportArea','area','date'].map(id=>[id,{value:'anterior',dispatchEvent(){}}]));
  let fail=false,selectedMode=null,existingRows=[];
- const ctx={db:{transaction:()=>({objectStore:()=>({getAll:()=>existingRows})})},requestResult:async x=>x,weeklyLocalInspectionMatches:(rows,os)=>rows.filter(r=>r.os===os),window:{VistoriaSetWeeklyInspectionMode:mode=>{selectedMode=mode;}},activeReportId:'new-report',weeklyVistoriaReturn:null,updateWeeklyVistoriaReturn(){},notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
+ const ctx={vistoriaCanonicalAreaName:v=>({BV:'BV INTS',DW:'DW INTS'}[v]||v),db:{transaction:()=>({objectStore:()=>({getAll:()=>existingRows})})},requestResult:async x=>x,weeklyLocalInspectionMatches:(rows,os)=>rows.filter(r=>r.os===os),window:{VistoriaSetWeeklyInspectionMode:mode=>{selectedMode=mode;}},activeReportId:'new-report',weeklyVistoriaReturn:null,updateWeeklyVistoriaReturn(){},notify:msg=>calls.push(msg),guarded:async action=>{try{await action()}catch{}},persistCurrent:async()=>{calls.push('persist');if(fail)throw Error('Falha')},blankReport:()=>{calls.push('blank');Object.values(fields).forEach(f=>f.value='')},$:id=>fields[id],render:()=>calls.push('render'),document:{querySelector:()=>({click:()=>calls.push('open')})},Event:class{}};
  vm.runInNewContext(fn,ctx);
  fail=true;
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger'}),false);
@@ -221,12 +221,12 @@ test('criação a partir do apontamento preserva a vistoria anterior e preenche 
  fail=false;calls.length=0;
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger',area:'BV',date:'2026-12-02',planned:true,inspectionMode:'routine',draft:{technician:'Roger',values:{wdStart:'07:00'}}}),true);
  assert.deepEqual(calls.slice(0,5),['persist','blank','render','persist','open']);
- assert.deepEqual(Object.values(fields).map(f=>f.value),['123','123','TAG-A','Descrição','Roger','BV','BV','2026-12-02']);
+ assert.deepEqual(Object.values(fields).map(f=>f.value),['123','123','TAG-A','Descrição','Roger','BV INTS','BV INTS','2026-12-02']);
  assert.equal(selectedMode,true);
  assert.equal(ctx.weeklyVistoriaReturn.draft.values.wdStart,'07:00');
  assert.equal(await ctx.createVistoriaFromWeekly({os:'321',tag:'TAG-B',description:'Corretiva',technician:'Edriel',area:'DW',date:'2026-12-03',planned:false,inspectionMode:'corrective'}),true);
  assert.equal(selectedMode,false);
- assert.equal(fields.area.value,'DW');assert.equal(fields.date.value,'2026-12-03');
+ assert.equal(fields.area.value,'DW INTS');assert.equal(fields.date.value,'2026-12-03');
  assert.equal(await ctx.createVistoriaFromWeekly({os:'123'}),false);
  existingRows=[{os:'123'}];calls.length=0;assert.equal(await ctx.createVistoriaFromWeekly({os:'123',tag:'TAG-A',description:'Descrição',technician:'Roger'}),false);assert.ok(!calls.includes('blank'));
 });
@@ -336,7 +336,7 @@ test('cartão da OS exibe vistoria vinculada local ou da equipe sem confundir n�
 
 test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administrador, sem liberar ações administrativas',async()=>{
  const manager={source_sheet:'Programadas Instrumentação DW',source_range:'Q1:U29',captured_at:'2026-12-03T11:00:00Z',daily:{names:['Alenir','Urias','Alexandre'],rows:[{day:'SEGUNDA',cells:[{value:'0:00',color:'#e97a74'},{value:'8:00',color:'#57bb8a'},{value:'0:00',color:'#e97a74'}]}]},weekend:{names:[],rows:[{day:'SÁBADO',cells:[]}]},metrics:Array.from({length:10},(_,i)=>({label:'Indicador '+i,value:String(i)})),justifications:['Exemplo','OS 00123 | TAG-TESTE | SEGUNDA | Motivo: Equipamento indisponível | Técnico: Alenir']};
- const groups=['BV','DW'].map(unit=>({unit,planned:true,techs:manager.daily.names,manager,items:[]}));
+ const groups=['BV','DW'].map(unit=>({unit,planned:true,techs:manager.daily.names,manager,items:[{os:'00123',day:'SEGUNDA',tag:'TAG-TESTE'}]}));
  groups.push({unit:'Outra',planned:true,read_only:true,techs:[],manager,items:[]});
  const db=async p=>p.includes('select=original_payload')?[{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups}}]:[];
  const normal=await invoke(makeHandler({auth:async()=>tech,db}),'GET'),admin=await invoke(makeHandler({auth:async()=>({...tech,role:'admin'}),db}),'GET');
@@ -346,7 +346,7 @@ test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administra
  const src=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
  const fn=src.slice(src.indexOf(' function renderNativeManager('),src.indexOf(' let wdTeamPendingId='));
  const el=()=>({hidden:false,innerHTML:'',querySelector:()=>({append(){}})}),els={wdNativeManager:el(),wdSummary:el(),wdChart:el()};
- const ctx={$:id=>els[id],member:{admin:false},direct:{groups},C,esc:v=>String(v??''),wdValid:()=>true,wdHH:v=>String(v),document:{createElement:()=>({setAttribute(){}})}};
+ const ctx={week:()=>w,wdAreaLabel:u=>u,$:id=>els[id],member:{admin:false},direct:{groups},C,esc:v=>String(v??''),wdValid:()=>true,wdHH:v=>String(v),document:{createElement:()=>({setAttribute(){}})}};
  vm.runInNewContext(fn,ctx);assert.equal(ctx.renderNativeManager('DW'),true);assert.equal(els.wdNativeManager.hidden,false);assert.equal(els.wdSummary.hidden,true);assert.equal(els.wdChart.hidden,true);assert.match(els.wdNativeManager.innerHTML,/Alenir/);assert.match(els.wdNativeManager.innerHTML,/Urias/);assert.match(els.wdNativeManager.innerHTML,/#57bb8a/);assert.match(els.wdNativeManager.innerHTML,/OS 00123/);assert.match(els.wdNativeManager.innerHTML,/Equipamento indisponível/);const techHtml=els.wdNativeManager.innerHTML;ctx.member.admin=true;ctx.renderNativeManager('DW');assert.equal(els.wdNativeManager.innerHTML,techHtml);
  assert.match(src,/el.hidden=!member\?\.admin\|\|!g\|\|wdReadOnly\(\)/);
 });
@@ -665,7 +665,7 @@ test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confi
   labels.forEach((l,i)=>{p[7+i*2][10]=l;p[8+i*2][10]=i===4?'0':i===5?'0:00':'0';});
   p[28][10]='[VT abcdefabcdefabcdefabcdef] Semana 2026-11-30 | OS 1 | TAG | QUINTA | Motivo: teste atualizado';
   const names=['Programadas','Corretivas'].map(s=>s+' Instrumentação '+unit);
-  const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:names.map(title=>({properties:{title,gridProperties:{columnCount:15,rowCount:35}}}))}}),mcp__Google_Drive__get_spreadsheet_range:async({sheet_name})=>({result:{values:sheet_name===names[0]?p:c}}),mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[]}})};
+  const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:names.map((title,i)=>({properties:{title,sheetId:unit==='BV'?[0,2093958954][i]:[1184093932,839412743][i],gridProperties:{columnCount:15,rowCount:35}}}))}}),mcp__Google_Drive__get_spreadsheet_range:async({sheet_name})=>({result:{values:sheet_name===names[0]?p:c}}),mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[]}})};
   const result=await readLiveManager(unit,tools);assert.match(result.justifications[0],/teste atualizado/);assert.equal(result.daily.rows.find(r=>r.day==='QUINTA').cells[0].value,'1:00');assert.equal(result.metrics[4].value,'1');assert.equal(result.metrics[5].value,'1:00');assert.equal(result.unplanned_orders.length,1);assert.equal(result.unplanned_orders[0].os,'1');assert.equal(result.unplanned_orders[0].description,'Teste');assert.equal(result.unplanned_orders[0].tag,'TAG');assert.equal(result.unplanned_orders[0].total_minutes,60);assert.equal(result.unplanned_orders[0].technicians[0].name,'Roger');
   const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit,week:w}]:[],liveManager:async u=>{assert.equal(u,unit);return result;}});
   const r=await invoke(handler,'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(r.status,200);assert.deepEqual(r.body.manager.justifications,result.justifications);
