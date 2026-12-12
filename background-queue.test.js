@@ -209,14 +209,14 @@ test('envio de 3,2 MB retoma partes sem duplicar após falha de rede',async()=>{
  assert.equal(partRequests.filter(p=>p===2).length,2,'Parte rejeitada deve ser reenviada');
 });
 
-test('limite de 12MB não remove o documento quando excedido',async()=>{
- const oversized={meta:{},records:[],evidence:'X'.repeat(12_000_100)};
+test('limite de 60MB não remove o documento quando excedido',async()=>{
+ const oversized={meta:{},records:[],evidence:'X'.repeat(60_000_100)};
  const {queue,calls}=setup();
  await queue.put(fixture('large-report','conta-A',0,oversized));
  await queue.run();
  const [job]=await queue.list();
  assert.equal(job.state,'conflict');
- assert.equal(job.document.evidence.length,12_000_100);
+ assert.equal(job.document.evidence.length,60_000_100);
  assert.equal(calls.filter(c=>c.url.startsWith('/api/team-reports')).length,0);
 });
 
@@ -697,3 +697,7 @@ test('prioridade da fila atende recentes e garante passagem dos antigos',async()
  const sorted=ctx.prioritizeJobs([j('recente',1),j('antigo',10),j('mais-recente',0),j('mais-antigo',20)],now);
  assert.equal(Array.from(sorted,x=>x.id).join(','),'mais-antigo,antigo,mais-recente,recente');
 });
+
+ test('envio forçado reserva geração pendente sem perder documento nem aceitar fila diferente',async()=>{
+ const {queue}=setup();const original=fixture('forced-local','conta-A',1,{meta:{},records:[{tag:'A'}]});await queue.put(original);const [job]=await queue.list();assert.equal(await queue.holdForOverwrite({...job,generation:'outra'}),false);assert.equal(await queue.holdForOverwrite(job),true);const [held]=await queue.list();assert.equal(held.state,'conflict');assert.deepEqual(held.document,job.document);assert.equal(await queue.confirmConflict(held,2),true);assert.equal((await queue.list())[0].state,'sent');
+ });
