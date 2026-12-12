@@ -376,7 +376,7 @@ test('falha de download isolada não bloqueia outra vistoria e é recuperada no 
  const local=new Map(),cache=new Map(),messages=[];
  const member={status:'approved',google_subject:'tech'};
  let fail=true;const subjects=[];
- const context={appUpdatePriority:false,teamRunning:false,accessToken:'token',navigator:{onLine:true},validToken:()=>true,queueMember:null,queueGeneration:0,rememberWeeklySubject:s=>subjects.push(s),
+ const context={appUpdatePriority:false,manualReportPriority:null,teamRunning:false,accessToken:'token',navigator:{onLine:true},validToken:()=>true,queueMember:null,queueGeneration:0,rememberWeeklySubject:s=>subjects.push(s),
   teamRequest:async()=>({member}),reportRequest:async(method,id)=>{if(!id)return {reports:remote};if(id==='falha'&&fail)throw Error('Drive temporariamente indisponível');return {revision:1,document:{hash:id}};},
   rememberTeamIds:()=>{},seedNoticeIds:()=>{},newReportNotice:()=>{},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},window:{},reports:async()=>[...local.values()],isSharedTrashReport:()=>false,showPendingQueue:async()=>{},
   db:{transaction:()=>({objectStore:()=>({get:key=>local.get(key)})})},idbReq:async v=>v,digest:async d=>d.hash,validate:()=>true,
@@ -452,7 +452,7 @@ test('nova vistoria salva é enviada antes dos downloads e não depende de sincr
  const doc={meta:{workOrder:'40512301'},records:[{tag:'FL05-MC5025'}]},row={id:'new',document:doc};
  const local=[row,{id:'bad',document:doc},{id:'empty',document:{records:[]}},{id:'trash',document:doc},{id:'already',document:doc}];
  const uploaded=[],errors=[],base={},notices=[],known=[],snapshots=[];
- const ctx={appUpdatePriority:false,receiveOnly:false,remote:[{report_id:'already'}],local,held:new Set(['trash']),queued:new Set(),isTeamReport:()=>false,localOnlyDraft:(row,previous)=>!previous&&Array.isArray(row.document?.records)&&row.document.records.length===0&&!row.document.deletedPoints?.length,baseline:base,member:{google_subject:'alex'},queueMember:{google_subject:'alex'},validToken:()=>true,accessToken:'t',runToken:'t',validate:r=>r.id!=='bad',digest:async d=>JSON.stringify(d),db:{transaction:store=>({objectStore:()=>({get:id=>store==='reports'?local.find(r=>r.id===id):null})})},idbReq:async v=>v,activeMatchesSaved:async()=>true,reportRequest:async(method,id,body)=>{uploaded.push({method,id,body});return {revision:1}},rememberTeamIds:v=>known.push(v),remoteIdsForTrash:new Set(),localStorage:{setItem(){}},key:'base',teamSent:0,teamDeferred:0,rememberTeamSnapshot:async(...a)=>snapshots.push(a),newReportNotice:(...a)=>notices.push(a),failed:(...a)=>errors.push(a)};
+ const ctx={appUpdatePriority:false,manualReportPriority:null,receiveOnly:false,remote:[{report_id:'already'}],local,held:new Set(['trash']),queued:new Set(),isTeamReport:()=>false,localOnlyDraft:(row,previous)=>!previous&&Array.isArray(row.document?.records)&&row.document.records.length===0&&!row.document.deletedPoints?.length,baseline:base,member:{google_subject:'alex'},queueMember:{google_subject:'alex'},validToken:()=>true,accessToken:'t',runToken:'t',validate:r=>r.id!=='bad',digest:async d=>JSON.stringify(d),db:{transaction:store=>({objectStore:()=>({get:id=>store==='reports'?local.find(r=>r.id===id):null})})},idbReq:async v=>v,activeMatchesSaved:async()=>true,reportRequest:async(method,id,body)=>{uploaded.push({method,id,body});return {revision:1}},rememberTeamIds:v=>known.push(v),remoteIdsForTrash:new Set(),localStorage:{setItem(){}},key:'base',teamSent:0,teamDeferred:0,rememberTeamSnapshot:async(...a)=>snapshots.push(a),newReportNotice:(...a)=>notices.push(a),failed:(...a)=>errors.push(a)};
  await vm.runInNewContext('(async()=>{'+fn+'})()',ctx);
  assert.equal(uploaded.length,1);assert.equal(uploaded[0].id,'new');assert.equal(uploaded[0].body.revision,0);assert.equal(base.new.revision,1);assert.equal(snapshots.length,1);assert.equal(notices.length,1);assert.equal(errors.length,1);assert.equal(errors[0][0],'bad');
  assert.match(src,/await syncTeam\(\);\s*await showTeam\(\);\s*void sync\(\)/);
@@ -523,7 +523,7 @@ test('alerta frontal sai após equipe confirmar sem ocultar conflitos ou pendên
  check("rememberFrontTeamOutcome({...ok,conflicts:1},'t')");assert.equal(check('fullSyncState'),'pending');
  check("frontOtherConfirmation.ok=false;rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
  check("invalidateFullSync();rememberFrontTeamOutcome(ok,'t')");assert.equal(check('fullSyncState'),'pending');
- assert.match(src,/for\(const id of queued\)if\(!held.has\(id\)\)defer\(id,/);
+ assert.match(src,/for\(const id of queued\)if\(!held.has\(id\)\)\{[^]*?defer\(id,/);
  assert.match(src,/frontTeamOutcome=null;team=await syncTeam\(\)/);
 });
 
@@ -532,7 +532,7 @@ test('confirmação de equipamentos aguarda chamada concorrente e não declara s
  const block=src.slice(src.indexOf('  let equipmentSyncRunning='),src.indexOf('  async function syncTeam('));
  const queue=[];let calls=0,release;
  const first=new Promise(resolve=>{release=resolve;});
- const context={appUpdatePriority:false,accessToken:'t',validToken:()=>true,navigator:{onLine:true},fullSyncRunning:false,console:{warn(){}},setTimeout,window:{VistoriaEquipmentSync:{snapshot:async()=>({imports:[{tag:'T',area:'BV'}],operations:[...queue]}),apply:async()=>{}}},teamRequest:async()=>{calls++;if(calls===1)await first;return {equipment:[]};}};
+ const context={appUpdatePriority:false,manualReportPriority:null,accessToken:'t',validToken:()=>true,navigator:{onLine:true},fullSyncRunning:false,console:{warn(){}},setTimeout,window:{VistoriaEquipmentSync:{snapshot:async()=>({imports:[{tag:'T',area:'BV'}],operations:[...queue]}),apply:async()=>{}}},teamRequest:async()=>{calls++;if(calls===1)await first;return {equipment:[]};}};
  vm.createContext(context);vm.runInContext(block,context);
  const a=context.syncSharedEquipment(true),b=context.syncSharedEquipment(true);release();
  assert.equal(await a,true);assert.equal(await b,true);assert.equal(calls,2);
@@ -603,7 +603,7 @@ test('verificações completas são espaçadas e offline, sem sessão ou em oper
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
  const block=src.slice(src.indexOf('  async function checkFrontSync('),src.indexOf('  function createTeamSyncSummary('));
  let clock=0,failures=0,runs=0;
- const context={appUpdatePriority:false,frontWaitReason:'',frontBlocker:()=> 'Operação local em andamento',Date:{now:()=>clock},document:{visibilityState:'visible'},navigator:{onLine:false},frontCheckRunning:false,fullSyncRunning:false,frontPermissionBusy:false,historyBusy:false,busy:false,historyReady:true,connecting:false,lastFrontCheck:null,FRONT_RETRY_MS:30000,frontVisit:0,fullSyncState:'pending',fullSyncAt:0,sessionGeneration:1,validToken:()=>false,sessionWanted:()=>false,sessionNeedsConsent:false,sessionCheck:null,frontFailureGate:{status:()=>({notice:false}),reset(){}},noteFrontFailure:()=>failures++,paintFrontSyncAlert(){},synchronizeEverything:async()=>runs++};
+ const context={appUpdatePriority:false,manualReportPriority:null,frontWaitReason:'',frontBlocker:()=> 'Operação local em andamento',Date:{now:()=>clock},document:{visibilityState:'visible'},navigator:{onLine:false},frontCheckRunning:false,fullSyncRunning:false,frontPermissionBusy:false,historyBusy:false,busy:false,historyReady:true,connecting:false,lastFrontCheck:null,FRONT_RETRY_MS:30000,frontVisit:0,fullSyncState:'pending',fullSyncAt:0,sessionGeneration:1,validToken:()=>false,sessionWanted:()=>false,sessionNeedsConsent:false,sessionCheck:null,frontFailureGate:{status:()=>({notice:false}),reset(){}},noteFrontFailure:()=>failures++,paintFrontSyncAlert(){},synchronizeEverything:async()=>runs++};
  vm.createContext(context);vm.runInContext(block,context);
  await context.checkFrontSync();await context.checkFrontSync();assert.equal(failures,0);
  clock=30000;context.busy=true;await context.checkFrontSync();assert.equal(failures,0);
@@ -643,7 +643,7 @@ test('diagnóstico integral não confirma registros incompatíveis nem operaçõ
  assert.match(drive,/if \(!validate\(row\)\)\{invalid\+\+;continue;\}/);
  assert.match(drive,/hadErrors=conflicts>0\|\|invalid>0/);
  assert.match(src,/vistoriaAreaSyncSnapshot\(\).operations.length\)throw Error/);
- assert.match(src,/if\(!await waitIdle\(\)\|\|historyBusy\|\|busy\)return;\s*if\(appUpdatePriority\)return;\s*markFrontStage\(4,'running'\);enabled=true;const drive=await sync\(\)/);
+ assert.match(src,/if\(!await waitIdle\(\)\|\|historyBusy\|\|busy\)return;\s*if\(appUpdatePriority(?:\|\|manualReportPriority)?\)return;\s*markFrontStage\(4,'running'\);enabled=true;const drive=await sync\(\)/);
  assert.match(src,/if\(!fullSyncRunning&&!teamRunning&&teamSyncTimer===null/);
 });
 
