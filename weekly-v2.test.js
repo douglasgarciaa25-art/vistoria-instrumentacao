@@ -663,16 +663,17 @@ test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confi
   c[1]=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH','Roger','','','Total'];
   p[2].splice(0,6,'1','Teste','QUINTA','TAG','1','NÃO');p[2][9]='0:00';p[2][11]='QUINTA';p[2][10]='0:00';c[2]=['1','Teste','QUINTA','TAG','1','08:00','09:00','1:00','1:00'];
   labels.forEach((l,i)=>{p[7+i*2][10]=l;p[8+i*2][10]=i===4?'0':i===5?'0:00':'0';});
-  p[28][10]='[VT abcdefabcdefabcdefabcdef] Semana 2026-11-30 | OS 1 | TAG | QUINTA | Motivo: teste atualizado';
+  p[28][10]='[VT abcdefabcdefabcdefabcdef] Semana '+w+' | OS 1 | TAG | QUINTA | Motivo: teste atualizado';
+  p[29][10]='[VT abcdefabcdefabcdefabcdea] Semana '+C.addDays(w,-7)+' | OS 1 | TAG | QUINTA | Motivo: justificativa antiga';
   const names=['Programadas','Corretivas'].map(s=>s+' Instrumentação '+unit);
   const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:names.map((title,i)=>({properties:{title,sheetId:unit==='BV'?[0,2093958954][i]:[1184093932,839412743][i],gridProperties:{columnCount:15,rowCount:35}}}))}}),mcp__Google_Drive__get_spreadsheet_range:async({sheet_name})=>({result:{values:sheet_name===names[0]?p:c}}),mcp__Google_Drive__get_spreadsheet_cells:async()=>({result:{sheets:[]}})};
-  const result=await readLiveManager(unit,tools);assert.match(result.justifications[0],/teste atualizado/);assert.equal(result.daily.rows.find(r=>r.day==='QUINTA').cells[0].value,'1:00');assert.equal(result.metrics[4].value,'1');assert.equal(result.metrics[5].value,'1:00');assert.equal(result.unplanned_orders.length,1);assert.equal(result.unplanned_orders[0].os,'1');assert.equal(result.unplanned_orders[0].description,'Teste');assert.equal(result.unplanned_orders[0].tag,'TAG');assert.equal(result.unplanned_orders[0].total_minutes,60);assert.equal(result.unplanned_orders[0].technicians[0].name,'Roger');
+  const result=await readLiveManager(unit,tools);assert.match(result.justifications[0],/teste atualizado/);assert.equal(result.justifications.length,1);assert.doesNotMatch(result.justifications.join(' '),/justificativa antiga/);assert.equal(result.daily.rows.find(r=>r.day==='QUINTA').cells[0].value,'1:00');assert.equal(result.metrics[4].value,'1');assert.equal(result.metrics[5].value,'1:00');assert.equal(result.unplanned_orders.length,1);assert.equal(result.unplanned_orders[0].os,'1');assert.equal(result.unplanned_orders[0].description,'Teste');assert.equal(result.unplanned_orders[0].tag,'TAG');assert.equal(result.unplanned_orders[0].total_minutes,60);assert.equal(result.unplanned_orders[0].technicians[0].name,'Roger');
   const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit,week:w}]:[],liveManager:async u=>{assert.equal(u,unit);return result;}});
   const r=await invoke(handler,'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(r.status,200);assert.deepEqual(r.body.manager.justifications,result.justifications);
   const fail=await invoke(makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit,week:w}]:[],liveManager:async()=>{throw Error('offline')}}),'POST',{action:'direct-manager-pdf',unit,week:w});assert.equal(fail.status,503);
   assert.equal((await invoke(makeHandler({auth:async()=>null}),'POST',{action:'direct-manager-pdf',unit,week:w})).status,403);
  }
- const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/action:'direct-manager-pdf'/);assert.match(ui,/downloadManagerPdf\(unit,fresh.manager/);
+ const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/action:'direct-manager-pdf'/);assert.match(ui,/const reportManager=fresh\.confirmed===true\?fresh\.manager:/);assert.match(ui,/await downloadManagerPdf\(unit,reportManager,fresh\.confirmed===true,selectedWeek\)/);
 });
 
 test('fila offline mantém lançamentos isolados por conta e por semana e os reenvia com o mesmo identificador',async()=>{
