@@ -1058,3 +1058,16 @@ test('base ausente só é reconstruída após conferir a revisão histórica e o
  assert.match(block,/previous=\{revision,hash:localHash\}/);
  assert.match(block,/rememberTeamSnapshot/);
 });
+
+test('forçar envio publica integralmente a vistoria local sobre revisão remota e mantém fila até recibo',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const code=src.slice(src.indexOf('  async function publishLocalConflict('),src.indexOf('  // Reenvio individual:'));
+ const local={meta:{number:'OS'},records:[{tag:'CF14B',status:'Corrigido',photos:[{src:'local-photo'}]}]},remote={meta:{number:'OS'},records:[{tag:'CF14B',status:'Pendente',photos:[]}]},row={id:'a',document:local},hash=JSON.stringify(local);
+ let cloud=remote,revision=7,confirm=true;const events=[],cache=new Map();
+ const job={id:'a',subject:'tech',state:'pending',generation:'g',revision:4,hash,document:local};
+ const ctx={accessToken:'t',queueMember:{google_subject:'tech'},appUpdatePriority:false,validToken:()=>true,validate:()=>true,digest:async d=>JSON.stringify(d),activeMatchesSaved:async()=>true,crypto:{randomUUID:()=> 'archive'},db:{transaction:()=>({objectStore:name=>({get:k=>name==='reports'?row:null,put:v=>events.push(['archive',v])})})},idbReq:async v=>v,txDone:async()=>{},window:{VistoriaBackground:{list:async()=>[job],holdForOverwrite:async()=>{events.push(['hold']);return true},confirmConflict:async()=>{events.push(['clear']);return true},discardConflict:async()=>{throw Error('unexpected discard')}}},reportRequest:async(method,id,body)=>{if(method==='GET')return {document:cloud,revision};events.push(['send',body]);assert.equal(body.revision,revision);cloud=body.document;return {revision:++revision}},canonicalReceiptMatches:async(id,rev,doc)=>confirm&&rev===revision&&JSON.stringify(doc)===JSON.stringify(cloud),localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)},rememberTeamIds(){},rememberTeamSnapshot:async()=>{},syncRecordFailures:new Map(),markTeamRenewed(){}};
+ const send=vm.runInNewContext(code+';publishLocalConflict',ctx);
+ confirm=false;await assert.rejects(send('tech',row,{revision:7}),/não confirmado/);assert.equal(events.some(e=>e[0]==='clear'),false);assert.equal(cache.size,0);
+ confirm=true;await send('tech',row,{revision:8});assert.equal(revision,8);assert.deepEqual(cloud,local);assert.equal(events.filter(e=>e[0]==='send').length,1);assert.equal(events[0][1].remote,remote);assert.equal(events.at(-1)[0],'clear');assert.equal(JSON.parse(cache.get('vistoria-team-baseline:tech')).a.revision,8);
+ await assert.rejects(send('tech',row,{revision:8,deleted_at:'2026-12-12'}),/excluído/);
+});
