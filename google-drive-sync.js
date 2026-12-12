@@ -710,7 +710,51 @@
     let retry=card.querySelector('[data-retry-report]');if(!confirmed&&(error||state.includes('pendente')||state.includes('aguardando envio'))){if(!retry){retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.dataset.retryReport=id;retry.textContent='Forçar envio desta vistoria';retry.onclick=()=>retryReportNow(id,retry);line.after(retry)}}else retry?.remove();
    }
   }
-  // Reenvio individual: usa a revisão remota confirmada e nunca elimina a fila nem a cópia local.
+  // A edição local salva prevalece nos conflitos. CAS, histórico e recibo
+  // protegem contra gravações concorrentes e perda de versões.
+  async function publishLocalConflict(account,row,remote,job=null){
+    const id=row.id,token=accessToken,hash=await digest(row.document);
+    const sessionOK=()=>token===accessToken&&validToken()&&queueMember?.google_subject===account&&!appUpdatePriority;
+    const check=async()=>{
+      const latest=await idbReq(db.transaction('reports').objectStore('reports').get(id));
+      const marker=await idbReq(db.transaction('draft').objectStore('draft').get('deleted-report:'+id));
+      if(!sessionOK()||marker||!latest||await digest(latest.document)!==hash||!await activeMatchesSaved(id,hash))throw Error('Registro local alterado ou indisponível; nova tentativa necessária.');
+    };
+    if(!validate(row)||remote?.deleted_at||remote?.purged_at)throw Error('Registro inválido ou excluído; envio bloqueado.');
+    await check();
+    const revision=remote?.revision??0;
+    const packet=remote?await reportRequest('GET',id):null;
+    if(packet&&(packet.revision!==revision||!packet.document))throw Error('Revisão remota mudou; nova tentativa necessária.');
+    const queue=window.VistoriaBackground;
+    const pending=(await queue?.list?.()||[]).find(j=>j.subject===account&&j.id===id&&['pending','conflict'].includes(j.state));
+    if(pending&&(pending.state==='pending'||pending.leaseUntil>Date.now()||(job&&pending.generation!==job.generation)))throw Error('Envio anterior em andamento; nova tentativa necessária.');
+    await check();
+    const tx=db.transaction('draft','readwrite'),done=txDone(tx);
+    tx.objectStore('draft').put({reportId:id,account,remoteRevision:revision,local:row.document,remote:packet?.document??null,queuedConflict:pending??null,reason:'local-conflict-priority',created:new Date().toISOString()},'team-conflict:'+account+':'+id+':'+crypto.randomUUID());
+    await done;
+    await check();
+    let confirmed=revision;
+    let equal=false;
+    if(packet){try{equal=await canonicalReceiptMatches(id,revision,row.document);}catch(e){if(e?.status!==404)throw e;}}
+    if(!equal){
+      await check();
+      const receipt=await reportRequest('POST',id,{document:row.document,revision});
+      if(receipt.revision!==revision+1||!sessionOK())throw Error('Recibo do envio local não confirmado.');
+      confirmed=receipt.revision;
+    }
+    if(!await canonicalReceiptMatches(id,confirmed,row.document)||!sessionOK())throw Error('Conteúdo local ainda não confirmado na nuvem.');
+    if(pending){
+      const cleared=pending.hash===hash&&confirmed>pending.revision?await queue.confirmConflict(pending,confirmed):await queue.discardConflict(pending);
+      if(!cleared)throw Error('Fila alterada; cópias preservadas.');
+    }
+    if(!sessionOK())throw Error('Sessão alterada após o envio.');
+    const key='vistoria-team-baseline:'+account,latest=JSON.parse(localStorage.getItem(key)||'{}');
+    latest[id]={revision:confirmed,hash};localStorage.setItem(key,JSON.stringify(latest));
+    rememberTeamIds([{report_id:id}]);await rememberTeamSnapshot(account,id,confirmed,row.document);
+    syncRecordFailures.delete(id);markTeamRenewed(id,confirmed);
+    return {revision:confirmed,hash};
+  }
+  // Reenvio individual: prioridade explícita à versão local, com histórico e recibo.
   let manualReportPriority=null;
   async function retryReportNow(id,button){
    if(!validToken()||navigator.onLine===false)return notify('Conecte-se à internet e à conta Google.');
@@ -741,25 +785,9 @@
     if(remote?.deleted_at||remote?.purged_at)throw Error('Registro excluído na nuvem; envio bloqueado.');
     const key='vistoria-team-baseline:'+account,baseline=JSON.parse(localStorage.getItem(key)||'{}');
     const previous=baseline[id];
-    if(remote&&previous&&remote.revision>previous.revision){
-      let equal=false;
-      try{equal=await canonicalReceiptMatches(id,remote.revision,row.document);}catch(e){if(e?.status!==404)throw e;}
-      if(!equal){const packet=await reportRequest('GET',id);equal=packet.revision===remote.revision&&validate({id,document:packet.document})&&sameEditorDocument(row.document,packet.document);}
-      if(sessionOK()&&equal){
-        const job=(await window.VistoriaBackground?.list?.()||[]).find(j=>j.subject===account&&j.id===id&&['pending','conflict'].includes(j.state));
-        if(job&&job.hash===hash&&job.revision<remote.revision)await window.VistoriaBackground?.confirmReceipt?.(job,remote.revision);
-        if(!sessionOK()||!await activeMatchesSaved(id,hash))throw Error('Edição alterada; dados preservados.');
-        const latest=JSON.parse(localStorage.getItem(key)||'{}');latest[id]={revision:remote.revision,hash};localStorage.setItem(key,JSON.stringify(latest));
-        await rememberTeamSnapshot(account,id,remote.revision,row.document);syncRecordFailures.delete(id);markTeamRenewed(id,remote.revision);
-        notify('Vistoria já recebida na nuvem — revisão '+remote.revision+'.');return;
-      }
-    }
-    if(!remote||!previous||previous.revision!==remote.revision){scheduleTeamSync(500);throw Error('Revisão-base não coincide com a nuvem. Conciliação automática solicitada; dados preservados.');}
-    if(hash===previous.hash){syncRecordFailures.delete(id);notify('Vistoria já sincronizada na revisão '+previous.revision+'.');return;}
-    const receipt=await sendTeamRevision(account,row,previous,hash);
-    if(!sessionOK()||receipt.revision!==previous.revision+1)throw Error('Recibo não confirmado neste aparelho.');
-    const latest=JSON.parse(localStorage.getItem(key)||'{}');latest[id]={revision:receipt.revision,hash};localStorage.setItem(key,JSON.stringify(latest));
-    await rememberTeamSnapshot(account,id,receipt.revision,row.document);markTeamRenewed(id,receipt.revision);syncRecordFailures.delete(id);
+    if(!remote&&isTeamReport(id)&&previous?.revision>0)throw Error('Registro compartilhado ausente; conferir lixeira antes de recriar.');
+    const receipt=await publishLocalConflict(account,row,remote);
+    if(!sessionOK())throw Error('Recibo não confirmado neste aparelho.');
     notify('Envio confirmado na nuvem — revisão '+receipt.revision+'.');
    }catch(e){syncRecordFailures.set(id,e?.message||'Envio não confirmado');notify(e?.message||'Envio não confirmado; dados preservados.');}
    finally{if(ownsTeamLock)teamRunning=false;manualReportPriority=null;button.disabled=false;button.textContent='Forçar envio desta vistoria';if(sessionOK()){await showPendingQueue(queueMember);scheduleTeamSync(1000);}}
@@ -1408,7 +1436,25 @@
             }
             const incorporated=await verifyIncorporatedQueue(job,item,member.google_subject,runToken,baseline[job.id]);
             if(incorporated&&!appUpdatePriority&&accessToken===runToken&&queueMember?.google_subject===member.google_subject&&validToken()&&await window.VistoriaBackground.confirmConflict(job,incorporated.revision,true)){teamRecovered++;continue;}
-          }}catch{}outstanding.push(job);
+          }}catch{}
+          try{
+            if(!appUpdatePriority&&!manualReportPriority&&accessToken===runToken&&queueMember?.google_subject===member.google_subject&&validToken()){
+              const row=await idbReq(db.transaction('reports').objectStore('reports').get(job.id));
+              const localHash=row?await digest(row.document):null;
+              const previous=baseline[job.id];
+              if(row&&job.document&&!job.integrityError&&await digest(job.document)===job.hash&&
+                (localHash===job.hash||(previous&&localHash!==previous.hash))&&(!previous||localHash!==previous.hash)){
+                const state=await teamState(job.id).catch(e=>{if(e?.status===404&&job.revision===0&&!previous&&!isTeamReport(job.id))return null;throw e;});
+                if(!state?.deleted_at&&!state?.purged_at){
+                  const result=await publishLocalConflict(member.google_subject,row,state,job);
+                  baseline[job.id]={revision:result.revision,hash:result.hash};localStorage.setItem(key,JSON.stringify(baseline));
+                  if(item)item.revision=result.revision;else remote.push({report_id:job.id,revision:result.revision});
+                  teamRecovered++;teamSent++;continue;
+                }
+              }
+            }
+          }catch{}
+          outstanding.push(job);
         }queuedConflicts=outstanding;
       }
       // Uma exclusão confirmada não é um conflito de envio: manter a fila arquivada
@@ -1551,6 +1597,13 @@
                 localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,item.report_id,current.revision,current.document);teamReceived++;markTeamRenewed(item.report_id,current.revision);
                 if(typeof refreshHistory==='function')await refreshHistory();
                 continue;
+              }
+              // A base conhecida e o hash diferente comprovam edição local salva.
+              // Não promover cópias sem alteração nem enviar durante consulta somente leitura.
+              if(receiveOnly!==true){
+                const result=await publishLocalConflict(member.google_subject,row,item);
+                baseline[item.report_id]={revision:result.revision,hash:result.hash};localStorage.setItem(key,JSON.stringify(baseline));
+                item.revision=result.revision;teamSent++;teamRecovered++;continue;
               }
               const base=await recoverVerifiedTeamBase(member.google_subject,item.report_id,previous);
                const remoteHash=await digest(current.originalDocument||current.document);
