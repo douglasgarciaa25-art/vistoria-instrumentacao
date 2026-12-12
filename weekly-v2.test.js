@@ -335,8 +335,8 @@ test('cartão da OS exibe vistoria vinculada local ou da equipe sem confundir n�
 });
 
 test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administrador, sem liberar ações administrativas',async()=>{
- const manager={source_sheet:'Programadas Instrumentação DW',source_range:'Q1:U29',captured_at:'2026-12-03T11:00:00Z',daily:{names:['Alenir','Urias','Alexandre'],rows:[{day:'SEGUNDA',cells:[{value:'0:00',color:'#e97a74'},{value:'8:00',color:'#57bb8a'},{value:'0:00',color:'#e97a74'}]}]},weekend:{names:[],rows:[{day:'SÁBADO',cells:[]}]},metrics:Array.from({length:10},(_,i)=>({label:'Indicador '+i,value:String(i)})),justifications:['Exemplo','OS 00123 | TAG-TESTE | SEGUNDA | Motivo: Equipamento indisponível | Técnico: Alenir']};
- const groups=['BV','DW'].map(unit=>({unit,planned:true,techs:manager.daily.names,manager,items:[{os:'00123',day:'SEGUNDA',tag:'TAG-TESTE'}]}));
+ const manager={source_sheet:'Programadas Instrumentação DW',source_range:'Q1:U29',captured_at:'2026-12-03T11:00:00Z',daily:{names:['Alenir','Urias','Alexandre'],rows:[{day:'SEGUNDA',cells:[{value:'0:00',color:'#e97a74'},{value:'8:00',color:'#57bb8a'},{value:'0:00',color:'#e97a74'}]}]},weekend:{names:[],rows:[{day:'SÁBADO',cells:[]}]},metrics:Array.from({length:10},(_,i)=>({label:'Indicador '+i,value:String(i)})),justifications:['Exemplo','Semana 2026-11-30 | OS 00123 | TAG-TESTE | SEGUNDA | Motivo: Equipamento indisponível | Técnico: Alenir']};
+ const groups=['BV','DW'].map(unit=>({unit,planned:true,techs:manager.daily.names,manager,items:[{os:'00123',day:'SEGUNDA',tag:'TAG-TESTE',description:'Teste',executed:'NÃO',technicians:[],total_minutes:0}]}));
  groups.push({unit:'Outra',planned:true,read_only:true,techs:[],manager,items:[]});
  const db=async p=>p.includes('select=original_payload')?[{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups}}]:[];
  const normal=await invoke(makeHandler({auth:async()=>tech,db}),'GET'),admin=await invoke(makeHandler({auth:async()=>({...tech,role:'admin'}),db}),'GET');
@@ -661,7 +661,7 @@ test('PDF gerencial consulta a origem atual para BV e DW e falha sem dados confi
   const p=Array.from({length:35},()=>Array(15).fill('')),c=Array.from({length:35},()=>Array(15).fill(''));
   p[0][10]='Utilização Padrão';p[1]=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH Estimado','Executada','Roger','','','Total','Roger','Dias'];
   c[1]=['Ordem','TxtDesc.Oper.','Programação','Loc.instalação','HH','Roger','','','Total'];
-  p[2][11]='QUINTA';p[2][10]='0:00';c[2]=['1','Teste','QUINTA','TAG','1','08:00','09:00','1:00','1:00'];
+  p[2].splice(0,6,'1','Teste','QUINTA','TAG','1','NÃO');p[2][11]='QUINTA';p[2][10]='0:00';c[2]=['1','Teste','QUINTA','TAG','1','08:00','09:00','1:00','1:00'];
   labels.forEach((l,i)=>{p[7+i*2][10]=l;p[8+i*2][10]=i===4?'0':i===5?'0:00':'0';});
   p[28][10]='[VT abcdefabcdefabcdefabcdef] Semana 2026-11-30 | OS 1 | TAG | QUINTA | Motivo: teste atualizado';
   const names=['Programadas','Corretivas'].map(s=>s+' Instrumentação '+unit);
