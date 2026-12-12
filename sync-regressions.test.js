@@ -968,7 +968,7 @@ test('selecionar ponto salvo para olhar não cria alteração; recuperação leg
  live.pending.fields.status='Corrigido';assert.equal(f.unchangedPointConsultation(live,stored),false);assert.equal(await f.activeMatchesSaved('a',JSON.stringify(stored)),false);
  live.pending.fields.status='Pendente';live.pending.photos[0].caption='alterada';assert.equal(f.unchangedPointConsultation(live,stored),false);
  live.pending.photos=structuredClone(point.photos);live.meta.workOrder='OUTRA';assert.equal(f.unchangedPointConsultation(live,stored),false);
- assert.match(file('edit-saved.js'),/if\(!window\.VistoriaEditorView\?\.finishPoint/);
+ assert.match(file('edit-saved.js'),/window\.VistoriaEditorView\?\.finishPoint\?\.\(ticket,i\)/);assert.match(file('edit-saved.js'),/editSession=\{id:activeReportId/);
 });
 
 test('recovery saves a verified editor only and never overwrites a newer local row',async()=>{
