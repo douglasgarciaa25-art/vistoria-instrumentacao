@@ -579,18 +579,36 @@
     display('Desconectado. Arquivos já enviados continuam no Google Drive.');
     sessionMessage('Conexão automática desativada neste aparelho.');
   }
+  // HTTP 200 without valid JSON is a transport failure, never an acknowledged write.
+  async function teamJsonRequest(url,options){
+    const token=accessToken;
+    const attempts=options.method==='GET'?3:1;
+    for(let attempt=0;attempt<attempts;attempt++){
+      if(accessToken!==token||!validToken()||navigator.onLine===false)throw Error('Conexão alterada; registro preservado.');
+      try{
+        const response=await fetch(url,{...options,redirect:'error'});
+        const data=await response.json().catch(()=>null);
+        if(!data||typeof data!=='object'||Array.isArray(data)){
+          throw Object.assign(Error('Resposta da equipe inválida; nova tentativa automática.'),{status:response.ok?503:response.status,uncertain:true});
+        }
+        return {response,data};
+      }catch(e){
+        if(attempt===attempts-1||[401,403,404,409].includes(e?.status))throw e;
+        await new Promise(resolve=>setTimeout(resolve,350*(attempt+1)));
+      }
+    }
+  }
   async function teamRequest(method='GET',body=null,list=false){
     assertReady();
-    const response=await fetch('/api/team'+(list?'?list=1':''),{method,cache:'no-store',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-    const data=await response.json().catch(()=>({error:'Servidor da equipe indisponível (HTTP '+response.status+').'}));
-    if(!response.ok||!data||typeof data!=='object'||data.error)throw Error(data.error||'Falha no cadastro.');
+    const {response,data}=await teamJsonRequest('/api/team'+(list?'?list=1':''),{method,cache:'no-store',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+    if(!response.ok||data.error)throw Object.assign(Error(data.error||'Falha no cadastro.'),{status:response.status});
     return data;
   }
   async function reportRequest(method='GET',id='',body=null,history=false,trash=false,version=null,part=null,downloadRevision=null,stateOnly=false){
     assertReady();
     if(method==='POST'&&body?.document){const bytes=new TextEncoder().encode(JSON.stringify(body.document));if(bytes.length>3000000){if(bytes.length>60000000)throw Error('Relatório acima de 60 MB. Reduza as fotos.');const {member}=await teamRequest();if(member?.status!=='approved')throw Error('Acesso não aprovado');const uploadToken=accessToken,uploadSubject=member.google_subject;const checkUploadSession=()=>{if(accessToken!==uploadToken||!validToken()||queueMember?.google_subject!==uploadSubject)throw Error('Sessão alterada durante o envio em partes');};checkUploadSession();const hash=await digest(body.document);const queueKey='vistoria-upload:'+member.google_subject+':'+id;let pending;try{pending=JSON.parse(localStorage.getItem(queueKey)||'null');}catch{}if(!pending||pending.hash!==hash||pending.revision!==body.revision||Date.now()-pending.created>86400000){pending={upload_id:crypto.randomUUID(),hash,revision:body.revision,created:Date.now()};localStorage.setItem(queueKey,JSON.stringify(pending));}const upload_id=pending.upload_id;const size=750000;const total=Math.ceil(bytes.length/size);checkUploadSession();const staged=await reportRequest('POST',id,{action:'upload-status',upload_id,revision:body.revision});if(!Array.isArray(staged.parts)||staged.parts.length>total||staged.parts.some(p=>!Number.isSafeInteger(p)||p<0||p>=total)||new Set(staged.parts).size!==staged.parts.length)throw Error('Recibo de partes inválido');const received=new Set(staged.parts);for(let part=0;part<total;part++){checkUploadSession();if(received.has(part))continue;const chunk=bytes.subarray(part*size,(part+1)*size);let binary='';for(let i=0;i<chunk.length;i+=8192)binary+=String.fromCharCode(...chunk.subarray(i,i+8192));const ack=await reportRequest('POST',id,{action:'upload-part',upload_id,part,payload:btoa(binary),revision:body.revision});if(ack?.ok!==true)throw Error('Parte não confirmada');setTeamSyncStatus('Enviando relatório: '+(part+1)+'/'+total);}const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');checkUploadSession();const result=await reportRequest('POST',id,{action:'upload-finish',upload_id,total,revision:body.revision,sha256,...(body.deletedAt?{deletedAt:body.deletedAt}:{})});if(result.content_sha256!==undefined&&result.content_sha256!==hash)throw Error('Integridade do recibo de envio em partes não confirmada');localStorage.removeItem(queueKey);return result;}}
-    const r=await fetch('/api/team-reports'+(id?'?id='+encodeURIComponent(id)+(history?'&history=1':version!==null?'&version='+encodeURIComponent(version):'')+(part!==null?'&part='+part+'&revision='+encodeURIComponent(downloadRevision):'')+(stateOnly==='trash-details'?'&trash-details=1':stateOnly==='receipt'?'&receipt=1':stateOnly?'&state=1':''):(trash==='state'?'?trash-state=1':trash?'?trash=1':'')),{method,cache:'no-store',signal:AbortSignal.timeout(60000),headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-    const d=await r.json().catch(()=>({error:'Servidor da equipe indisponível (HTTP '+r.status+').'}));if(!r.ok||d.error)throw Object.assign(Error(d.error||'Falha na vistoria compartilhada'),{status:r.status});if(d.segmented){if(!Number.isInteger(d.total)||d.total<1||d.total>80)throw Error('Quantidade de partes inválida');const chunks=[];let length=0;for(let i=0;i<d.total;i++){const p=await reportRequest('GET',id,null,false,false,version,i,d.revision);if(p.part!==i||p.total!==d.total||p.revision!==d.revision)throw Error('Download inconsistente');const chunk=Uint8Array.from(atob(p.payload),c=>c.charCodeAt(0));chunks.push(chunk);length+=chunk.length;}const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}const document=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));if(d.content_sha256!==undefined&&await digest(document)!==d.content_sha256)throw Error('Integridade do download em partes não confirmada');return {...d,document};}if(d.document&&d.content_sha256!==undefined&&await digest(d.document)!==d.content_sha256)throw Error('Integridade do download não confirmada');if(method==='POST'&&body?.document&&d.content_sha256!==undefined&&await digest(body.document)!==d.content_sha256)throw Error('Integridade do recibo não confirmada');return d;
+    const {response:r,data:d}=await teamJsonRequest('/api/team-reports'+(id?'?id='+encodeURIComponent(id)+(history?'&history=1':version!==null?'&version='+encodeURIComponent(version):'')+(part!==null?'&part='+part+'&revision='+encodeURIComponent(downloadRevision):'')+(stateOnly==='trash-details'?'&trash-details=1':stateOnly==='receipt'?'&receipt=1':stateOnly?'&state=1':''):(trash==='state'?'?trash-state=1':trash?'?trash=1':'')),{method,cache:'no-store',signal:AbortSignal.timeout(60000),headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+    if(!r.ok||d.error)throw Object.assign(Error(d.error||'Falha na vistoria compartilhada'),{status:r.status});if(d.segmented){if(!Number.isInteger(d.total)||d.total<1||d.total>80)throw Error('Quantidade de partes inválida');const chunks=[];let length=0;for(let i=0;i<d.total;i++){const p=await reportRequest('GET',id,null,false,false,version,i,d.revision);if(p.part!==i||p.total!==d.total||p.revision!==d.revision)throw Error('Download inconsistente');const chunk=Uint8Array.from(atob(p.payload),c=>c.charCodeAt(0));chunks.push(chunk);length+=chunk.length;}const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}const document=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));if(d.content_sha256!==undefined&&await digest(document)!==d.content_sha256)throw Error('Integridade do download em partes não confirmada');return {...d,document};}if(d.document&&d.content_sha256!==undefined&&await digest(d.document)!==d.content_sha256)throw Error('Integridade do download não confirmada');if(method==='POST'&&body?.document&&d.content_sha256!==undefined&&await digest(body.document)!==d.content_sha256)throw Error('Integridade do recibo não confirmada');return d;
   }
   // Alertas por ID de vistoria, somente após confirmação do servidor.
   const noticeMemory=new Map();
@@ -724,7 +742,7 @@
     await check();
     const revision=remote?.revision??0;
     const packet=remote?await reportRequest('GET',id):null;
-    if(packet&&(packet.revision!==revision||!packet.document))throw Error('Revisão remota mudou; nova tentativa necessária.');
+    if(packet&&(packet.revision!==revision||!packet.document))throw Object.assign(Error('Revisão remota mudou; nova tentativa necessária.'),{status:409});
     const queue=window.VistoriaBackground;
     const pending=(await queue?.list?.()||[]).find(j=>j.subject===account&&j.id===id&&['pending','conflict'].includes(j.state));
     if(pending&&(pending.leaseUntil>Date.now()||(job&&pending.generation!==job.generation)))throw Error('Envio anterior em andamento; nova tentativa necessária.');
@@ -739,9 +757,17 @@
     if(packet){try{equal=await canonicalReceiptMatches(id,revision,row.document);}catch(e){if(e?.status!==404)throw e;}}
     if(!equal){
       await check();
-      const receipt=await reportRequest('POST',id,{document:row.document,revision});
-      if(receipt.revision!==revision+1||!sessionOK())throw Error('Recibo do envio local não confirmado.');
-      confirmed=receipt.revision;
+      try{
+        const receipt=await reportRequest('POST',id,{document:row.document,revision});
+        if(receipt.revision!==revision+1||!sessionOK())throw Error('Recibo do envio local não confirmado.');
+        confirmed=receipt.revision;
+      }catch(e){
+        // A resposta pode ter se perdido após a gravação: conferir antes de reenviar.
+        if(e?.status===409||!sessionOK())throw e;
+        const state=await teamState(id).catch(()=>null);
+        if(!state||state.deleted_at||state.purged_at||state.revision<=revision||!await canonicalReceiptMatches(id,state.revision,row.document))throw e;
+        confirmed=state.revision;
+      }
     }
     if(!await canonicalReceiptMatches(id,confirmed,row.document)||!sessionOK())throw Error('Conteúdo local ainda não confirmado na nuvem.');
     if(pending){
@@ -767,7 +793,9 @@
    manualReportPriority=id;let ownsTeamLock=false;button.disabled=true;button.textContent='Envio priorizado · aguardando operação atual…';
    try{
     // Reservar a próxima janela de envio; não interromper uma gravação em curso.
+    const waitDeadline=Date.now()+25000;
     while(teamRunning||fullSyncRunning||running||historyBusy||busy){
+     if(Date.now()>=waitDeadline)throw Error('Operação atual ainda em andamento; envio salvo para nova tentativa automática.');
      if(!sessionOK()||navigator.onLine===false)throw Error('Conexão alterada; registro preservado.');
      await new Promise(resolve=>setTimeout(resolve,250));
     }
@@ -1422,14 +1450,14 @@
             }catch{}
           }
           const pending=(await window.VistoriaBackground.list()).some(j=>j.subject===member.google_subject&&j.state==='pending');
-          if(pending&&accessToken===runToken){await window.VistoriaBackground.run(member.google_subject,async()=>accessToken===runToken&&validToken()&&queueMember?.google_subject===member.google_subject?{subject:member.google_subject,access_token:runToken}:null);if(accessToken===runToken){const latest=await reportRequest();remote=latest.reports;rememberTeamIds(remote);}}
+          if(pending&&accessToken===runToken&&!manualReportPriority&&!appUpdatePriority){await window.VistoriaBackground.run(member.google_subject,async()=>!manualReportPriority&&!appUpdatePriority&&accessToken===runToken&&validToken()&&queueMember?.google_subject===member.google_subject?{subject:member.google_subject,access_token:runToken}:null);if(accessToken===runToken){const latest=await reportRequest();remote=latest.reports;rememberTeamIds(remote);}}
         }catch(e){failures.push('Fila automática: '+e.message);}
       }
       if(accessToken!==runToken||!validToken())return;
       const background=window.VistoriaBackground?await window.VistoriaBackground.list():[];
       for(const job of background)if(job.subject===member.google_subject&&job.state==='sent'&&!job.incorporated&&(baseline[job.id]?.revision===job.revision||(!baseline[job.id]&&job.revision===0&&remote.some(x=>x.report_id===job.id&&x.revision>=job.newRevision)))){baseline[job.id]={revision:job.newRevision,hash:job.hash};localStorage.setItem(key,JSON.stringify(baseline));}
       const queued=new Set(background.filter(j=>j.subject===member.google_subject&&j.state==='pending').map(j=>j.id));
-      let queuedConflicts=background.filter(j=>j.subject===member.google_subject&&j.state==='conflict');
+      let queuedConflicts=background.filter(j=>j.subject===member.google_subject&&(j.state==='conflict'||(j.state==='pending'&&remote.some(item=>item.report_id===j.id&&item.revision>j.revision))));
       if(receiveOnly!==true&&window.VistoriaBackground?.confirmConflict){
         const outstanding=[];
         for(const job of queuedConflicts){
@@ -1454,11 +1482,11 @@
                   const result=await publishLocalConflict(member.google_subject,row,state,job);
                   baseline[job.id]={revision:result.revision,hash:result.hash};localStorage.setItem(key,JSON.stringify(baseline));
                   if(item)item.revision=result.revision;else remote.push({report_id:job.id,revision:result.revision});
-                  teamRecovered++;teamSent++;continue;
+                  queued.delete(job.id);teamRecovered++;teamSent++;continue;
                 }
               }
             }
-          }catch{}
+          }catch(e){if(typeof syncRecordFailures!=='undefined')syncRecordFailures.set(job.id,e?.message||'Nova tentativa automática necessária.');}
           outstanding.push(job);
         }queuedConflicts=outstanding;
       }
@@ -1467,7 +1495,7 @@
       const held=typeof sharedTrashIndex!=='undefined'&&sharedTrashAccount===member.google_subject?new Set(sharedTrashIndex.map(x=>x.report_id)):new Set();
       // Envios retidos por exclusão confirmada não são pendências ativas.
       for(const id of queued)if(!held.has(id)){const job=background.find(j=>j.subject===member.google_subject&&j.id===id&&j.state==='pending');defer(id,job?.lastError?'Envio pendente: '+job.lastError:job?.total?'Envio em partes: '+(job.progress||0)+'/'+job.total+'; aguardando confirmação.':'Envio em fila; aguardando recibo da equipe.');}
-      const visibleConflicts=queuedConflicts.filter(j=>!held.has(j.id));
+      const visibleConflicts=queuedConflicts.filter(j=>j.state==='conflict'&&!held.has(j.id));
       if(visibleConflicts.length){if(typeof syncRecordFailures!=='undefined')for(const job of visibleConflicts)syncRecordFailures.set(job.id,'Envio em conflito; registro preservado');teamConflicts+=visibleConflicts.length;for(const job of visibleConflicts)recordConflict(job.id,job.document,'Envio em conflito: alterações ainda não comprovadas na nuvem');conflictFields.push('Fila: '+visibleConflicts.length+' envio(s) exigem revisão; versões preservadas');for(const job of visibleConflicts.slice(0,2)){const label=[job.document?.meta?.number,job.document?.meta?.workOrder?'OS '+job.document.meta.workOrder:'',...new Set((job.document?.records||[]).map(p=>p.tag).filter(Boolean))].filter(Boolean).slice(0,4).join(' · ');conflictFields.push((label||job.id)+' — envio '+job.id+': alterações ainda não comprovadas na nuvem');}}
       let local=await reports();
       const remoteIdsForTrash=new Set(remote.map(x=>x.report_id));
