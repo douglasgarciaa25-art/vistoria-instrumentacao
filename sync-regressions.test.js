@@ -1088,3 +1088,14 @@ test('envio manual não fica aguardando operação indefinidamente e fila penden
  assert.match(src,/j.state==='pending'&&remote.some\(item=>item.report_id===j.id&&item.revision>j.revision\)/);
  assert.match(src,/queued.delete\(job.id\);teamRecovered\+\+;teamSent\+\+/);
 });
+
+test('fila pendente reservada e substituída por edição local mais recente é baixada somente após recibo',async()=>{
+ const vm=await import('node:vm'),src=file('google-drive-sync.js');
+ const code=src.slice(src.indexOf('  async function publishLocalConflict('),src.indexOf('  // Reenvio individual:'));
+ const row={id:'a',document:{meta:{number:'OS'},records:[{tag:'A',status:'Corrigido'}]}},old={meta:{number:'OS'},records:[{tag:'A',status:'Pendente'}]};
+ const job={id:'a',subject:'tech',state:'pending',generation:'g',revision:4,hash:JSON.stringify(old),document:old};
+ let remote=old,revision=7,held=false,discarded=false,archive=null;
+ const ctx={accessToken:'t',queueMember:{google_subject:'tech'},appUpdatePriority:false,validToken:()=>true,validate:()=>true,digest:async d=>JSON.stringify(d),activeMatchesSaved:async()=>true,crypto:{randomUUID:()=> 'archive'},db:{transaction:()=>({objectStore:name=>({get:()=>name==='reports'?row:null,put:v=>{archive=v;}})})},idbReq:async v=>v,txDone:async()=>{},window:{VistoriaBackground:{list:async()=>[job],holdForOverwrite:async()=>{held=true;return true;},confirmConflict:async()=>false,discardConflict:async j=>{assert.equal(j.state,'conflict');assert.equal(j.generation,job.generation);assert.ok(held&&archive&&revision===8);discarded=true;return true;}}},reportRequest:async(method,id,body)=>{if(method==='GET')return {document:remote,revision};remote=body.document;return {revision:++revision};},canonicalReceiptMatches:async(id,rev,doc)=>rev===revision&&JSON.stringify(doc)===JSON.stringify(remote),localStorage:{getItem:()=>null,setItem(){}},rememberTeamIds(){},rememberTeamSnapshot:async()=>{},syncRecordFailures:new Map(),markTeamRenewed(){}};
+ const send=vm.runInNewContext(code+';publishLocalConflict',ctx);
+ await send('tech',row,{revision:7});assert.ok(discarded);assert.deepEqual(archive.queuedConflict.document,old);assert.deepEqual(remote,row.document);
+});
