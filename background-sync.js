@@ -81,6 +81,17 @@
    };
   });
  }
+ // Reserve the existing queue generation without deleting its payload.
+ async function holdForOverwrite(job){
+  return transaction('readwrite',(s,t,done)=>{
+   const q=s.get(keyFor(job.subject,job.id));
+   q.onsuccess=()=>{
+    const c=q.result;
+    if(!c||!['pending','conflict'].includes(c.state)||c.generation!==job.generation||c.hash!==job.hash||c.revision!==job.revision||c.leaseUntil>Date.now()){done(false);return;}
+    s.put({...c,state:'conflict',lease:null,leaseUntil:0,stage:'sobrescrita local'});done(true);
+   };
+  });
+ }
  const cancel=job=>change(job,null);
  // Desconectar cancela apenas as transmissões da conta em uso; não toca nos relatórios locais ou em outras contas.
  const clearFor=subject=>transaction('readwrite',(s,t,done)=>{
@@ -224,5 +235,5 @@
   }
   return {authenticated:true,pending:(await list()).filter(j=>j.subject===auth.subject&&j.state==='pending').length};
  }
- root.VistoriaBackground={list,put,putIfAbsent,confirmConflict,confirmReceipt,discardConflict,cancel,clearFor,run};
+ root.VistoriaBackground={list,put,putIfAbsent,confirmConflict,confirmReceipt,discardConflict,holdForOverwrite,cancel,clearFor,run};
 })(globalThis);
