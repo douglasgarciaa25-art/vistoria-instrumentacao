@@ -36,7 +36,7 @@ export function areaStyleRequests(sheetId,planned,n,rows){
  const merge=(r)=>req.push({mergeCells:{range:r,mergeType:'MERGE_ALL'}});
  const size=(dimension,startIndex,endIndex,pixelSize)=>req.push({updateDimensionProperties:{range:{sheetId,dimension,startIndex,endIndex},properties:{pixelSize},fields:'pixelSize'}});
  const cond=(ranges,condition,format)=>req.push({addConditionalFormatRule:{index:0,rule:{ranges,booleanRule:{condition,format}}}});
- const gradient=(ranges,zero,mid)=>req.push({addConditionalFormatRule:{index:0,rule:{ranges,gradientRule:{minpoint:{type:'NUMBER',value:'0',color:zero},midpoint:{type:'NUMBER',value:String(4/24),color:mid},maxpoint:{type:'NUMBER',value:String(8/24),color:rgb(.341,.733,.541)}}}}});
+ const gradient=(ranges,zero,mid)=>req.push({addConditionalFormatRule:{index:0,rule:{ranges,gradientRule:{minpoint:{type:'NUMBER',value:'00:00',color:zero},midpoint:{type:'NUMBER',value:'04:00',color:mid},maxpoint:{type:'NUMBER',value:'08:00',color:rgb(.34117648,.73333335,.5411765)}}}}});
  const duration={type:'TIME',pattern:'[h]:mm'},time={type:'TIME',pattern:'hh:mm'};
  req.push({updateSheetProperties:{properties:{sheetId,gridProperties:{hideGridlines:true}},fields:'gridProperties.hideGridlines'}});
  fmt(range(sheetId,0,1,0,width),{...align,backgroundColor:light,textFormat:font(11,true)});
@@ -62,7 +62,7 @@ export function areaStyleRequests(sheetId,planned,n,rows){
  fmt(range(sheetId,2,7,base,base+n),{...align,textFormat:font(11,true),numberFormat:duration});
  fmt(range(sheetId,2,4,weekend,weekend+n),{...align,textFormat:font(11,true),numberFormat:duration});
  for(const r of [range(sheetId,2,7,base+n,end),range(sheetId,2,4,width-1,width)])fmt(r,{...align,backgroundColor:gray,textFormat:font(11,true)});
- gradient([range(sheetId,2,7,base,base+n),range(sheetId,2,4,weekend,weekend+n)],rgb(.902,.486,.451),white);
+ gradient([range(sheetId,2,7,base,base+n),range(sheetId,2,4,weekend,weekend+n)],rgb(.9019608,.4862745,.4509804),white);
  for(let row=8;row<=28;row++){
   const r=range(sheetId,row-1,row,base,end);merge(r);
   const label=row%2===0,numberFormat=[9,25].includes(row)?{type:'NUMBER',pattern:'#,##0.00'}:[15,19].includes(row)?duration:[21,23,27].includes(row)?{type:'PERCENT',pattern:'0.00%'}:{type:'NUMBER',pattern:'0'};
