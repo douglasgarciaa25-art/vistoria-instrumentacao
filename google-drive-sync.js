@@ -1351,7 +1351,8 @@
    if(!validToken()||navigator.onLine===false||typeof vistoriaAreaSyncSnapshot!=='function')return;
    if(!force&&fullSyncRunning)return;
    if(areaSyncRunning){if(!force)return;const token=accessToken;for(let i=0;i<150&&areaSyncRunning;i++)await new Promise(resolve=>setTimeout(resolve,200));if(areaSyncRunning||token!==accessToken||!validToken())return false;return syncSharedAreas(true);}
-   if(!force&&Date.now()-lastAreaSync<catalogPollDelay())return;
+   // The shared area directory is independent of report sync and professional profiles.
+   if(!force&&Date.now()-lastAreaSync<(areaSyncError?5000:15000))return;
    areaSyncRunning=true;lastAreaSync=Date.now();areaSyncError='';const token=accessToken;
    try{
     const sent=vistoriaAreaSyncSnapshot();
@@ -3162,8 +3163,12 @@
     document.addEventListener('vistoria-areas-dirty',()=>{invalidateFullSync();void syncSharedAreas(true);});
     document.addEventListener('vistoria-equipment-dirty',()=>{invalidateFullSync();void syncSharedEquipment(true);});
     setInterval(()=>{if(document.visibilityState==='visible')void syncSharedEquipment();},5000);
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!fullSyncRunning)void syncSharedAreas();});
-    addEventListener('online',()=>{if(!fullSyncRunning)void syncSharedAreas();});
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!fullSyncRunning)void refreshSharedAreaCatalog();});
+    // Refresh when entering the screens that consume the shared catalog, even with a confirmed report sync.
+    function refreshSharedAreaCatalog(){if(fullSyncRunning||areaSyncRunning||!validToken()||navigator.onLine===false||Date.now()-lastAreaSync<5000)return;return syncSharedAreas(true);}
+    document.addEventListener('click',e=>{if(e.target?.closest?.('[data-view="home"],[data-view="editor"],[data-view="weekly"],#quickNew,#compactReportAreaPicker'))void refreshSharedAreaCatalog();},true);
+    document.addEventListener('focusin',e=>{if(e.target?.id==='compactReportAreaPicker')void refreshSharedAreaCatalog();});
+    addEventListener('online',()=>{if(!fullSyncRunning)void refreshSharedAreaCatalog();});
     setInterval(()=>{if(document.visibilityState==='visible')void syncSharedAreas();},5000);
     addEventListener('online',resume);
     addEventListener('online',()=>{resetFrontVisit();void checkFrontSync();});
