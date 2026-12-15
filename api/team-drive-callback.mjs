@@ -28,6 +28,7 @@ export default async function handler(req,res){
  res.setHeader('Set-Cookie',['vistoria_drive_nonce=; Path=/api; HttpOnly; Secure; SameSite=Lax; Max-Age=0','vistoria_personal='+credential+'; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000']);
  return res.redirect(303,'/?drivePersonal=authorized');
  }
+ if(process.env.VISTORIA_PUBLIC_ORIGIN==='https://vistoria-tecnica-contingencia.onrender.com')return res.status(403).send('Use a autorização exclusiva do Render. A credencial principal permanece preservada.');
  const existing=(await teamDb('vistoria_drive_config?id=eq.1&select=folder_id,owner_subject'))[0];
  if(existing&&existing.owner_subject!==state.sub)throw Error();
  let folder=existing?{id:existing.folder_id}:null;
