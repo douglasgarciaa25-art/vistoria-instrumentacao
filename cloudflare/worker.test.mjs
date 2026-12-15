@@ -11,6 +11,25 @@ test('Vercel priority',async()=>{setup(primary,standby);assert.equal((await heal
 test('Render fallback after Vercel 402',async()=>{setup(null,standby);assert.equal((await health())[1].active,'render');});
 test('Reject preview and partial shared connection',async()=>{setup(null,{...standby,mode:'migration-preview'});assert.equal((await health())[0],503);setup(null,{...standby,connections:{...standby.connections,weekly:false}});assert.equal((await health())[0],503);});
 test('Return to Vercel after recovery',async()=>{setup(null,standby);assert.equal((await health())[1].active,'render');setup(primary,standby);assert.equal((await health())[1].active,'vercel');});
-test('Production switch remains off',async()=>{const calls=setup(null,standby);assert.equal((await worker.fetch(get('/'),env)).status,503);assert.equal(calls.length,2);});
+test('Production switch remains off',async()=>{const calls=setup(null,standby);assert.equal((await worker.fetch(get('/'),env)).status,503);assert.equal(calls.length,0);});
 test('Never replay uncertain POST',async()=>{const calls=setup(primary,standby,true);const response=await worker.fetch(new Request('https://gateway.example/api/team',{method:'POST',body:'{}'}),{...env,PRODUCTION_ENABLED:'true'});assert.equal(response.status,503);assert.equal(calls.filter(x=>x[1]==='POST').length,1);});
 test('Reject substituted external origins',async()=>{const calls=setup(primary,standby);const response=await worker.fetch(get('/healthz'),{...env,VERCEL_ORIGIN:'https://evil.example',RENDER_ORIGIN:'https://evil.run.app'});assert.equal(response.status,503);assert.equal(calls.length,0);});
+
+test('Serve the primary without waiting for the standby',async()=>{
+ const calls=setup(primary,standby);
+ const response=await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true'});
+ assert.equal(await response.text(),'vistoria-instrumentacao.vercel.app');
+ assert.deepEqual(calls.map(([url])=>new URL(url).hostname),['vistoria-instrumentacao.vercel.app','vistoria-instrumentacao.vercel.app']);
+});
+
+test('Allow standby health to take longer than the primary timeout',async()=>{
+ const budgets=[];
+ const original=AbortSignal.timeout;
+ try{
+  AbortSignal.timeout=ms=>{budgets.push(ms);return original(ms);};
+  setup(null,standby);
+  const response=await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true'});
+  assert.equal(await response.text(),'vistoria-tecnica-contingencia.onrender.com');
+  assert.deepEqual(budgets,[3500,60000]);
+ }finally{AbortSignal.timeout=original;}
+});
