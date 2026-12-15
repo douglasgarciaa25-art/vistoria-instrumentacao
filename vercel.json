@@ -5,13 +5,6 @@
   ],
   "builds": [
     {
-      "src": "api/availability.mjs",
-      "use": "@vercel/node",
-      "config": {
-        "maxDuration": 30
-      }
-    },
-    {
       "src": "api/weekly-v2.mjs",
       "use": "@vercel/node",
       "config": {
@@ -138,7 +131,7 @@
     },
     {
       "src": "/healthz",
-      "dest": "/api/availability.mjs"
+      "dest": "/api/team-events.mjs?availability=1"
     },
     {
       "src": "/api/technical-library",

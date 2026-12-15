@@ -1,6 +1,6 @@
-import {gatewayOrigin,nativeOrigin} from '../app-origin.mjs';
-import {teamDb} from '../team-auth.mjs';
-import {checkCentralDrive,weeklyGoogleCanEdit} from '../team-drive.mjs';
+import {gatewayOrigin,nativeOrigin} from './app-origin.mjs';
+import {teamDb} from './team-auth.mjs';
+import {checkCentralDrive,weeklyGoogleCanEdit} from './team-drive.mjs';
 let cached=null, pending=null;
 async function verify(){
  try {
