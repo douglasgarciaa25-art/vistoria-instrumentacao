@@ -1,0 +1,56 @@
+import http from 'node:http';
+import {readFile,stat} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+
+// Isolated migration preview: no operational API or cloud credentials.
+const root=path.dirname(fileURLToPath(import.meta.url));
+const files=new Set('index.html apontamento.html privacidade.html termos.html sobre.html sw.js technical-library.js photo-import-worker.js work-hours.js weekly-v2-core.js weekly-offline.js weekly-v2-ui.js background-sync.js point-identity.js point-trash.js management-tools.js voice-dictation.js trash-actions.js export-current.js point-actions.js pdf-import.js analysis-progress.js descritivo-core.js descritivo-guiado.js edit-saved.js workflow.js field-tools.js photo-markup.js photo-order.js enhancements.js layout.css cloud-dashboard.css layout.js google-drive-sync.js team-merge.mjs team-live.mjs history.js form-wizard.js scale-template-static.js scale-template-integrator.js scale-pptx.js pdf-export.js improvements.js pwa.js pdf-lib.min.js manifest.webmanifest vistoria-icon-192.png vistoria-icon-512.png vistoria-logo.svg vistoria-notification-icon.png vistoria-notification-icon-v2.png vistoria-notification-badge-v2.png PDF-LIB-LICENSE.md'.split(' '));
+const assets=new Map([
+ ['/pdf-preview-assets/5.4.624/engine.mjs','engine'],
+ ['/pdf-preview-assets/5.4.624/worker.mjs','worker'],
+ ['/pdf-preview-assets/5.4.624/license.txt','license'],
+ ['/photo-codec/1.6.7/decoder.js','heic'],
+ ['/photo-codec/1.6.7/worker-codec.mjs','heicWorker'],
+ ['/photo-codec/1.6.7/license.txt','heicLicense']
+]);
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.md':'text/plain; charset=utf-8'};
+const banner='<div style="position:sticky;top:0;z-index:999999;padding:12px;background:#fff3cd;color:#473300;text-align:center;font:600 14px sans-serif">AMBIENTE DE TESTE — NÃO INSIRA DADOS REAIS. Login e sincronização indisponíveis.</div>';
+const server=http.createServer(async(req,res)=>{
+ res.setHeader('X-Content-Type-Options','nosniff');
+ res.setHeader('X-Robots-Tag','noindex, nofollow');
+ res.setHeader('Cache-Control','no-store');
+ try{
+  const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:'migration-preview',cloud:false}));}
+  if(url.pathname.startsWith('/api/')){
+   res.statusCode=503;res.setHeader('Content-Type','application/json');
+   return res.end(JSON.stringify({error:'Ambiente isolado de teste. Operações reais desabilitadas.'}));
+  }
+  if(!['GET','HEAD'].includes(req.method)){res.statusCode=405;return res.end();}
+  if(assets.has(url.pathname)){
+   req.query={asset:assets.get(url.pathname)};
+   res.status=function(n){this.statusCode=n;return this;};
+   const {default:handler}=await import('./api/pdf-preview-assets.mjs');
+   return await handler(req,res);
+  }
+  const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
+  if(!files.has(name)){res.statusCode=404;return res.end('Not found');}
+  const file=path.join(root,name);
+  const info=await stat(file);
+  if(!info.isFile()){res.statusCode=404;return res.end();}
+  res.setHeader('Content-Type',mime[path.extname(name)]||'application/octet-stream');
+  if(name==='sw.js')res.setHeader('Service-Worker-Allowed','/');
+  if(name.endsWith('.html')){
+   const html=await readFile(file,'utf8');
+   const body=html.replace(/<body\b[^>]*>/i,m=>m+banner);
+   res.setHeader('Content-Security-Policy',"connect-src 'self'; form-action 'none'; frame-ancestors 'none'");
+   return res.end(req.method==='HEAD'?undefined:body);
+  }
+  res.setHeader('Content-Length',String(info.size));
+  if(req.method==='HEAD')return res.end();
+  const stream=createReadStream(file);stream.on('error',()=>res.destroy());stream.pipe(res);
+ }catch(e){if(!res.headersSent)res.statusCode=e?.code==='ENOENT'?404:500;if(!res.writableEnded)res.end('Indisponível');}
+});
+server.listen(Number(process.env.PORT||10000),'0.0.0.0');
