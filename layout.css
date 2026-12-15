@@ -568,3 +568,26 @@ body>header .connection span{display:inline;border:0;padding:0;margin:0;color:in
  #vn-dialog[open]{overflow:auto!important;max-height:calc(100dvh - 16px)!important}
  #vn-dialog[open] .vn-body,#vn-dialog[open] .vn-list{overflow:visible!important;flex:none}
 }
+
+/* Nuvem: aba de servidores ao final, expansível e recolhida por padrão. */
+#view-cloud #cloudServerDisclosure{padding:0;overflow:hidden;margin:10px 0 16px;border:1px solid #e6e2ee;border-radius:14px;background:#fff;box-shadow:none}
+#cloudServerDisclosure>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;cursor:pointer;padding:12px 14px;min-height:52px;color:#351463;font-weight:700;font-size:14px}
+#cloudServerDisclosure>summary::-webkit-details-marker{display:none}
+#cloudServerDisclosure>summary>span:first-child{display:grid;gap:3px;min-width:0}
+#cloudServerDisclosure>summary small{font-size:11px;font-weight:500;color:#70667d}
+#cloudServerDisclosure>summary::after{content:'+';color:#765b91;font-size:21px;flex:none}
+#cloudServerDisclosure[open]>summary::after{content:'−'}
+#cloudServerDisclosure>summary:focus-visible{outline:3px solid #765b91;outline-offset:-3px}
+#cloudServerDisclosure .server-compact-state{font-size:11px;color:#626b79;text-align:right;margin-left:auto;white-space:normal}
+#cloudServerDisclosure .server-compact-state[data-state=ready]{color:#187448}
+#cloudServerDisclosure .server-compact-state[data-state=limited]{color:#795411}
+#serverCloudOverview{padding:12px 14px;border-top:1px solid #e8e3ef;font-size:13px;line-height:1.45;min-width:0}
+#serverCloudOverview h3{font-size:15px;line-height:1.3}
+#serverCloudOverview p{font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+#serverCloudOverview [data-server]{min-width:0;background:#faf9fc}
+#serverCloudOverview [data-server]>div:first-child{align-items:center;font-size:13px}
+#serverCloudOverview [data-server]>small{display:block;font-size:11px;line-height:1.4;color:#625770}
+#serverCloudOverview [data-server] a{display:inline-flex;align-items:center;min-height:44px;color:#51258b;font-size:12px;text-underline-offset:3px}
+#serverCloudOverview [data-server]>details{margin-top:4px;border-top:1px solid #e8e3ef}
+#serverCloudOverview [data-server]>details>summary{cursor:pointer;padding:10px 0;min-height:44px;font-size:12px;color:#51436a;font-weight:650}
+#serverCloudOverview [data-metric] input{width:100%;min-width:0;box-sizing:border-box}

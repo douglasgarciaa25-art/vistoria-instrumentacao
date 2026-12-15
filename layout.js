@@ -35,7 +35,9 @@
    }
    const both=statuses.vercel===true&&statuses.render===true;
    const available=['vercel','render'].some(k=>statuses[k]===true);
-   serverCloudOverview.querySelector('.server-summary').textContent=!online?'Sem internet no aparelho':both?'Ambos disponíveis para redundância':available?'Uma hospedagem disponível; confira a contingência':'Disponibilidade ainda não confirmada';
+   serverCloudOverview.querySelector('.server-summary').textContent=!online?'Sem internet no aparelho':both?'Ambos disponíveis para redundância':available?'1 de 2 servidores disponíveis':'Disponibilidade ainda não confirmada';
+   const compact=serverCloudOverview.parentElement?.querySelector('.server-compact-state');
+   if(compact){compact.textContent=!online?'Sem internet':both?'2 de 2 online':available?'1 de 2 online':'Não confirmado';compact.dataset.state=both?'ready':available?'limited':'unknown';}
    serverCloudOverview.querySelector('.server-checked').textContent=serverLastCheck?'Última consulta: '+serverLastCheck.toLocaleTimeString('pt-BR'):'Aguardando consulta de disponibilidade';
   }
  }
@@ -118,7 +120,7 @@
  let quotaRecords={};try{quotaRecords=JSON.parse(localStorage.getItem(quotaKey)||'{}')||{}}catch{}
  for(const [provider,metrics] of Object.entries(quotaMetrics)){
   const panel=serverCloudOverview.querySelector('[data-server="'+provider+'"]'),intro=panel.querySelector('p'),form=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('div');
-  summary.textContent='Registrar leitura do painel oficial';form.append(summary,list);
+  summary.textContent='Informar consumo manualmente';form.append(summary,list);
   const paintQuota=()=>{
    let peak=null,stale=false;
    for(const [key,name,limit] of metrics){
@@ -149,7 +151,10 @@
   const note=document.createElement('small');note.textContent='Leitura manual, salva neste aparelho e válida por até 24 horas; não altera a conta de hospedagem. Confira o período e o limite exibidos no painel oficial.';form.append(note);panel.append(form);paintQuota();
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')paintQuota();});setInterval(paintQuota,60000);
  }
- storage.append(serverCloudOverview);storage.append(cloud,extras,install);paintServers();oldLayout.remove();main.prepend(home,editor,report,storage);
+ const serverDisclosure=document.createElement('details');serverDisclosure.className='card cloud-server-disclosure';serverDisclosure.id='cloudServerDisclosure';
+ const serverDisclosureSummary=document.createElement('summary');serverDisclosureSummary.innerHTML='<span>Servidores<small>Diagnóstico automático e consumo</small></span><span class="server-compact-state" aria-live="polite">Verificando…</span>';
+ serverCloudOverview.classList.remove('card');serverDisclosure.append(serverDisclosureSummary,serverCloudOverview);
+ storage.append(cloud,extras,install,serverDisclosure);paintServers();oldLayout.remove();main.prepend(home,editor,report,storage);
  // Secondary report settings are kept accessible without crowding the first step.
  const settings=document.createElement('details');settings.className='advanced';settings.innerHTML='<summary>Revisão, aprovações e marca d’água <span>Opcional</span></summary><div class="fields"></div>';
  for(const id of ['revision','watermark','approver','approvalDate','homologator','homologDate','revisionNote'])settings.lastElementChild.append($(id).closest('label'));meta.append(settings);
