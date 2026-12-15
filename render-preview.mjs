@@ -3,6 +3,7 @@ import {readFile,stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {dispatch,readiness} from './portable-api.mjs';
 
 // Isolated migration preview: no operational API or cloud credentials.
 const root=path.dirname(fileURLToPath(import.meta.url));
@@ -23,11 +24,8 @@ const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  try{
   const url=new URL(req.url,'http://localhost');
-  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:'migration-preview',cloud:false}));}
-  if(url.pathname.startsWith('/api/')){
-   res.statusCode=503;res.setHeader('Content-Type','application/json');
-   return res.end(JSON.stringify({error:'Ambiente isolado de teste. Operações reais desabilitadas.'}));
-  }
+  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:'migration-preview',cloud:false,apiConfigured:readiness().configured}));}
+  if(url.pathname.startsWith('/api/'))return await dispatch(req,res,url);
   if(!['GET','HEAD'].includes(req.method)){res.statusCode=405;return res.end();}
   if(assets.has(url.pathname)){
    req.query={asset:assets.get(url.pathname)};
