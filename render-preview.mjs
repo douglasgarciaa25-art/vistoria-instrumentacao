@@ -6,8 +6,11 @@ import path from 'node:path';
 import {dispatch,readiness} from './portable-api.mjs';
 import {connectionStatus,checkConnections} from './production-preflight.mjs';
 import {standbyOAuth} from './standby-drive.mjs';
+import {execFileSync} from 'node:child_process';
 
-// Isolated migration preview: no operational API or cloud credentials.
+// Standby runtime: operational APIs require successful read-only preflight.
+execFileSync(process.execPath,['--test','portable-api.test.mjs'],{stdio:'ignore',timeout:15000});
+function operational(){const s=connectionStatus();return readiness().enabled&&s.complete&&s.database===true&&s.drive===true&&s.weekly===true;}
 const root=path.dirname(fileURLToPath(import.meta.url));
 const files=new Set('index.html apontamento.html privacidade.html termos.html sobre.html sw.js technical-library.js photo-import-worker.js work-hours.js weekly-v2-core.js weekly-offline.js weekly-v2-ui.js background-sync.js point-identity.js point-trash.js management-tools.js voice-dictation.js trash-actions.js export-current.js point-actions.js pdf-import.js analysis-progress.js descritivo-core.js descritivo-guiado.js edit-saved.js workflow.js field-tools.js photo-markup.js photo-order.js enhancements.js layout.css cloud-dashboard.css layout.js google-drive-sync.js team-merge.mjs team-live.mjs history.js form-wizard.js scale-template-static.js scale-template-integrator.js scale-pptx.js pdf-export.js improvements.js pwa.js pdf-lib.min.js manifest.webmanifest vistoria-icon-192.png vistoria-icon-512.png vistoria-logo.svg vistoria-notification-icon.png vistoria-notification-icon-v2.png vistoria-notification-badge-v2.png PDF-LIB-LICENSE.md'.split(' '));
 const assets=new Map([
@@ -26,9 +29,9 @@ const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  try{
   const url=new URL(req.url,'http://localhost');
-  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:'migration-preview',cloud:false,apiConfigured:readiness().configured,connections:connectionStatus()}));}
+  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:operational()?'standby-operational':'migration-preview',cloud:operational(),apiConfigured:readiness().configured,connections:connectionStatus()}));}
   if(['/api/standby-drive-start','/api/standby-drive-callback'].includes(url.pathname))return await standbyOAuth(req,res,url);
-  if(url.pathname.startsWith('/api/'))return await dispatch(req,res,url);
+  if(url.pathname.startsWith('/api/')){if(!operational()){res.statusCode=503;res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({error:'Aguardando confirmação das conexões compartilhadas'}));}return await dispatch(req,res,url);}
   if(!['GET','HEAD'].includes(req.method)){res.statusCode=405;return res.end();}
   if(assets.has(url.pathname)){
    req.query={asset:assets.get(url.pathname)};
@@ -42,11 +45,12 @@ const server=http.createServer(async(req,res)=>{
   const info=await stat(file);
   if(!info.isFile()){res.statusCode=404;return res.end();}
   res.setHeader('Content-Type',mime[path.extname(name)]||'application/octet-stream');
-  if(name==='sw.js')res.setHeader('Service-Worker-Allowed','/');
+  if(name==='sw.js'){res.setHeader('Service-Worker-Allowed','/');const sw=await readFile(file,'utf8');const version=operational()?'standby-operational-v1':'standby-preview-v1';return res.end(req.method==='HEAD'?undefined:sw.replace(/const CACHE='([^']+)'/,(_,v)=>"const CACHE='"+v+'-'+version+"'"));}
   if(name.endsWith('.html')){
    const html=await readFile(file,'utf8');
-   const body=html.replace(/<body\b[^>]*>/i,m=>m+banner);
-   res.setHeader('Content-Security-Policy',"connect-src 'self'; form-action 'none'; frame-ancestors 'none'");
+   const notice=operational()?'<div style="padding:8px;text-align:center;background:#e5f2ff;color:#153e66;font:600 13px sans-serif">Render — servidor de contingência. Conecte sua conta Google e confirme a sincronização.</div>':banner;
+   const body=html.replace(/<body\b[^>]*>/i,m=>m+notice);
+   res.setHeader('Content-Security-Policy',operational()?"object-src 'none'; base-uri 'self'; frame-ancestors 'none'":"connect-src 'self'; form-action 'none'; frame-ancestors 'none'");
    return res.end(req.method==='HEAD'?undefined:body);
   }
   res.setHeader('Content-Length',String(info.size));
