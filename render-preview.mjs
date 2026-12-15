@@ -37,7 +37,7 @@ const server=http.createServer(async(req,res)=>{
    if(available||operational()){res.statusCode=302;res.setHeader('Location',available?primary+'/':'/');res.setHeader('Referrer-Policy','no-referrer');return res.end();}
    res.statusCode=503;res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end('Hospedagens ainda indisponíveis. Preserve seus registros locais e tente novamente.');
   }
-  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:operational()?'standby-operational':'migration-preview',cloud:operational(),apiConfigured:readiness().configured,connections:connectionStatus()}));}
+  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:operational()?'standby-operational':'migration-preview',cloud:operational(),publicOrigin:process.env.VISTORIA_PUBLIC_ORIGIN||null,clientId:process.env.VISTORIA_GOOGLE_CLIENT_ID||null,apiConfigured:readiness().configured,connections:connectionStatus()}));}
   if(['/api/standby-drive-start','/api/standby-drive-callback'].includes(url.pathname))return await standbyOAuth(req,res,url);
   if(url.pathname.startsWith('/api/')){if(!operational()){res.statusCode=503;res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({error:'Aguardando confirmação das conexões compartilhadas'}));}return await dispatch(req,res,url);}
   if(!['GET','HEAD'].includes(req.method)){res.statusCode=405;return res.end();}
@@ -56,7 +56,7 @@ const server=http.createServer(async(req,res)=>{
   if(name==='sw.js'){res.setHeader('Service-Worker-Allowed','/');const sw=await readFile(file,'utf8');const version=operational()?'standby-operational-v1':'standby-preview-v1';return res.end(req.method==='HEAD'?undefined:sw.replace(/const CACHE='([^']+)'/,(_,v)=>"const CACHE='"+v+'-'+version+"'"));}
   if(name.endsWith('.html')){
    const html=await readFile(file,'utf8');
-   const notice=operational()?'<div style="padding:8px;text-align:center;background:#e5f2ff;color:#153e66;font:600 13px sans-serif">Render — servidor de contingência. Conecte sua conta Google e confirme a sincronização.</div>':banner;
+   const notice=operational()?'<div style="padding:8px;text-align:center;background:#e5f2ff;color:#153e66;font:600 13px sans-serif">Servidor de contingência. Confira o estado da sincronização.</div>':banner;
    const body=html.replace(/<body\b[^>]*>/i,m=>m+notice);
    res.setHeader('Content-Security-Policy',operational()?"object-src 'none'; base-uri 'self'; frame-ancestors 'none'":"connect-src 'self'; form-action 'none'; frame-ancestors 'none'");
    return res.end(req.method==='HEAD'?undefined:body);

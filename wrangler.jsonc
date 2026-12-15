@@ -6,7 +6,8 @@
     "PRODUCTION_ENABLED": "false",
     "RENDER_ORIGIN": "https://vistoria-tecnica-contingencia.onrender.com",
     "VERCEL_ORIGIN": "https://vistoria-instrumentacao.vercel.app",
-    "ACCESS_REDIRECTS": "true"
+    "ACCESS_REDIRECTS": "true",
+    "RAILWAY_ORIGIN": "https://vistoria-tecnica-production.up.railway.app"
   },
   "workers_dev": true
 }

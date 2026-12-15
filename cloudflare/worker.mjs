@@ -1,15 +1,17 @@
 // Contingency gateway. Keep production disabled until canonical OAuth is validated.
-const hosts={vercel:'vistoria-instrumentacao.vercel.app',render:'vistoria-tecnica-contingencia.onrender.com'};
+const publicOrigin='https://vistoria-instrumentacao.douglasgarciaa25.workers.dev';
+const clientId='176075378816-q3bad015gckijtjocifmod48al6m1e8q.apps.googleusercontent.com';
+const hosts={vercel:'vistoria-instrumentacao.vercel.app',render:'vistoria-tecnica-contingencia.onrender.com',railway:'vistoria-tecnica-production.up.railway.app'};
 function origins(env){
- return [['vercel',env.VERCEL_ORIGIN],['render',env.RENDER_ORIGIN]].flatMap(([provider,value])=>{
+ return [['vercel',env.VERCEL_ORIGIN],['render',env.RENDER_ORIGIN],['railway',env.RAILWAY_ORIGIN]].flatMap(([provider,value])=>{
   try{const u=new URL(value);return u.protocol==='https:'&&u.hostname===hosts[provider]&&!u.port&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash?[{provider,origin:u.origin}]:[];}catch{return [];}
  });
 }
-async function probe({provider,origin}){
+async function probe({provider,origin},proxy){
  try{
   const response=await fetch(origin+'/healthz',{
    redirect:'manual',
-   signal:AbortSignal.timeout(provider==='render'?60000:3500),
+   signal:AbortSignal.timeout(provider==='vercel'?3500:60000),
    headers:{Accept:'application/json','Cache-Control':'no-cache, no-store'}
   });
   if(!response.ok)return {ready:false,status:response.status};
@@ -17,7 +19,8 @@ async function probe({provider,origin}){
   const modeReady=provider==='vercel'
    ? data.mode==='production'
    : data.mode==='standby-operational' && ['complete','database','drive','weekly'].every(key=>data.connections?.[key]===true);
-  return {ready:data.ok===true && data.cloud===true && modeReady,status:response.status};
+  const authReady=proxy ? data.publicOrigin===publicOrigin && data.clientId===clientId : provider!=='railway' || data.publicOrigin===origin;
+  return {ready:data.ok===true && data.cloud===true && modeReady && authReady,status:response.status};
  }catch(error){
   const reason=['TimeoutError','AbortError','SyntaxError','TypeError'].includes(error.name)?error.name:'fetch-error';
   return {ready:false,status:reason};
@@ -30,7 +33,7 @@ export default {async fetch(request,env){
  const enabled=env.PRODUCTION_ENABLED==='true';
  const redirectAccess=env.ACCESS_REDIRECTS==='true' && !enabled;
  if(u.pathname==='/healthz'){
-  const results=await Promise.all(entries.map(async entry=>({...entry,...await probe(entry)})));
+  const results=await Promise.all(entries.map(async entry=>({...entry,...await probe(entry,enabled)})));
   const active=results.find(entry=>entry.ready);
   return Response.json({ok:!!active,mode:'gateway',enabled,accessMode:enabled?'proxy':redirectAccess?'redirect':'disabled',active:active?.provider??null,available:results.filter(entry=>entry.ready).length,probeStatus:Object.fromEntries(results.map(entry=>[entry.provider,entry.status])),origins:Object.fromEntries(results.map(entry=>[entry.provider,entry.ready]))},{status:active?200:503,headers:noStore});
  }
@@ -38,9 +41,13 @@ export default {async fetch(request,env){
  const entryPage=['/','/acesso','/index.html','/apontamento.html'].includes(u.pathname);
  const safeNavigation=['GET','HEAD'].includes(request.method) && entryPage && !u.search && !request.headers.has('Authorization');
  if(!enabled && !(redirectAccess && safeNavigation))return unavailable();
+ if(enabled && (u.origin!==publicOrigin || (request.headers.has('Origin') && request.headers.get('Origin')!==publicOrigin)))return new Response('Origem inválida',{status:403,headers:noStore});
+ if(enabled && ['/api/standby-drive-start','/api/standby-drive-callback'].includes(u.pathname))return new Response('Operação administrativa indisponível',{status:403,headers:noStore});
  let active;
- for(const entry of entries){
-  if((await probe(entry)).ready){active=entry;break;}
+ const checks=enabled && entries.length>2 ? entries.map(entry=>probe(entry,true)) : null;
+ for(const [index,entry] of entries.entries()){
+  const result=await (checks?checks[index]:probe(entry,enabled));
+  if(result.ready){active=entry;break;}
  }
  if(!active)return unavailable();
  if(redirectAccess){

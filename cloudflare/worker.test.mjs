@@ -2,17 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker.mjs';
 const env={VERCEL_ORIGIN:'https://vistoria-instrumentacao.vercel.app',RENDER_ORIGIN:'https://vistoria-tecnica-contingencia.onrender.com',PRODUCTION_ENABLED:'false'};
-const primary={ok:true,mode:'production',cloud:true};
-const standby={ok:true,mode:'standby-operational',cloud:true,connections:{complete:true,database:true,drive:true,weekly:true}};
+const canonical='https://vistoria-instrumentacao.douglasgarciaa25.workers.dev';
+const shared={publicOrigin:canonical,clientId:'176075378816-q3bad015gckijtjocifmod48al6m1e8q.apps.googleusercontent.com'};
+const primary={...shared,ok:true,mode:'production',cloud:true};
+const standby={...shared,ok:true,mode:'standby-operational',cloud:true,connections:{complete:true,database:true,drive:true,weekly:true}};
 function setup(v,r,fail=false){const calls=[];globalThis.fetch=async(url,options)=>{const u=new URL(url);calls.push([u.href,options.method]);if(u.pathname==='/healthz'){const d=u.hostname.endsWith('vercel.app')?v:r;return d?Response.json(d):new Response('disabled',{status:402});}if(fail)throw Error('network');return new Response(u.hostname);};return calls;}
-const get=path=>new Request('https://gateway.example'+path);
+const get=path=>new Request(canonical+path);
 async function health(){const r=await worker.fetch(get('/healthz'),env);return [r.status,await r.json()];}
 test('Vercel priority',async()=>{setup(primary,standby);assert.equal((await health())[1].active,'vercel');});
 test('Render fallback after Vercel 402',async()=>{setup(null,standby);assert.equal((await health())[1].active,'render');});
 test('Reject preview and partial shared connection',async()=>{setup(null,{...standby,mode:'migration-preview'});assert.equal((await health())[0],503);setup(null,{...standby,connections:{...standby.connections,weekly:false}});assert.equal((await health())[0],503);});
 test('Return to Vercel after recovery',async()=>{setup(null,standby);assert.equal((await health())[1].active,'render');setup(primary,standby);assert.equal((await health())[1].active,'vercel');});
 test('Production switch remains off',async()=>{const calls=setup(null,standby);assert.equal((await worker.fetch(get('/'),env)).status,503);assert.equal(calls.length,0);});
-test('Never replay uncertain POST',async()=>{const calls=setup(primary,standby,true);const response=await worker.fetch(new Request('https://gateway.example/api/team',{method:'POST',body:'{}'}),{...env,PRODUCTION_ENABLED:'true'});assert.equal(response.status,503);assert.equal(calls.filter(x=>x[1]==='POST').length,1);});
+test('Never replay uncertain POST',async()=>{const calls=setup(primary,standby,true);const response=await worker.fetch(new Request(canonical+'/api/team',{method:'POST',body:'{}'}),{...env,PRODUCTION_ENABLED:'true'});assert.equal(response.status,503);assert.equal(calls.filter(x=>x[1]==='POST').length,1);});
 test('Reject substituted external origins',async()=>{const calls=setup(primary,standby);const response=await worker.fetch(get('/healthz'),{...env,VERCEL_ORIGIN:'https://evil.example',RENDER_ORIGIN:'https://evil.run.app'});assert.equal(response.status,503);assert.equal(calls.length,0);});
 
 test('Serve the primary without waiting for the standby',async()=>{
@@ -52,4 +54,25 @@ test('Never redirect API traffic, OAuth parameters, or writes in entry mode',asy
   assert.equal(response.headers.has('Location'),false);
  }
  assert.equal(calls.length,0);
+});
+
+test('A shared session is forwarded once to Railway when both higher priorities are unavailable',async()=>{
+ const railway='https://vistoria-tecnica-production.up.railway.app';
+ const attempts=[];
+ globalThis.fetch=async(url,options)=>{
+  const u=new URL(url);
+  if(u.pathname==='/healthz')return u.origin===railway?Response.json(standby):new Response(null,{status:503});
+  attempts.push([u.origin,options.headers.get('cookie'),options.headers.get('authorization')]);
+  return new Response(null,{status:204});
+ };
+ const response=await worker.fetch(new Request(canonical+'/api/team',{method:'POST',headers:{Cookie:'vistoria_personal=test',Authorization:'Bearer test',Origin:canonical},body:'{}'}),{...env,RAILWAY_ORIGIN:railway,PRODUCTION_ENABLED:'true'});
+ assert.equal(response.status,204);
+ assert.deepEqual(attempts,[[railway,'vistoria_personal=test','Bearer test']]);
+});
+test('Proxy refuses a healthy server with a different OAuth origin or client',async()=>{
+ for(const mismatch of [{publicOrigin:env.RENDER_ORIGIN},{clientId:'another-client'}]){
+  const calls=setup(null,{...standby,...mismatch});
+  assert.equal((await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true'})).status,503);
+  assert.equal(calls.length,2);
+ }
 });
