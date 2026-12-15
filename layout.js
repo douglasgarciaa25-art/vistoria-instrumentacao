@@ -113,6 +113,42 @@
  cloud.id='googleCloudHost';
  meta.id='identification';home.append(history);editor.append(meta,$('form'));report.append(review);const extras=document.createElement('details');extras.className='card cloud-extras';const extrasTitle=document.createElement('summary');extrasTitle.textContent='Backup';extras.append(extrasTitle,backup);serverCloudOverview=document.createElement('section');serverCloudOverview.className='card';serverCloudOverview.id='serverCloudOverview';
  serverCloudOverview.innerHTML='<h3 style="margin:0 0 6px">Servidores e franquia gratuita</h3><p class="server-summary" style="font-weight:600;margin:6px 0"></p><p class="server-checked muted" style="font-size:12px;margin:6px 0 12px"></p><div style="display:grid;gap:10px"><div data-server="vercel" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Vercel · Principal</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Franquia Hobby: uso não confirmado</p><small>4 horas de CPU ativa e 1 milhão de invocações incluídas, entre outros limites.</small><p style="margin:8px 0 0"><a href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer">Consultar utilização oficial (%)</a></p></div><div data-server="render" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Render · Contingência</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Franquia Free: uso não confirmado</p><small>750 horas de instância por mês, compartilhadas no workspace; há também limites de tráfego e compilação.</small><p style="margin:8px 0 0"><a href="https://dashboard.render.com/" target="_blank" rel="noopener noreferrer">Consultar utilização oficial (%)</a></p></div></div><p class="muted" style="font-size:12px;margin:12px 0 0">A disponibilidade é consultada pelo mesmo diagnóstico do cabeçalho. Ela não confirma a igualdade de todos os registros; acompanhe a sincronização na nuvem abaixo. Percentuais só podem ser exibidos com dados oficiais da franquia.</p>';
+ // Billing totals are not exposed by the free-plan APIs. Record only official dashboard readings; never infer zero or 100% from server status.
+ const quotaKey='vistoriaHostingQuotaV1',quotaMetrics={vercel:[['cpu','CPU ativa (h)',4],['invocations','Invocações',1000000],['transfer','Transferência rápida (GB)',100]],render:[['hours','Horas de instância',750],['bandwidth','Tráfego de saída (GB)',null]]};
+ let quotaRecords={};try{quotaRecords=JSON.parse(localStorage.getItem(quotaKey)||'{}')||{}}catch{}
+ for(const [provider,metrics] of Object.entries(quotaMetrics)){
+  const panel=serverCloudOverview.querySelector('[data-server="'+provider+'"]'),intro=panel.querySelector('p'),form=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('div');
+  summary.textContent='Registrar leitura do painel oficial';form.append(summary,list);
+  const paintQuota=()=>{
+   let peak=null,stale=false;
+   for(const [key,name,limit] of metrics){
+    const row=list.querySelector('[data-metric="'+key+'"]'),record=quotaRecords[provider+':'+key],current=record&&Number.isFinite(record.used)&&Number.isFinite(record.limit)&&record.limit>0&&Number.isFinite(record.at)&&Date.now()-record.at>=0&&Date.now()-record.at<86400000&&record.periodEnd>Date.now();
+    const percent=current?record.used/record.limit*100:null;
+    const state=row.querySelector('output'),bar=row.querySelector('progress');
+    state.textContent=percent===null?(record?'Leitura vencida; atualizar':'Não informado'):percent.toLocaleString('pt-BR',{maximumFractionDigits:1})+'% · '+(percent>=90?'Crítico':percent>=70?'Atenção':'Normal');
+    state.style.color=percent===null?'#69707d':percent>=90?'#a33143':percent>=70?'#9a6500':'#187448';
+    bar.hidden=percent===null;bar.value=percent===null?0:Math.min(100,percent);bar.style.accentColor=state.style.color;
+    if(percent!==null)peak=peak===null?percent:Math.max(peak,percent);else stale=true;
+   }
+   intro.textContent=peak===null?'Franquia: sem leitura válida':('Maior consumo informado: '+peak.toLocaleString('pt-BR',{maximumFractionDigits:1})+'%'+(stale?' · leitura parcial':'')+' (manual)');
+  };
+  for(const [key,name,limit] of metrics){
+   const row=document.createElement('div');row.dataset.metric=key;row.style.cssText='margin:10px 0;padding:8px 0;border-top:1px solid #ddd9e5;display:grid;gap:6px';
+   const title=document.createElement('strong');title.textContent=name;
+   const used=document.createElement('input');used.type='number';used.min='0';used.step='any';used.placeholder='Consumo oficial';used.setAttribute('aria-label',name+' consumo oficial');
+   const max=document.createElement('input');max.type='number';max.min='0.000001';max.step='any';max.placeholder='Limite oficial';max.setAttribute('aria-label',name+' limite oficial');if(limit!==null)max.value=String(limit);
+   const end=document.createElement('input');end.type='date';end.setAttribute('aria-label','Fim do período informado no painel oficial');
+   const endLabel=document.createElement('label');endLabel.textContent='Fim do período oficial';endLabel.append(end);
+   const save=document.createElement('button');save.type='button';save.className='secondary';save.textContent='Salvar leitura';
+   const result=document.createElement('output');result.setAttribute('aria-live','polite');
+   const bar=document.createElement('progress');bar.max=100;bar.style.cssText='width:100%;height:10px';bar.setAttribute('aria-label',name+' porcentagem consumida');
+   const old=quotaRecords[provider+':'+key];if(old){used.value=String(old.used);max.value=String(old.limit);if(Number.isFinite(old.periodEnd)){const d=new Date(old.periodEnd-1);end.value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}}
+   save.onclick=()=>{const u=Number(used.value),m=Number(max.value),expiry=Date.parse(end.value+'T00:00:00')+86400000;if(!used.value||!max.value||!end.value||!Number.isFinite(u)||u<0||!Number.isFinite(m)||m<=0||!Number.isFinite(expiry)||expiry<=Date.now()){result.textContent='Preencha consumo, limite positivo e fim do período válido.';return;}quotaRecords[provider+':'+key]={used:u,limit:m,at:Date.now(),periodEnd:expiry};try{localStorage.setItem(quotaKey,JSON.stringify(quotaRecords));}catch{result.textContent='Não foi possível persistir neste aparelho.';return;}paintQuota();};
+   row.append(title,used,max,endLabel,save,result,bar);list.append(row);
+  }
+  const note=document.createElement('small');note.textContent='Leitura manual, salva neste aparelho e válida por até 24 horas; não altera a conta de hospedagem. Confira o período e o limite exibidos no painel oficial.';form.append(note);panel.append(form);paintQuota();
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')paintQuota();});setInterval(paintQuota,60000);
+ }
  storage.append(serverCloudOverview,cloud,extras,install);paintServers();oldLayout.remove();main.prepend(home,editor,report,storage);
  // Secondary report settings are kept accessible without crowding the first step.
  const settings=document.createElement('details');settings.className='advanced';settings.innerHTML='<summary>Revisão, aprovações e marca d’água <span>Opcional</span></summary><div class="fields"></div>';
