@@ -30,12 +30,18 @@ const noStore={'Cache-Control':'no-store'};
 export default {async fetch(request,env){
  const u=new URL(request.url);
  const entries=origins(env);
- const enabled=env.PRODUCTION_ENABLED==='true';
+ const production=env.PRODUCTION_ENABLED==='true';
+ const entryProxy=env.CANONICAL_ENTRY==='true' && u.origin===publicOrigin;
+ if(!production && entryProxy && u.pathname==='/acesso' && !u.search && ['GET','HEAD'].includes(request.method)){
+  return new Response(null,{status:303,headers:{...noStore,Location:'/', 'Set-Cookie':'__Host-vistoria_gateway=1; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000'}});
+ }
+ const enrolled=entryProxy && (request.headers.get('Cookie')||'').split(';').some(value=>value.trim()==='__Host-vistoria_gateway=1');
+ const enabled=production || enrolled;
  const redirectAccess=env.ACCESS_REDIRECTS==='true' && !enabled;
  if(u.pathname==='/healthz'){
   const results=await Promise.all(entries.map(async entry=>({...entry,...await probe(entry,enabled)})));
   const active=results.find(entry=>entry.ready);
-  return Response.json({ok:!!active,mode:'gateway',enabled,accessMode:enabled?'proxy':redirectAccess?'redirect':'disabled',active:active?.provider??null,available:results.filter(entry=>entry.ready).length,probeStatus:Object.fromEntries(results.map(entry=>[entry.provider,entry.status])),origins:Object.fromEntries(results.map(entry=>[entry.provider,entry.ready]))},{status:active?200:503,headers:noStore});
+  return Response.json({ok:!!active,mode:'gateway',enabled,canonicalEntry:entryProxy,accessMode:enabled?'proxy':redirectAccess?'redirect':'disabled',active:active?.provider??null,available:results.filter(entry=>entry.ready).length,probeStatus:Object.fromEntries(results.map(entry=>[entry.provider,entry.status])),origins:Object.fromEntries(results.map(entry=>[entry.provider,entry.ready]))},{status:active?200:503,headers:noStore});
  }
  const unavailable=()=>new Response('Vistoria Técnica — serviço temporariamente indisponível. Preserve os dados locais.',{status:503,headers:{...noStore,'Content-Type':'text/plain; charset=utf-8'}});
  const entryPage=['/','/acesso','/index.html','/apontamento.html'].includes(u.pathname);

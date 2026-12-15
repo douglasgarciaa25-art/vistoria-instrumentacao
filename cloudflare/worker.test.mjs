@@ -103,3 +103,20 @@ test('An OAuth callback is never retried on another origin',async()=>{
  assert.equal(response.status,503);
  assert.equal(calls.filter(([url])=>new URL(url).pathname==='/api/team-drive-callback').length,1);
 });
+
+test('Canonical entry keeps this browser on the Worker for later pages and API calls',async()=>{
+ const settings={...env,ACCESS_REDIRECTS:'true',CANONICAL_ENTRY:'true'};
+ const calls=setup(null,standby);
+ const entry=await worker.fetch(get('/acesso'),settings);
+ assert.equal(entry.status,303);
+ assert.equal(entry.headers.get('Location'),'/');
+ const cookie=entry.headers.get('Set-Cookie');
+ assert.match(cookie,/^__Host-vistoria_gateway=1; Secure; HttpOnly; SameSite=Lax; Path=\//);
+ const root=await worker.fetch(new Request(canonical+'/',{headers:{Cookie:cookie.split(';')[0]}}),settings);
+ assert.equal(root.status,200);
+ assert.equal(root.headers.get('Location'),null);
+ assert.equal(await root.text(),'vistoria-tecnica-contingencia.onrender.com');
+ assert.ok(calls.length);
+ const foreign=await worker.fetch(new Request('https://unrelated.example/acesso'),settings);
+ assert.equal(foreign.headers.get('Set-Cookie'),null);
+});
