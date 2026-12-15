@@ -8,33 +8,24 @@
  const skip=document.createElement('a');skip.className='skip-to-content';skip.href='#main-content';skip.textContent='Pular para o conteúdo principal';
  header.before(skip);
  header.innerHTML='<div class="brand">'+header.querySelector('img').outerHTML+'<div><span class="brand-divider"></span><small>MANUTENÇÃO ELÉTRICA E INSTRUMENTAÇÃO</small><h1>Vistoria Técnica</h1></div></div><span id="connectionBadge" class="connection"></span>';
- // Compact server indicators based on actual health; gray means not confirmed.
+ // Show only the confirmed active server; never infer availability from the URL.
  const serverBadge=document.createElement('span');
  serverBadge.id='serverStatusBadge';serverBadge.setAttribute('role','status');serverBadge.setAttribute('aria-live','polite');
- serverBadge.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:4px;font-size:11px;font-weight:600;line-height:1.2;color:inherit';
- const names={vercel:'Vercel',render:'Render',railway:'Railway'},chips={};
+ serverBadge.style.cssText='display:inline-flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;font-weight:600;line-height:1.2;color:inherit;white-space:nowrap';
+ const names={vercel:'Vercel',render:'Render',railway:'Railway'};
  const native={'vistoria-instrumentacao.vercel.app':'vercel','vistoria-tecnica-contingencia.onrender.com':'render','vistoria-tecnica-production.up.railway.app':'railway'}[location.hostname];
- for(const [key,name] of Object.entries(names)){
-  const chip=document.createElement('span'),dot=document.createElement('span'),label=document.createElement('span'),active=document.createElement('span');
-  chip.style.cssText='display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid rgba(255,255,255,.25);border-radius:999px;white-space:nowrap';
-  dot.setAttribute('aria-hidden','true');dot.style.cssText='width:7px;height:7px;border-radius:50%;flex:none';
-  label.textContent=name;active.textContent='Em uso';active.style.cssText='font-size:9px;font-weight:700';
-  chip.append(dot,label,active);serverBadge.append(chip);chips[key]={chip,dot,active};
- }
+ const dot=document.createElement('span'),label=document.createElement('span');
+ dot.setAttribute('aria-hidden','true');dot.style.cssText='width:7px;height:7px;border-radius:50%;flex:none';
+ serverBadge.append(dot,label);
  header.querySelector('.brand h1').after(serverBadge);
- let checkingServer=false,serverCheckGeneration=0,statuses={},activeServer=null;
+ let checkingServer=false,serverCheckGeneration=0,statuses={},activeServer=null,serverChecked=false;
  function paintServers(){
-  const summary=[];
-  for(const [key,name] of Object.entries(names)){
-   const {chip,dot,active}=chips[key],ok=statuses[key],inUse=activeServer===key&&ok===true;
-   chip.style.display=key==='railway'&&activeServer!==key?'none':'inline-flex';
-   dot.style.background=ok===true?'#4ade80':ok===false?'#f87171':'#b9bac5';
-   chip.style.borderColor=inUse?'#4ade80':'rgba(255,255,255,.25)';
-   chip.style.background=inUse?'rgba(74,222,128,.12)':'transparent';active.hidden=!inUse;
-   chip.title=name+' — '+(ok===true?(inUse?'Em uso':'Disponível'):ok===false?'Indisponível':'Não confirmado');
-   if(chip.style.display!=='none')summary.push(chip.title);
-  }
-  serverBadge.setAttribute('aria-label',summary.join('; '));
+  const online=navigator.onLine!==false,confirmed=online&&Object.hasOwn(names,activeServer)&&statuses[activeServer]===true;
+  const pending=online&&!serverChecked&&!confirmed;
+  label.textContent=confirmed?names[activeServer]:pending?'Verificando':'Offline';
+  dot.style.background=confirmed?'#4ade80':pending?'#b9bac5':'#f87171';
+  serverBadge.title=confirmed?names[activeServer]+' — servidor ativo':pending?'Verificando servidor ativo':online?'Nenhum servidor ativo confirmado':'Sem conexão com a internet';
+  serverBadge.setAttribute('aria-label',serverBadge.title);
  }
  paintServers();
  async function checkServer(){
@@ -52,8 +43,8 @@
     statuses[native]=data?response.ok&&data.ok===true&&data.cloud===true&&(native==='vercel'?data.mode==='production':data.mode==='standby-operational'):response.ok?undefined:false;
     if(statuses[native]===true)activeServer=native;
    }
-   paintServers();
-  }catch{if(generation===serverCheckGeneration){statuses={};activeServer=null;paintServers();}}finally{clearTimeout(timeout);checkingServer=false;if(generation!==serverCheckGeneration&&navigator.onLine!==false)void checkServer();}
+   serverChecked=true;paintServers();
+  }catch{if(generation===serverCheckGeneration){statuses={};activeServer=null;serverChecked=true;paintServers();}}finally{clearTimeout(timeout);checkingServer=false;if(generation!==serverCheckGeneration&&navigator.onLine!==false)void checkServer();}
  }
  window.addEventListener('offline',()=>{serverCheckGeneration++;statuses={};activeServer=null;paintServers();});window.addEventListener('online',()=>void checkServer());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void checkServer();});setInterval(()=>void checkServer(),120000);void checkServer();
  const nav=document.createElement('nav');nav.className='app-nav';nav.setAttribute('aria-label','Navegação principal');nav.innerHTML=[['home','Início','home'],['editor','Vistoria','edit'],['review','Relatório','report'],['cloud','Nuvem','cloud']].map(([v,t,i])=>'<button type="button" data-view="'+v+'">'+icon(i)+'<span>'+t+'</span></button>').join('');header.after(nav);
