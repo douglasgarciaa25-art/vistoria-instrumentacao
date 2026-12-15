@@ -534,6 +534,9 @@
     throw Object.assign(Error('Autorize sua conta Google na aba Nuvem.'),{code:'GOOGLE_LOGIN_REQUIRED'});
   }
   async function tryAutomaticPersistence(){
+    // On standby, do not interrupt a working Google session with a second OAuth redirect.
+    // The explicit “Manter conectado” action remains available after callback authorization.
+    if(location.origin==='https://vistoria-tecnica-contingencia.onrender.com')return false;
     try{
       if(sessionStorage.getItem(PERSISTENCE_ATTEMPT_KEY))return false;
       const {member}=await teamRequest('POST',{action:'request'});
