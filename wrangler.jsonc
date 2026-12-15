@@ -1,0 +1,10 @@
+{
+  "name": "vistoria-contingencia-gateway",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-15",
+  "vars": {
+    "PRODUCTION_ENABLED": "false",
+    "RENDER_ORIGIN": "https://vistoria-tecnica-contingencia.onrender.com",
+    "VERCEL_ORIGIN": "https://vistoria-instrumentacao.vercel.app"
+  }
+}
