@@ -33,3 +33,23 @@ test('Allow standby health to take longer than the primary timeout',async()=>{
   assert.deepEqual(budgets,[3500,60000]);
  }finally{AbortSignal.timeout=original;}
 });
+
+test('Open the operational host and preserve its existing login origin',async()=>{
+ const entryEnv={...env,ACCESS_REDIRECTS:'true'};
+ for(const [v,expected] of [[null,env.RENDER_ORIGIN],[primary,env.VERCEL_ORIGIN]]){
+  setup(v,standby);
+  const response=await worker.fetch(get('/acesso'),entryEnv);
+  assert.equal(response.status,302);
+  assert.equal(response.headers.get('Location'),expected+'/');
+  assert.equal(response.headers.get('Cache-Control'),'no-store');
+ }
+});
+test('Never redirect API traffic, OAuth parameters, or writes in entry mode',async()=>{
+ const calls=setup(primary,standby);
+ for(const request of [get('/api/team'),get('/?code=test'),new Request('https://gateway.example/',{method:'POST'}),new Request('https://gateway.example/',{headers:{Authorization:'Bearer example'}})]){
+  const response=await worker.fetch(request,{...env,ACCESS_REDIRECTS:'true'});
+  assert.equal(response.status,503);
+  assert.equal(response.headers.has('Location'),false);
+ }
+ assert.equal(calls.length,0);
+});
