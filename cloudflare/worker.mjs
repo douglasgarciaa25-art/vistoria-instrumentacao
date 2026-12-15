@@ -26,6 +26,19 @@ async function probe({provider,origin},proxy){
   return {ready:false,status:reason};
  }
 }
+// Cache only public readiness metadata, never sessions or application responses.
+// Isolate-local, short-lived; no cross-request I/O promises or persistent storage.
+const readinessCache=new Map();
+export function clearReadinessCache(){readinessCache.clear();}
+const readinessKey=(entry,proxy)=>entry.provider+'|'+entry.origin+'|'+String(proxy);
+async function cachedProbe(entry,proxy){
+ const key=readinessKey(entry,proxy),saved=readinessCache.get(key);
+ if(saved&&saved.until>Date.now())return saved.result;
+ const result=await probe(entry,proxy);
+ readinessCache.set(key,{result,until:Date.now()+(result.ready?10000:5000)});
+ return result;
+}
+function invalidateReadiness(entry,proxy){readinessCache.delete(readinessKey(entry,proxy));}
 const noStore={'Cache-Control':'no-store'};
 export default {async fetch(request,env){
  const u=new URL(request.url);
@@ -40,7 +53,7 @@ export default {async fetch(request,env){
  const enabled=production || enrolled;
  const redirectAccess=env.ACCESS_REDIRECTS==='true' && !enabled;
  if(u.pathname==='/healthz'){
-  const results=await Promise.all(entries.map(async entry=>({...entry,...await probe(entry,enabled)})));
+  const results=await Promise.all(entries.map(async entry=>({...entry,...await cachedProbe(entry,enabled)})));
   const active=results.find(entry=>entry.ready);
   return Response.json({ok:!!active,mode:'gateway',enabled,canonicalEntry:entryProxy,accessMode:enabled?'proxy':redirectAccess?'redirect':'disabled',active:active?.provider??null,available:results.filter(entry=>entry.ready).length,probeStatus:Object.fromEntries(results.map(entry=>[entry.provider,entry.status])),origins:Object.fromEntries(results.map(entry=>[entry.provider,entry.ready]))},{status:active?200:503,headers:noStore});
  }
@@ -58,9 +71,9 @@ export default {async fetch(request,env){
  headers.delete('host');
  headers.delete('x-forwarded-host');
  headers.delete('x-forwarded-proto');
- const checks=enabled && entries.length>2 ? entries.map(entry=>probe(entry,true)) : null;
- for(const [index,entry] of entries.entries()){
-  const result=await (checks?checks[index]:probe(entry,enabled));
+ // Probe in priority order. Do not wake every standby on normal traffic.
+ for(const entry of entries){
+  const result=await cachedProbe(entry,enabled);
   if(!result.ready)continue;
   const target=new URL(entry.origin);
   target.pathname=path;
@@ -68,9 +81,11 @@ export default {async fetch(request,env){
   if(redirectAccess)return new Response(null,{status:302,headers:{...noStore,Location:target.href,'Referrer-Policy':'no-referrer'}});
   try{
    const response=await fetch(target,{method:request.method,headers,body:['GET','HEAD'].includes(request.method)?undefined:request.body,redirect:'manual'});
+   if(response.status===402||response.status>=500)invalidateReadiness(entry,enabled);
    if(!publicRead || (response.status!==402 && response.status<500))return response;
    if(response.body)await response.body.cancel().catch(()=>{});
   }catch{
+   invalidateReadiness(entry,enabled);
    if(!publicRead)return unavailable();
   }
  }

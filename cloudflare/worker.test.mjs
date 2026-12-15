@@ -1,12 +1,13 @@
-import test from 'node:test';
+import test, {beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import worker from './worker.mjs';
+import worker, {clearReadinessCache} from './worker.mjs';
+beforeEach(()=>clearReadinessCache());
 const env={VERCEL_ORIGIN:'https://vistoria-instrumentacao.vercel.app',RENDER_ORIGIN:'https://vistoria-tecnica-contingencia.onrender.com',PRODUCTION_ENABLED:'false'};
 const canonical='https://vistoria-instrumentacao.douglasgarciaa25.workers.dev';
 const shared={publicOrigin:canonical,clientId:'176075378816-q3bad015gckijtjocifmod48al6m1e8q.apps.googleusercontent.com'};
 const primary={...shared,ok:true,mode:'production',cloud:true};
 const standby={...shared,ok:true,mode:'standby-operational',cloud:true,connections:{complete:true,database:true,drive:true,weekly:true}};
-function setup(v,r,fail=false){const calls=[];globalThis.fetch=async(url,options)=>{const u=new URL(url);calls.push([u.href,options.method]);if(u.pathname==='/healthz'){const d=u.hostname.endsWith('vercel.app')?v:r;return d?Response.json(d):new Response('disabled',{status:402});}if(fail)throw Error('network');return new Response(u.hostname);};return calls;}
+function setup(v,r,fail=false){clearReadinessCache();const calls=[];globalThis.fetch=async(url,options)=>{const u=new URL(url);calls.push([u.href,options.method]);if(u.pathname==='/healthz'){const d=u.hostname.endsWith('vercel.app')?v:r;return d?Response.json(d):new Response('disabled',{status:402});}if(fail)throw Error('network');return new Response(u.hostname);};return calls;}
 const get=path=>new Request(canonical+path);
 async function health(){const r=await worker.fetch(get('/healthz'),env);return [r.status,await r.json()];}
 test('Vercel priority',async()=>{setup(primary,standby);assert.equal((await health())[1].active,'vercel');});
@@ -79,6 +80,7 @@ test('Proxy refuses a healthy server with a different OAuth origin or client',as
 
 test('Keep the app at the gateway if the primary fails after its probe',async()=>{
  for(const failure of ['network',402,502]){
+  clearReadinessCache();
   const pages=[];
   globalThis.fetch=async(url)=>{
    const u=new URL(url);
@@ -134,4 +136,34 @@ test('Canonical access tolerates the ChatGPT link tracking parameter only',async
   assert.equal(response.status,503);
   assert.equal(response.headers.get('Set-Cookie'),null);
  }
+});
+
+
+test('Reuse recent readiness for multiple requests without waking standby',async()=>{
+ const calls=setup(primary,standby);
+ const settings={...env,PRODUCTION_ENABLED:'true',RAILWAY_ORIGIN:'https://vistoria-tecnica-production.up.railway.app'};
+ for(const path of ['/','/layout.js','/layout.css'])assert.equal((await worker.fetch(get(path),settings)).status,200);
+ assert.equal(calls.filter(([url])=>url.endsWith('/healthz')).length,1);
+ assert.ok(calls.every(([url])=>url.startsWith(env.VERCEL_ORIGIN)));
+});
+test('Readiness cache does not reuse redirect-mode authorization for proxy mode',async()=>{
+ const calls=setup(null,{...standby,publicOrigin:env.RENDER_ORIGIN});
+ assert.equal((await health())[1].active,'render');
+ assert.equal((await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true'})).status,503);
+ assert.equal(calls.filter(([url])=>url.endsWith('/healthz')).length,4);
+});
+test('A failed cached primary is invalidated and only public reads fail over',async()=>{
+ let primaryUp=true,primaryProbes=0;const writes=[];
+ globalThis.fetch=async(url,options)=>{
+  const u=new URL(url),isPrimary=u.origin===env.VERCEL_ORIGIN;
+  if(u.pathname==='/healthz'){if(isPrimary)primaryProbes++;return isPrimary?(primaryUp?Response.json(primary):new Response(null,{status:503})):Response.json(standby);}
+  if(options.method==='POST')writes.push(u.origin);
+  return isPrimary&&!primaryUp?new Response(null,{status:503}):new Response(u.origin);
+ };
+ const settings={...env,PRODUCTION_ENABLED:'true'};
+ assert.equal((await worker.fetch(get('/'),settings)).status,200);primaryUp=false;
+ assert.equal((await worker.fetch(new Request(canonical+'/api/team',{method:'POST',body:'{}'}),settings)).status,503);
+ assert.deepEqual(writes,[env.VERCEL_ORIGIN]);
+ assert.equal(await (await worker.fetch(get('/'),settings)).text(),env.RENDER_ORIGIN);
+ assert.equal(primaryProbes,2);
 });
