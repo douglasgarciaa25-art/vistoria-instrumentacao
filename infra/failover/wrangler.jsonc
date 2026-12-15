@@ -1,5 +1,5 @@
 {
-  "name": "vistoria-tecnica-acesso",
+  "name": "vistoria-instrumentacao",
   "main": "worker.mjs",
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
