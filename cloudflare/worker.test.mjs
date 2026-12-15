@@ -167,3 +167,27 @@ test('A failed cached primary is invalidated and only public reads fail over',as
  assert.equal(await (await worker.fetch(get('/'),settings)).text(),env.RENDER_ORIGIN);
  assert.equal(primaryProbes,2);
 });
+
+
+test('Scheduled sync can use canonical failover without a browser cookie',async()=>{
+ const calls=setup(null,standby);
+ const settings={...env,CANONICAL_ENTRY:'true'};
+ const url=canonical+'/api/weekly-fast-sync';
+ const response=await worker.fetch(new Request(url,{method:'POST',headers:{Authorization:'Bearer '+'a'.repeat(64)},body:'{}'}),settings);
+ assert.equal(response.status,200);
+ assert.equal(await response.text(),'vistoria-tecnica-contingencia.onrender.com');
+ assert.equal(calls.filter(x=>x[1]==='POST').length,1);
+});
+test('Scheduled sync denies missing token, browser origin and query parameters',async()=>{
+ const calls=setup(primary,standby);
+ const settings={...env,CANONICAL_ENTRY:'true'};
+ const url=canonical+'/api/weekly-fast-sync',auth={Authorization:'Bearer '+'a'.repeat(64)};
+ for(const [u,headers] of [[url,{}],[url,{...auth,Origin:canonical}],[url+'?x=1',auth]])assert.equal((await worker.fetch(new Request(u,{method:'POST',headers,body:'{}'}),settings)).status,403);
+ assert.equal(calls.length,0);
+});
+test('Scheduled sync does not replay a request with uncertain outcome',async()=>{
+ const calls=setup(primary,standby,true);
+ const response=await worker.fetch(new Request(canonical+'/api/weekly-fast-sync',{method:'POST',headers:{Authorization:'Bearer '+'a'.repeat(64)},body:'{}'}),{...env,CANONICAL_ENTRY:'true'});
+ assert.equal(response.status,503);
+ assert.equal(calls.filter(x=>x[1]==='POST').length,1);
+});

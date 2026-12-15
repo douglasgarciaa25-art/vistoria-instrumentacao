@@ -50,7 +50,12 @@ export default {async fetch(request,env){
   return new Response(null,{status:303,headers:{...noStore,Location:'/', 'Set-Cookie':'__Host-vistoria_gateway=1; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000'}});
  }
  const enrolled=entryProxy && (request.headers.get('Cookie')||'').split(';').some(value=>value.trim()==='__Host-vistoria_gateway=1');
- const enabled=production || enrolled;
+ // Scheduled sync is server-to-server; no browser cookie is required.
+ // The selected origin validates the bearer against the shared database lease.
+ const syncPath=u.origin===publicOrigin && u.pathname==='/api/weekly-fast-sync' && request.method==='POST';
+ const syncAuthorized=syncPath && (production||entryProxy) && !u.search && !request.headers.has('Origin') && /^Bearer [a-f0-9]{64}$/.test(request.headers.get('Authorization')||'');
+ if(syncPath&&!syncAuthorized)return new Response('Não autorizado',{status:403,headers:noStore});
+ const enabled=production || enrolled || syncAuthorized;
  const redirectAccess=env.ACCESS_REDIRECTS==='true' && !enabled;
  if(u.pathname==='/healthz'){
   const results=await Promise.all(entries.map(async entry=>({...entry,...await cachedProbe(entry,enabled)})));
