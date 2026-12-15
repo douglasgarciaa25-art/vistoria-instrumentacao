@@ -10,5 +10,9 @@
     "CANONICAL_ENTRY": "true",
     "RAILWAY_ORIGIN": "https://vistoria-tecnica-production.up.railway.app"
   },
-  "workers_dev": true
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist-public",
+    "html_handling": "none"
+  }
 }
