@@ -76,3 +76,30 @@ test('Proxy refuses a healthy server with a different OAuth origin or client',as
   assert.equal(calls.length,2);
  }
 });
+
+test('Keep the app at the gateway if the primary fails after its probe',async()=>{
+ for(const failure of ['network',402,502]){
+  const pages=[];
+  globalThis.fetch=async(url)=>{
+   const u=new URL(url);
+   if(u.pathname==='/healthz')return Response.json(u.origin===env.VERCEL_ORIGIN?primary:standby);
+   pages.push(u.href);
+   if(u.origin===env.VERCEL_ORIGIN){
+    if(failure==='network')throw Error('connection lost');
+    return new Response(null,{status:failure});
+   }
+   return new Response('Vistoria');
+  };
+  const response=await worker.fetch(get('/acesso'),{...env,PRODUCTION_ENABLED:'true'});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('Location'),null);
+  assert.deepEqual(pages,[env.VERCEL_ORIGIN+'/',env.RENDER_ORIGIN+'/']);
+ }
+});
+
+test('An OAuth callback is never retried on another origin',async()=>{
+ const calls=setup(primary,standby,true);
+ const response=await worker.fetch(get('/api/team-drive-callback?code=example'),{...env,PRODUCTION_ENABLED:'true'});
+ assert.equal(response.status,503);
+ assert.equal(calls.filter(([url])=>new URL(url).pathname==='/api/team-drive-callback').length,1);
+});

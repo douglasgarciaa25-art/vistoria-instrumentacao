@@ -25,3 +25,16 @@ test('standby cannot run duplicate scheduler through aliases',async()=>{
   assert.equal(status,503);assert.match(body,/Agendador desativado/);
  }
 });
+
+test('Only the configured gateway and native origin share browser authorization',async()=>{
+ const {allowedOrigin,gatewayOrigin}=await import('./app-origin.mjs');
+ const canonical='https://vistoria-instrumentacao.douglasgarciaa25.workers.dev';
+ const native='https://vistoria-tecnica-contingencia.onrender.com';
+ const env={VISTORIA_PUBLIC_ORIGIN:native,VISTORIA_CANONICAL_ORIGIN:canonical};
+ assert.equal(gatewayOrigin(env),canonical);
+ assert.equal(allowedOrigin(native,env),true);
+ assert.equal(allowedOrigin(canonical,env),true);
+ assert.equal(allowedOrigin(canonical,{VISTORIA_PUBLIC_ORIGIN:native}),false);
+ assert.equal(allowedOrigin('https://foreign.example',{...env,VISTORIA_CANONICAL_ORIGIN:'https://foreign.example'}),false);
+ assert.equal(allowedOrigin(null,env),false);
+});

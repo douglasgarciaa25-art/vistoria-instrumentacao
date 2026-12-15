@@ -1,8 +1,9 @@
+import {allowedOrigin} from '../app-origin.mjs';
 import {createHash,createDecipheriv,createCipheriv,randomBytes} from 'node:crypto';
 import {memberFor} from '../team-auth.mjs';
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
- if(req.headers.origin!==(process.env.VISTORIA_PUBLIC_ORIGIN||'https://vistoria-instrumentacao.vercel.app'))return res.status(403).json({error:'Origem inválida'});
+ if(!allowedOrigin(req.headers.origin))return res.status(403).json({error:'Origem inválida'});
  if(req.method==='DELETE'){res.setHeader('Set-Cookie','vistoria_personal=; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=0');return res.status(200).json({ok:true});}
  if(req.method!=='POST')return res.status(405).json({error:'Método inválido'});
  try{

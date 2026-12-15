@@ -43,20 +43,29 @@ export default {async fetch(request,env){
  if(!enabled && !(redirectAccess && safeNavigation))return unavailable();
  if(enabled && (u.origin!==publicOrigin || (request.headers.has('Origin') && request.headers.get('Origin')!==publicOrigin)))return new Response('Origem inválida',{status:403,headers:noStore});
  if(enabled && ['/api/standby-drive-start','/api/standby-drive-callback'].includes(u.pathname))return new Response('Operação administrativa indisponível',{status:403,headers:noStore});
- let active;
+ if(enabled && request.headers.get('Upgrade'))return new Response('Use atualização por HTTPS.',{status:503,headers:noStore});
+ const path=u.pathname==='/acesso'?'/':u.pathname;
+ const publicRead=['GET','HEAD'].includes(request.method) && !u.search &&
+  (path==='/' || /^\/[a-zA-Z0-9_-]+\.(?:html|js|mjs|css|png|svg|webmanifest)$/.test(path));
+ const headers=new Headers(request.headers);
+ headers.delete('host');
+ headers.delete('x-forwarded-host');
+ headers.delete('x-forwarded-proto');
  const checks=enabled && entries.length>2 ? entries.map(entry=>probe(entry,true)) : null;
  for(const [index,entry] of entries.entries()){
   const result=await (checks?checks[index]:probe(entry,enabled));
-  if(result.ready){active=entry;break;}
+  if(!result.ready)continue;
+  const target=new URL(entry.origin);
+  target.pathname=path;
+  target.search=u.search;
+  if(redirectAccess)return new Response(null,{status:302,headers:{...noStore,Location:target.href,'Referrer-Policy':'no-referrer'}});
+  try{
+   const response=await fetch(target,{method:request.method,headers,body:['GET','HEAD'].includes(request.method)?undefined:request.body,redirect:'manual'});
+   if(!publicRead || (response.status!==402 && response.status<500))return response;
+   if(response.body)await response.body.cancel().catch(()=>{});
+  }catch{
+   if(!publicRead)return unavailable();
+  }
  }
- if(!active)return unavailable();
- if(redirectAccess){
-  const page=u.pathname==='/acesso'?'/':u.pathname;
-  return new Response(null,{status:302,headers:{...noStore,Location:new URL(page,active.origin).href,'Referrer-Policy':'no-referrer'}});
- }
- if(request.headers.get('Upgrade'))return new Response('Use atualização por HTTPS.',{status:503,headers:noStore});
- const target=new URL(active.origin);target.pathname=u.pathname;target.search=u.search;
- const headers=new Headers(request.headers);headers.delete('host');headers.delete('x-forwarded-host');headers.delete('x-forwarded-proto');
- try{return await fetch(target,{method:request.method,headers,body:['GET','HEAD'].includes(request.method)?undefined:request.body,redirect:'manual'});}
- catch{return new Response('Servidor indisponível. Operação não repetida automaticamente; confira o estado antes de reenviar.',{status:503,headers:noStore});}
+ return unavailable();
 }};

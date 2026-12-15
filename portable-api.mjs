@@ -1,3 +1,4 @@
+import {allowedOrigin} from './app-origin.mjs';
 import {Buffer} from 'node:buffer';
 const routes = new Map([
  ['/api/technical-library',['./api/team.mjs',{technicalLibrary:'1'}]],
@@ -51,7 +52,7 @@ export async function dispatch(req,res,url,env=process.env,load=specifier=>impor
  if(!readiness(env).enabled)return res.status(503).json({error:'Integração em homologação'});
  if(!['GET','HEAD','POST','DELETE','PATCH','PUT'].includes(req.method))return res.status(405).json({error:'Método inválido'});
  const origin=req.headers.origin;
- if(origin&&origin!==env.VISTORIA_PUBLIC_ORIGIN)return res.status(403).json({error:'Origem inválida'});
+ if(origin&&!allowedOrigin(origin,env))return res.status(403).json({error:'Origem inválida'});
  // Only one scheduler is allowed; automatic jobs remain off in standby.
  if(env.VISTORIA_SCHEDULER_ENABLED!=='true'&&(['/api/team-trash-retention','/api/finalized-pdf-index'].includes(url.pathname)||(route.module==='./api/team-events.mjs'&&route.query.push==='1'&&['retry','pendingLaunch','leader'].some(k=>route.query[k]!==undefined))))return res.status(503).json({error:'Agendador desativado neste servidor'});
  try{req.query=route.query;if(!['GET','HEAD'].includes(req.method))req.body=await readBody(req);const handler=(await load(route.module)).default;if(typeof handler!=='function')throw Error('handler unavailable');await handler(req,res);if(!res.writableEnded&&!res.destroyed)res.end();}
