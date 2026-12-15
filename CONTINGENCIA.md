@@ -1,5 +1,7 @@
 # Hospedagem redundante — Vistoria Técnica
 
+Prioridade de produção: Vercel primária, Render secundário; Google Cloud e Koyeb como alternativas adicionais após homologação. O gateway deve selecionar apenas origens cuja prontidão de produção foi validada, sem repetir gravações automaticamente. Retorno à Vercel após recuperação depende de prontidão confirmada.
+
 Branch de teste: infra/render-contingencia. Não alterar a base de produção nem usar os testes para registrar dados reais.
 
 ## Render
