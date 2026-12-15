@@ -53,7 +53,7 @@ export async function dispatch(req,res,url,env=process.env,load=specifier=>impor
  const origin=req.headers.origin;
  if(origin&&origin!==env.VISTORIA_PUBLIC_ORIGIN)return res.status(403).json({error:'Origem inválida'});
  // Only one scheduler is allowed; automatic jobs remain off in standby.
- if(env.VISTORIA_SCHEDULER_ENABLED!=='true'&&(['/api/team-trash-retention','/api/finalized-pdf-index'].includes(url.pathname)||(url.pathname==='/api/team-push'&&['retry','pendingLaunch','leader'].some(k=>route.query[k]!==undefined))))return res.status(503).json({error:'Agendador desativado neste servidor'});
+ if(env.VISTORIA_SCHEDULER_ENABLED!=='true'&&(['/api/team-trash-retention','/api/finalized-pdf-index'].includes(url.pathname)||(route.module==='./api/team-events.mjs'&&route.query.push==='1'&&['retry','pendingLaunch','leader'].some(k=>route.query[k]!==undefined))))return res.status(503).json({error:'Agendador desativado neste servidor'});
  try{req.query=route.query;if(!['GET','HEAD'].includes(req.method))req.body=await readBody(req);const handler=(await load(route.module)).default;if(typeof handler!=='function')throw Error('handler unavailable');await handler(req,res);if(!res.writableEnded&&!res.destroyed)res.end();}
  catch(e){if(!res.headersSent)res.status(e.status||500).json({error:'Requisição não concluída'});else if(!res.writableEnded)res.end();}
 }
