@@ -11,11 +11,11 @@
  // Show only the confirmed active server; never infer availability from the URL.
  const serverBadge=document.createElement('span');
  serverBadge.id='serverStatusBadge';serverBadge.setAttribute('role','status');serverBadge.setAttribute('aria-live','polite');
- serverBadge.style.cssText='display:inline-flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;font-weight:600;line-height:1.2;color:inherit;white-space:nowrap';
+ serverBadge.style.cssText='display:inline-flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;font-weight:600;line-height:1.2;color:inherit;white-space:nowrap;border:0;padding:0';
  const names={vercel:'Vercel',render:'Render',railway:'Railway'};
  const native={'vistoria-instrumentacao.vercel.app':'vercel','vistoria-tecnica-contingencia.onrender.com':'render','vistoria-tecnica-production.up.railway.app':'railway'}[location.hostname];
- const dot=document.createElement('span'),label=document.createElement('span');
- dot.setAttribute('aria-hidden','true');dot.style.cssText='width:7px;height:7px;border-radius:50%;flex:none';
+ const dot=document.createElement('i'),label=document.createElement('b');
+ dot.setAttribute('aria-hidden','true');dot.style.cssText='display:block;width:7px;height:7px;border-radius:50%;flex:none';label.style.cssText='display:inline;font:inherit;color:inherit';
  serverBadge.append(dot,label);
  header.querySelector('.brand h1').after(serverBadge);
  let checkingServer=false,serverCheckGeneration=0,statuses={},activeServer=null,serverChecked=false;
