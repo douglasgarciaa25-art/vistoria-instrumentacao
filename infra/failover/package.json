@@ -1,0 +1,9 @@
+{
+  "name": "vistoria-instrumentacao-failover",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node --check worker.mjs && node --test worker.test.mjs",
+    "test": "node --test worker.test.mjs"
+  }
+}
