@@ -4,6 +4,7 @@ import {createReadStream} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {dispatch,readiness} from './portable-api.mjs';
+import {connectionStatus,checkConnections} from './production-preflight.mjs';
 
 // Isolated migration preview: no operational API or cloud credentials.
 const root=path.dirname(fileURLToPath(import.meta.url));
@@ -24,7 +25,7 @@ const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  try{
   const url=new URL(req.url,'http://localhost');
-  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:'migration-preview',cloud:false,apiConfigured:readiness().configured}));}
+  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:'migration-preview',cloud:false,apiConfigured:readiness().configured,connections:connectionStatus()}));}
   if(url.pathname.startsWith('/api/'))return await dispatch(req,res,url);
   if(!['GET','HEAD'].includes(req.method)){res.statusCode=405;return res.end();}
   if(assets.has(url.pathname)){
@@ -51,4 +52,4 @@ const server=http.createServer(async(req,res)=>{
   const stream=createReadStream(file);stream.on('error',()=>res.destroy());stream.pipe(res);
  }catch(e){if(!res.headersSent)res.statusCode=e?.code==='ENOENT'?404:500;if(!res.writableEnded)res.end('Indisponível');}
 });
-server.listen(Number(process.env.PORT||10000),'0.0.0.0');
+server.listen(Number(process.env.PORT||10000),'0.0.0.0',()=>{checkConnections().catch(()=>console.info('VISTORIA_PREFLIGHT failed'));});
