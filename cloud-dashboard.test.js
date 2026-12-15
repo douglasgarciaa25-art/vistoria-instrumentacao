@@ -79,3 +79,10 @@ test('Login aprovado inicia autorização offline uma vez e preserva renovação
  assert.match(cloud,/fetch\('\/api\/personal-session',\{method:'POST',cache:'no-store',credentials:'same-origin'\}\)/);
  assert.match(cloud,/sessionStorage\.removeItem\(PERSISTENCE_ATTEMPT_KEY\)/);
 });
+
+
+test('Servidores ficam em aba recolhida ao final da Nuvem',()=>{
+ assert.match(layout,/serverDisclosure=document\.createElement\('details'\)/);
+ assert.match(layout,/storage\.append\(cloud,extras,install\);storage\.append\(serverDisclosure\)/);
+ assert.doesNotMatch(layout,/serverDisclosure\.open\s*=\s*true/);
+});
