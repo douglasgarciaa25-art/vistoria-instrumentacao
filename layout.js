@@ -154,7 +154,7 @@
  const serverDisclosure=document.createElement('details');serverDisclosure.className='card cloud-server-disclosure';serverDisclosure.id='cloudServerDisclosure';
  const serverDisclosureSummary=document.createElement('summary');serverDisclosureSummary.innerHTML='<span>Servidores<small>Diagnóstico automático e consumo</small></span><span class="server-compact-state" aria-live="polite">Verificando…</span>';
  serverCloudOverview.classList.remove('card');serverDisclosure.append(serverDisclosureSummary,serverCloudOverview);
- storage.append(cloud,extras,install,serverDisclosure);paintServers();oldLayout.remove();main.prepend(home,editor,report,storage);
+ storage.append(cloud,extras,install);storage.append(serverDisclosure);paintServers();oldLayout.remove();main.prepend(home,editor,report,storage);
  // Secondary report settings are kept accessible without crowding the first step.
  const settings=document.createElement('details');settings.className='advanced';settings.innerHTML='<summary>Revisão, aprovações e marca d’água <span>Opcional</span></summary><div class="fields"></div>';
  for(const id of ['revision','watermark','approver','approvalDate','homologator','homologDate','revisionNote'])settings.lastElementChild.append($(id).closest('label'));meta.append(settings);
