@@ -29,6 +29,14 @@ const server=http.createServer(async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  try{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/acesso'){
+   if(req.method!=='GET'&&req.method!=='HEAD'){res.statusCode=405;return res.end();}
+   const primary='https://vistoria-instrumentacao.vercel.app';
+   let available=false;
+   try{const r=await fetch(primary+'/healthz',{redirect:'error',signal:AbortSignal.timeout(10000),headers:{'Cache-Control':'no-cache'}});if(r.ok){const d=await r.json();available=d.ok===true&&d.mode==='production'&&d.cloud===true;}}catch{}
+   if(available||operational()){res.statusCode=302;res.setHeader('Location',available?primary+'/':'/');res.setHeader('Referrer-Policy','no-referrer');return res.end();}
+   res.statusCode=503;res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end('Hospedagens ainda indisponíveis. Preserve seus registros locais e tente novamente.');
+  }
   if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:operational()?'standby-operational':'migration-preview',cloud:operational(),apiConfigured:readiness().configured,connections:connectionStatus()}));}
   if(['/api/standby-drive-start','/api/standby-drive-callback'].includes(url.pathname))return await standbyOAuth(req,res,url);
   if(url.pathname.startsWith('/api/')){if(!operational()){res.statusCode=503;res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({error:'Aguardando confirmação das conexões compartilhadas'}));}return await dispatch(req,res,url);}
