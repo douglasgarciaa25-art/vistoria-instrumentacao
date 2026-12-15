@@ -32,7 +32,8 @@ export default {async fetch(request,env){
  const entries=origins(env);
  const production=env.PRODUCTION_ENABLED==='true';
  const entryProxy=env.CANONICAL_ENTRY==='true' && u.origin===publicOrigin;
- if(!production && entryProxy && u.pathname==='/acesso' && !u.search && ['GET','HEAD'].includes(request.method)){
+ const cleanEntryQuery=!u.search || (u.searchParams.getAll('utm_source').length===1 && u.searchParams.get('utm_source')==='chatgpt.com' && [...u.searchParams.keys()].every(key=>key==='utm_source'));
+ if(!production && entryProxy && u.pathname==='/acesso' && cleanEntryQuery && ['GET','HEAD'].includes(request.method) && !request.headers.has('Authorization') && (!request.headers.has('Origin') || request.headers.get('Origin')===publicOrigin)){
   return new Response(null,{status:303,headers:{...noStore,Location:'/', 'Set-Cookie':'__Host-vistoria_gateway=1; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000'}});
  }
  const enrolled=entryProxy && (request.headers.get('Cookie')||'').split(';').some(value=>value.trim()==='__Host-vistoria_gateway=1');

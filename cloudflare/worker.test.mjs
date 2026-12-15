@@ -120,3 +120,18 @@ test('Canonical entry keeps this browser on the Worker for later pages and API c
  const foreign=await worker.fetch(new Request('https://unrelated.example/acesso'),settings);
  assert.equal(foreign.headers.get('Set-Cookie'),null);
 });
+
+
+test('Canonical access tolerates the ChatGPT link tracking parameter only',async()=>{
+ const settings={...env,ACCESS_REDIRECTS:'true',CANONICAL_ENTRY:'true'};
+ setup(null,standby);
+ const entry=await worker.fetch(get('/acesso?utm_source=chatgpt.com'),settings);
+ assert.equal(entry.status,303);
+ assert.equal(entry.headers.get('Location'),'/');
+ assert.match(entry.headers.get('Set-Cookie'),/^__Host-vistoria_gateway=1;/);
+ for(const path of ['/acesso?utm_source=chatgpt.com&code=example','/acesso?utm_source=chatgpt.com&utm_source=other','/acesso?code=example']){
+  const response=await worker.fetch(get(path),settings);
+  assert.equal(response.status,503);
+  assert.equal(response.headers.get('Set-Cookie'),null);
+ }
+});
