@@ -16,5 +16,5 @@ export default async function handler(req,res){
   if(!pending)pending=verify().then(ok=>{cached={ok,at:Date.now()};return ok;}).finally(()=>{pending=null;});
   await pending;
  }
- return res.status(cached.ok?200:503).json({ok:cached.ok,mode:'production',cloud:cached.ok});
+ return res.status(cached.ok?200:503).json({ok:cached.ok,mode:'production',cloud:cached.ok,publicOrigin:(process.env.VISTORIA_PUBLIC_ORIGIN||'https://vistoria-instrumentacao.vercel.app'),clientId:process.env.VISTORIA_GOOGLE_CLIENT_ID||null});
 }
