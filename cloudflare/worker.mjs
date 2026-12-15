@@ -5,12 +5,23 @@ function origins(env){
   try{const u=new URL(value);return u.protocol==='https:'&&u.hostname===hosts[provider]&&!u.port&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash?[{provider,origin:u.origin}]:[];}catch{return [];}
  });
 }
-async function ready({provider,origin}){
- try{const r=await fetch(origin+'/healthz',{redirect:'error',signal:AbortSignal.timeout(provider === 'render' ? 60000 : 3500),headers:{'Cache-Control':'no-cache, no-store'}});if(!r.ok)return false;
-  const d=await r.json();if(d.ok!==true||d.cloud!==true)return false;
-  if(provider==='vercel')return d.mode==='production';
-  return d.mode==='standby-operational'&&d.connections?.complete===true&&d.connections.database===true&&d.connections.drive===true&&d.connections.weekly===true;
- }catch{return false;}
+async function probe({provider,origin}){
+ try{
+  const response=await fetch(origin+'/healthz',{
+   redirect:'manual',
+   signal:AbortSignal.timeout(provider==='render'?60000:3500),
+   headers:{Accept:'application/json','Cache-Control':'no-cache, no-store'}
+  });
+  if(!response.ok)return {ready:false,status:response.status};
+  const data=await response.json();
+  const modeReady=provider==='vercel'
+   ? data.mode==='production'
+   : data.mode==='standby-operational' && ['complete','database','drive','weekly'].every(key=>data.connections?.[key]===true);
+  return {ready:data.ok===true && data.cloud===true && modeReady,status:response.status};
+ }catch(error){
+  const reason=['TimeoutError','AbortError','SyntaxError','TypeError'].includes(error.name)?error.name:'fetch-error';
+  return {ready:false,status:reason};
+ }
 }
 const noStore={'Cache-Control':'no-store'};
 export default {async fetch(request,env){
@@ -19,9 +30,9 @@ export default {async fetch(request,env){
  const enabled=env.PRODUCTION_ENABLED==='true';
  const redirectAccess=env.ACCESS_REDIRECTS==='true' && !enabled;
  if(u.pathname==='/healthz'){
-  const results=await Promise.all(entries.map(async entry=>({...entry,ready:await ready(entry)})));
+  const results=await Promise.all(entries.map(async entry=>({...entry,...await probe(entry)})));
   const active=results.find(entry=>entry.ready);
-  return Response.json({ok:!!active,mode:'gateway',enabled,accessMode:enabled?'proxy':redirectAccess?'redirect':'disabled',active:active?.provider??null,available:results.filter(entry=>entry.ready).length,origins:Object.fromEntries(results.map(entry=>[entry.provider,entry.ready]))},{status:active?200:503,headers:noStore});
+  return Response.json({ok:!!active,mode:'gateway',enabled,accessMode:enabled?'proxy':redirectAccess?'redirect':'disabled',active:active?.provider??null,available:results.filter(entry=>entry.ready).length,probeStatus:Object.fromEntries(results.map(entry=>[entry.provider,entry.status])),origins:Object.fromEntries(results.map(entry=>[entry.provider,entry.ready]))},{status:active?200:503,headers:noStore});
  }
  const unavailable=()=>new Response('Vistoria Técnica — serviço temporariamente indisponível. Preserve os dados locais.',{status:503,headers:{...noStore,'Content-Type':'text/plain; charset=utf-8'}});
  const entryPage=['/','/acesso','/index.html','/apontamento.html'].includes(u.pathname);
@@ -29,7 +40,7 @@ export default {async fetch(request,env){
  if(!enabled && !(redirectAccess && safeNavigation))return unavailable();
  let active;
  for(const entry of entries){
-  if(await ready(entry)){active=entry;break;}
+  if((await probe(entry)).ready){active=entry;break;}
  }
  if(!active)return unavailable();
  if(redirectAccess){
