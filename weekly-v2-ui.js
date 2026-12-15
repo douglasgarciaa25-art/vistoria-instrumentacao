@@ -926,7 +926,7 @@
  async function refreshLiveHours(force=false){
   if(manualRefreshBusy||loadingWeek||pollBusy||!visibleWeekly()||navigator.onLine===false)return;
   const pending=(direct.jobs||[]).filter(j=>j.state==='pending'),now=Date.now();
-  if(!force&&now-lastPoll<(pending.length?8000:30000))return;
+  if(!force&&now-lastPoll<(pending.length?8000:60000))return;
   pollBusy=true;lastPoll=now;const w=week(),seq=request;
   const stillVisible=()=>visibleWeekly()&&week()===w&&request===seq;
   try{

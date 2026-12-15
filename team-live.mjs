@@ -31,7 +31,7 @@ export function createTeamLive({token,visible,online,onChange,fetcher=globalThis
    }finally{try{await reader.cancel()}catch{}}
   }catch{/* consulta periódica permanece disponível */}
   finally{
-   if(controller===c){controller=null;ready=false;if(timeout!==null){clearTimer(timeout);timeout=null}failures=established?0:Math.min(failures+1,5);retryAt=now()+(established?1000:Math.min(60000,2000*2**failures));}
+   if(controller===c){controller=null;ready=false;if(timeout!==null){clearTimer(timeout);timeout=null}failures=established?0:Math.min(failures+1,5);retryAt=now()+(established?90000:Math.min(120000,10000*2**failures));}
   }
  }
  return {start,stop,isReady};
