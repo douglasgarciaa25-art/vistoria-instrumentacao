@@ -716,8 +716,8 @@ test('consultas ociosas usam intervalos maiores e apontamentos precedem relatór
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
  const block=src.slice(src.indexOf('  function syncPollDelay('),src.indexOf('  let teamLive='));
  const ctx={fullSyncState:'confirmed'};vm.createContext(ctx);vm.runInContext(block,ctx);
- assert.equal(ctx.syncPollDelay(true,true),60000);assert.equal(ctx.syncPollDelay(true,false),30000);
- assert.equal(ctx.syncPollDelay(false,false),5000);assert.equal(ctx.catalogPollDelay(),60000);
+ assert.equal(ctx.syncPollDelay(true,true),120000);assert.equal(ctx.syncPollDelay(true,false),60000);
+ assert.equal(ctx.syncPollDelay(false,false),10000);assert.equal(ctx.catalogPollDelay(),120000);
  ctx.fullSyncState='pending';assert.equal(ctx.catalogPollDelay(),15000);
  const cycle=src.slice(src.indexOf('  async function synchronizeEverything('),src.indexOf('  async function checkFrontSync('));
  assert.ok(cycle.indexOf("weeklyRequest('POST'")<cycle.indexOf('let team=await syncTeam()'));

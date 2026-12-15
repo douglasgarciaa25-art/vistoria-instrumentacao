@@ -637,8 +637,8 @@
   let teamRunning=false;
   // Um salvamento ocorrido durante a sincronização não pode perder seu envio.
   const TEAM_SYNC_INTERVAL=5000;
-  function syncPollDelay(healthy,streamReady=false){return healthy?(streamReady?60000:30000):5000;}
-  function catalogPollDelay(){return fullSyncState==='confirmed'?60000:15000;}
+  function syncPollDelay(healthy,streamReady=false){return healthy?(streamReady?120000:60000):10000;}
+  function catalogPollDelay(){return fullSyncState==='confirmed'?120000:15000;}
   let teamLive=null,teamLiveLoading=false,lastTeamPoll=0;
   async function connectTeamLive(){
     if(!validToken()||navigator.onLine===false||document.visibilityState!=='visible')return;
@@ -1355,7 +1355,7 @@
    if(!force&&fullSyncRunning)return;
    if(areaSyncRunning){if(!force)return;const token=accessToken;for(let i=0;i<150&&areaSyncRunning;i++)await new Promise(resolve=>setTimeout(resolve,200));if(areaSyncRunning||token!==accessToken||!validToken())return false;return syncSharedAreas(true);}
    // The shared area directory is independent of report sync and professional profiles.
-   if(!force&&Date.now()-lastAreaSync<(areaSyncError?5000:15000))return;
+   if(!force&&Date.now()-lastAreaSync<(areaSyncError?10000:catalogPollDelay()))return;
    areaSyncRunning=true;lastAreaSync=Date.now();areaSyncError='';const token=accessToken;
    try{
     const sent=vistoriaAreaSyncSnapshot();
@@ -3094,8 +3094,8 @@
     addEventListener('online',()=>void refreshNoticeState(true));
     addEventListener('offline',()=>void refreshNoticeState(true));
     navigator.permissions?.query({name:'notifications'}).then(permission=>{permission.addEventListener('change',()=>void refreshNoticeState(true));}).catch(()=>{});
-    setInterval(()=>{if(document.visibilityState==='visible'){void refreshNoticeState();void verifyHeaderNoticeApproval();}},30000);
-    setInterval(()=>{if(document.visibilityState==='visible'&&!$('view-cloud')?.hidden)void $('gdrive-team-health')?.refreshSyncSummary?.();},30000);
+    setInterval(()=>{if(document.visibilityState==='visible'){void refreshNoticeState();void verifyHeaderNoticeApproval();}},120000);
+    setInterval(()=>{if(document.visibilityState==='visible'&&!$('view-cloud')?.hidden)void $('gdrive-team-health')?.refreshSyncSummary?.();},60000);
     void refreshNoticeState(true);
     const noticeActions=document.createElement('div');
     noticeActions.className='cloud-notification-actions';
@@ -3735,7 +3735,7 @@
     function openHoursNotice(id){if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(String(id||'')))return;bell.click();filter='hours';focusedNotice='hours:'+id;if(!subject)startupNotice={id:focusedNotice,filter:'hours'};const existing=events.find(e=>e.event_id===focusedNotice);if(existing&&isSnoozed(existing))restoreEvent(existing);paint();void refresh(true);}
     navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='VISTORIA_AVAILABILITY_NOTIFICATION_OPEN')openAvailabilityNotice(e.data.noticeId);else if(e.data?.type==='VISTORIA_LEADER_NOTIFICATION_OPEN')openLeaderNotice(e.data.noticeId);else if(e.data?.type==='VISTORIA_HOURS_NOTIFICATION_OPEN'&&e.data.jobId)openHoursNotice(e.data.jobId);else if(['VISTORIA_NOTIFICATION_OPEN','VISTORIA_HOURS_NOTIFICATION_OPEN','VISTORIA_RESUME'].includes(e.data?.type))void refresh(true);});
     try{const url=new URL(location.href),id=url.searchParams.get('leaderNotice'),hh=url.searchParams.get('hoursNotice'),av=url.searchParams.get('availabilityNotice');if(id||hh||av){url.searchParams.delete('availabilityNotice');url.searchParams.delete('leaderNotice');url.searchParams.delete('hoursNotice');history.replaceState(history.state,'',url.pathname+url.search+url.hash);if(av)openAvailabilityNotice(av);else if(id)openLeaderNotice(id);else openHoursNotice(hh);}}catch{}
-    setInterval(()=>{if(!document.hidden){void refresh();if(dialog.open){paint();void refreshSmartCurrent();void refreshProfileCurrent();void refreshProfileOps();}}},45000);account();void refresh(true);
+    setInterval(()=>{if(!document.hidden){void refresh();if(dialog.open){paint();void refreshSmartCurrent();void refreshProfileCurrent();void refreshProfileOps();}}},90000);account();void refresh(true);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupNotificationCenter,{once:true});else setupNotificationCenter();
   document.addEventListener('vistoria-dirty',()=>{editorProjection=null;});
