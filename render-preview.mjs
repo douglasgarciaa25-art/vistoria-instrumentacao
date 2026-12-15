@@ -26,6 +26,8 @@ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=u
 const banner='<div style="position:sticky;top:0;z-index:999999;padding:12px;background:#fff3cd;color:#473300;text-align:center;font:600 14px sans-serif">AMBIENTE DE TESTE — NÃO INSIRA DADOS REAIS. Login e sincronização indisponíveis.</div>';
 const server=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');
+ res.setHeader('Strict-Transport-Security','max-age=31536000');
+ res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
  res.setHeader('X-Robots-Tag','noindex, nofollow');
  res.setHeader('Cache-Control','no-store');
  try{
