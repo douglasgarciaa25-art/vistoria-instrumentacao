@@ -149,7 +149,7 @@
   const note=document.createElement('small');note.textContent='Leitura manual, salva neste aparelho e válida por até 24 horas; não altera a conta de hospedagem. Confira o período e o limite exibidos no painel oficial.';form.append(note);panel.append(form);paintQuota();
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')paintQuota();});setInterval(paintQuota,60000);
  }
- storage.append(serverCloudOverview,cloud,extras,install);paintServers();oldLayout.remove();main.prepend(home,editor,report,storage);
+ storage.append(serverCloudOverview);storage.append(cloud,extras,install);paintServers();oldLayout.remove();main.prepend(home,editor,report,storage);
  // Secondary report settings are kept accessible without crowding the first step.
  const settings=document.createElement('details');settings.className='advanced';settings.innerHTML='<summary>Revisão, aprovações e marca d’água <span>Opcional</span></summary><div class="fields"></div>';
  for(const id of ['revision','watermark','approver','approvalDate','homologator','homologDate','revisionNote'])settings.lastElementChild.append($(id).closest('label'));meta.append(settings);

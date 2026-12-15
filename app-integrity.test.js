@@ -826,10 +826,20 @@ test('cabeçalho de apontamento usa HH da planilha sem inventar valores individu
  assert.doesNotThrow(()=>new vm.Script(source));
  const parse=new Function(source.slice(source.indexOf(' function wdHeaderParseHH('),source.indexOf(' function wdHeaderScope('))+';return wdHeaderParseHH;')();
  assert.equal(parse('168:00'),10080);assert.equal(parse('2:30:00'),150);assert.equal(parse('1,5'),90);assert.equal(parse('0:00'),0);assert.equal(parse(''),null);assert.equal(parse('—'),null);assert.equal(parse('1:99'),null);
- assert.match(source,/loadedWeek===w&&sourcePeriod\(direct,unit\)\?\.week===w/);
- assert.match(source,/metrics\[0\]\?\.value/);assert.match(source,/metrics\[3\]\?\.value/);
- assert.match(source,/Planejado individual<\/small><strong>—/);
- assert.match(source,/Saldo individual<\/small><strong>—/);
+ const paint=source.slice(source.indexOf(' function wdPaintHeader('),source.indexOf(" $('wdHeaderDays').addEventListener"));
+ const currentExpr=paint.match(/,current=([^;]+);/)[1];
+ const current=new Function('mode','direct','loadedWeek','w','period','return '+currentExpr);
+ const week='2026-12-07',other='2026-12-14';
+ assert.equal(current('live',{},week,week,{week}),true);
+ assert.equal(current('live',{},week,week,{week:other}),false);
+ assert.equal(current('live',{},other,week,{week}),false);
+ assert.equal(current('live',{},week,week,{week,archive_missing:true}),false);
+ assert.match(paint,/metrics\[0\]\?\.value/);assert.match(paint,/metrics\[3\]\?\.value/);
+ const summary=new Function(source.slice(source.indexOf(' function wdHeaderSummary('),source.indexOf(' function wdPaintHeader('))+';return wdHeaderSummary;')();
+ const entry=(os,day,minutes)=>({os,day,technicians:[{name:'A',minutes},{name:'B',minutes:600}]});
+ const groups=[{planned:true,items:[entry('1','SEGUNDA',120),entry('1','TERÇA',60)]},{planned:false,items:[entry('2','SEGUNDA',30),entry('3','TERÇA',0)]}];
+ assert.deepEqual(summary(groups,'A',''),{planned:180,corrective:30,total:210,orders:2});
+ assert.deepEqual(summary(groups,'A','TERÇA'),{planned:60,corrective:0,total:60,orders:1});
  assert.match(source,/activePanel==='direct'&&wdTab==='activities'/);
  assert.match(source,/\$\('wdDay'\)\.value=b\.dataset\.wdHeaderDay;renderDirectRows\(\)/);
  assert.match(source,/directForm\(x,false\)/);
@@ -1057,4 +1067,17 @@ test('cancelar ou descartar ponto recolhe formulário sem excluir pontos salvos'
  context.weeklyVistoriaReturn={reportId:'A'};vm.runInNewContext(source.slice(start,end)+';retractAfterCancel()',context);assert.equal(chosen,1);
  assert.match(source,/originalCancel\?\.call\(this,event\);\s*retractAfterCancel\(\)/);
  assert.match(source,/reset\(\);render\(\);save\(\);retractAfterCancel\(\)/);
+});
+
+test('healthz usa função existente e recusa métodos de escrita',async()=>{
+ const config=JSON.parse(readFileSync('vercel.json','utf8'));
+ const route=config.routes.find(r=>r.src==='/healthz');
+ assert.equal(route.dest,'/api/team-events.mjs?availability=1');
+ assert.equal(config.builds.filter(b=>b.use==='@vercel/node').length,12);
+ const {default:handler}=await import('./api/team-events.mjs');
+ const response={headers:{},setHeader(k,v){this.headers[k]=v;},status(v){this.code=v;return this;},json(v){this.body=v;return this;}};
+ await handler({method:'POST',query:{availability:'1'}},response);
+ assert.equal(response.code,405);
+ assert.deepEqual(response.body,{ok:false});
+ assert.equal(response.headers['Cache-Control'],'no-store');
 });
