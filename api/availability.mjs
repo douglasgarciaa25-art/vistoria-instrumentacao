@@ -1,3 +1,4 @@
+import {gatewayOrigin,nativeOrigin} from '../app-origin.mjs';
 import {teamDb} from '../team-auth.mjs';
 import {checkCentralDrive,weeklyGoogleCanEdit} from '../team-drive.mjs';
 let cached=null, pending=null;
@@ -16,5 +17,5 @@ export default async function handler(req,res){
   if(!pending)pending=verify().then(ok=>{cached={ok,at:Date.now()};return ok;}).finally(()=>{pending=null;});
   await pending;
  }
- return res.status(cached.ok?200:503).json({ok:cached.ok,mode:'production',cloud:cached.ok,publicOrigin:(process.env.VISTORIA_PUBLIC_ORIGIN||'https://vistoria-instrumentacao.vercel.app'),clientId:process.env.VISTORIA_GOOGLE_CLIENT_ID||null});
+ return res.status(cached.ok?200:503).json({ok:cached.ok,mode:'production',cloud:cached.ok,publicOrigin:gatewayOrigin()||nativeOrigin(),clientId:process.env.VISTORIA_GOOGLE_CLIENT_ID||null});
 }

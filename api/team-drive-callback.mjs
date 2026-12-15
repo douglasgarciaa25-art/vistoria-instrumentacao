@@ -1,3 +1,4 @@
+import {allowedOrigin,nativeOrigin} from '../app-origin.mjs';
 import {createHmac,timingSafeEqual,createCipheriv,createHash,randomBytes} from 'node:crypto';
 import {teamDb,memberFor} from '../team-auth.mjs';
 export default async function handler(req,res){
@@ -13,9 +14,11 @@ export default async function handler(req,res){
  const state=JSON.parse(Buffer.from(payload,'base64url').toString());
  const nonce=String(req.headers.cookie||'').match(/(?:^|;\s*)vistoria_drive_nonce=([^;]+)/)?.[1];
  if(!nonce||nonce!==state.nonce||state.exp<Date.now())throw Error();
+ const origin=state.origin??nativeOrigin();
+ if(!allowedOrigin(origin))throw Error();
  const member=await memberFor({subject:state.sub});
  if(!member||member.status!=='approved'||(!state.personal&&member.role!=='admin'))throw Error();
- const t=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({client_id:client,client_secret:secret,code:String(req.query.code||''),grant_type:'authorization_code',redirect_uri:(process.env.VISTORIA_PUBLIC_ORIGIN||'https://vistoria-instrumentacao.vercel.app')+'/api/team-drive-callback'}),signal:AbortSignal.timeout(10000)});
+ const t=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({client_id:client,client_secret:secret,code:String(req.query.code||''),grant_type:'authorization_code',redirect_uri:origin+'/api/team-drive-callback'}),signal:AbortSignal.timeout(10000)});
  if(!t.ok)throw Error();
  const tokens=await t.json();if(!tokens.refresh_token)throw Error();
  const headers={Authorization:'Bearer '+tokens.access_token};
