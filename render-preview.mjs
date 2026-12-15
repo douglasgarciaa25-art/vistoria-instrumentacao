@@ -56,10 +56,10 @@ const server=http.createServer(async(req,res)=>{
   const info=await stat(file);
   if(!info.isFile()){res.statusCode=404;return res.end();}
   res.setHeader('Content-Type',mime[path.extname(name)]||'application/octet-stream');
-  if(name==='sw.js'){res.setHeader('Service-Worker-Allowed','/');const sw=await readFile(file,'utf8');const version=operational()?'standby-operational-v1':'standby-preview-v1';return res.end(req.method==='HEAD'?undefined:sw.replace(/const CACHE='([^']+)'/,(_,v)=>"const CACHE='"+v+'-'+version+"'"));}
+  if(name==='sw.js'){res.setHeader('Service-Worker-Allowed','/');const sw=await readFile(file,'utf8');const version=operational()?'standby-operational-v2':'standby-preview-v1';return res.end(req.method==='HEAD'?undefined:sw.replace(/const CACHE='([^']+)'/,(_,v)=>"const CACHE='"+v+'-'+version+"'"));}
   if(name.endsWith('.html')){
    const html=await readFile(file,'utf8');
-   const notice=operational()?'<div style="padding:8px;text-align:center;background:#e5f2ff;color:#153e66;font:600 13px sans-serif">Servidor de contingência. Confira o estado da sincronização.</div>':banner;
+   const notice=operational()?'':banner;
    const body=html.replace(/<body\b[^>]*>/i,m=>m+notice);
    res.setHeader('Content-Security-Policy',operational()?"object-src 'none'; base-uri 'self'; frame-ancestors 'none'":"connect-src 'self'; form-action 'none'; frame-ancestors 'none'");
    return res.end(req.method==='HEAD'?undefined:body);
