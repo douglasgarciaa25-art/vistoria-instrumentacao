@@ -1,7 +1,7 @@
 // Contingency gateway: never treats a preview as production or retries writes.
 const allowedHosts=new Set(['vistoria-instrumentacao.vercel.app','vistoria-tecnica-contingencia.onrender.com']);
 function origins(env){
- return [env.RENDER_ORIGIN,env.GCP_ORIGIN,env.VERCEL_ORIGIN,env.KOYEB_ORIGIN].filter(Boolean).flatMap(v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash&&(allowedHosts.has(u.hostname)||u.hostname.endsWith('.run.app')||u.hostname.endsWith('.koyeb.app'))?[u.origin]:[]}catch{return []}});
+ return [env.VERCEL_ORIGIN,env.RENDER_ORIGIN,env.GCP_ORIGIN,env.KOYEB_ORIGIN].filter(Boolean).flatMap(v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash&&(allowedHosts.has(u.hostname)||u.hostname.endsWith('.run.app')||u.hostname.endsWith('.koyeb.app'))?[u.origin]:[]}catch{return []}});
 }
 async function ready(origin){
  try{const r=await fetch(origin+'/healthz',{redirect:'error',signal:AbortSignal.timeout(3500),headers:{'Cache-Control':'no-cache'}});if(!r.ok)return false;const d=await r.json();return d.ok===true&&d.mode==='production'&&d.cloud===true;}catch{return false;}
