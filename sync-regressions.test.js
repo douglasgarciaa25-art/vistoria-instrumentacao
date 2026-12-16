@@ -138,8 +138,8 @@ test('equipe não sobrescreve edição local divergente quando não há baseline
  const src=file('google-drive-sync.js');
  assert.match(src,/if\(row&&!previous\)\{/);
  assert.match(src,/const received=await reportRequest\('GET',item\.report_id\)/);
- assert.match(src,/if\(receivedHash===localHash\)\{/);
- assert.match(src,/baseline\[item\.report_id\]=\{revision:received\.revision,hash:receivedHash\}/);
+ assert.match(src,/receivedHash===localHash\|\|\(!received\.originalDocument&&await canonicalReceiptMatches/);
+ assert.match(src,/baseline\[item\.report_id\]=\{revision:received\.revision,hash:localHash\}/);
  assert.match(src,/if\(!latest\|\|await digest\(latest\.document\)!==localHash\)\{teamDeferred\+\+;continue;\}/);
  assert.match(src,/alterações locais preservadas; base de comparação ausente/);
  assert.match(src,/edição local preservada; revisão-base não confirmada/);
@@ -1098,4 +1098,25 @@ test('fila pendente reservada e substituída por edição local mais recente é 
  const ctx={accessToken:'t',queueMember:{google_subject:'tech'},appUpdatePriority:false,validToken:()=>true,validate:()=>true,digest:async d=>JSON.stringify(d),activeMatchesSaved:async()=>true,crypto:{randomUUID:()=> 'archive'},db:{transaction:()=>({objectStore:name=>({get:()=>name==='reports'?row:null,put:v=>{archive=v;}})})},idbReq:async v=>v,txDone:async()=>{},window:{VistoriaBackground:{list:async()=>[job],holdForOverwrite:async()=>{held=true;return true;},confirmConflict:async()=>false,discardConflict:async j=>{assert.equal(j.state,'conflict');assert.equal(j.generation,job.generation);assert.ok(held&&archive&&revision===8);discarded=true;return true;}}},reportRequest:async(method,id,body)=>{if(method==='GET')return {document:remote,revision};remote=body.document;return {revision:++revision};},canonicalReceiptMatches:async(id,rev,doc)=>rev===revision&&JSON.stringify(doc)===JSON.stringify(remote),localStorage:{getItem:()=>null,setItem(){}},rememberTeamIds(){},rememberTeamSnapshot:async()=>{},syncRecordFailures:new Map(),markTeamRenewed(){}};
  const send=vm.runInNewContext(code+';publishLocalConflict',ctx);
  await send('tech',row,{revision:7});assert.ok(discarded);assert.deepEqual(archive.queuedConflict.document,old);assert.deepEqual(remote,row.document);
+});
+
+test('recuperação de base por recibo canônico exige confirmação e conserva alterações locais reais',()=>{
+ const src=file('google-drive-sync.js');
+ const historical=src.slice(src.indexOf('// Uma cópia local sem baseline'),src.indexOf('if(row&&!previous){'));
+ assert.match(historical,/canonicalReceiptMatches\(item\.report_id,revision,row\.document\)/);
+ const current=src.slice(src.indexOf('if(row&&!previous){'),src.indexOf('// Uma revisão remota e uma edição local'));
+ assert.match(current,/!received\.originalDocument&&await canonicalReceiptMatches/);
+ assert.match(current,/digest\(verifiedLocal\.document\)!==localHash/);
+ assert.doesNotMatch(current,/publishLocalConflict|replaceTeamLocal/);
+});
+test('envio em lote deduplica conflitos, exige confirmação e não recria exclusões',()=>{
+ const src=file('google-drive-sync.js');
+ const block=src.slice(src.indexOf('  async function publishConflictCopies('),src.indexOf('  function paintConflictRecords('));
+ assert.match(block,/new Set\(ids\)/);
+ assert.match(block,/allowed\.has\(id\)/);
+ assert.match(block,/if\(!confirm\(/);
+ assert.match(block,/state\.deleted_at\|\|state\.purged_at/);
+ assert.match(block,/await publishLocalConflict\(account,row,state\);sent\+\+/);
+ assert.match(block,/manualReportPriority=null;teamRunning=false;cloudResetBusy=false/);
+ assert.match(src,/Enviar todas as versões deste celular/);
 });
