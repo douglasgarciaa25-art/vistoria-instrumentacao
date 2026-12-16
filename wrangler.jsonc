@@ -16,5 +16,16 @@
   "assets": {
     "directory": "./dist-public",
     "html_handling": "none"
+  },
+  "previews": {
+    "vars": {
+      "PRODUCTION_ENABLED": "false",
+      "RENDER_ORIGIN": "",
+      "VERCEL_ORIGIN": "",
+      "ACCESS_REDIRECTS": "false",
+      "CANONICAL_ENTRY": "false",
+      "REQUIRE_RELEASE_APPROVAL": "true",
+      "RAILWAY_ORIGIN": ""
+    }
   }
 }
