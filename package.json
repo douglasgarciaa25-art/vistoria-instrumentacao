@@ -15,5 +15,11 @@
     "pdfjs-dist": "5.4.624",
     "web-push": "3.6.7",
     "heic-to": "1.6.7"
+  },
+  "overrides": {
+    "bn.js": "^4.12.3",
+    "cross-spawn": "^7.1.1",
+    "jws": "^4.0.1",
+    "zod": "^4.6.6"
   }
 }
