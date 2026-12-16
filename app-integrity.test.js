@@ -1169,3 +1169,16 @@ test('CF posiciona fotos após BL02 e geração conjunta na última etapa',()=>{
  assert.ok(p.includes('window.VistoriaCFExport=exportSavedCF'));
  assert.doesNotThrow(()=>new vm.Script(s));assert.doesNotThrow(()=>new vm.Script(p));
 });
+
+
+test('CF usa quatro etapas principais e padroniza os resultados dos integradores',()=>{
+ const s=readFileSync('form-wizard.js','utf8');
+ assert.ok(s.includes('1 · Integrador BL01'));assert.ok(s.includes('2 · Integrador BL02'));
+ assert.ok(s.includes("resultTitle.textContent='Resultado · '+integrator"));
+ assert.ok(s.includes('Resultado · BL02'));assert.ok(s.includes('id="cf2Outcome"'));
+ assert.ok(s.includes('#form #routineOutcome,#form #cf2Outcome'));
+ assert.ok(s.includes('3 · Evidências fotográficas'));assert.ok(s.includes('4 · Finalizar e gerar relatórios'));
+ assert.ok(s.includes('cfSecondProgress();cfSecondOutcome();'));
+ assert.doesNotMatch(s,/<h4>4 · Resultado<\/h4>/);
+ assert.doesNotThrow(()=>new vm.Script(s));
+});
