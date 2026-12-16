@@ -19,7 +19,7 @@
  serverBadge.append(dot,label);
  header.querySelector('.brand h1').after(serverBadge);
  let checkingServer=false,serverCheckGeneration=0,statuses={},activeServer=null,serverChecked=false;
- let serverCloudOverview=null,serverLastCheck=null;
+ let serverCloudOverview=null,serverLastCheck=null,lastServerCheckAttempt=0;
  function paintServers(){
   const online=navigator.onLine!==false,confirmed=online&&Object.hasOwn(names,activeServer)&&statuses[activeServer]===true;
   const pending=online&&!serverChecked&&!confirmed;
@@ -44,7 +44,7 @@
  paintServers();
  async function checkServer(){
   if(checkingServer||navigator.onLine===false||document.visibilityState==='hidden')return;
-  checkingServer=true;const generation=++serverCheckGeneration,controller=new AbortController();
+  checkingServer=true;lastServerCheckAttempt=Date.now();const generation=++serverCheckGeneration,controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),native?15000:65000);
   try{
    const response=await fetch('/healthz',{cache:'no-store',credentials:'same-origin',signal:controller.signal});const data=await response.json().catch(()=>null);
@@ -60,7 +60,7 @@
    serverLastCheck=new Date();serverChecked=true;paintServers();
   }catch{if(generation===serverCheckGeneration){statuses={};activeServer=null;serverChecked=true;paintServers();}}finally{clearTimeout(timeout);checkingServer=false;if(generation!==serverCheckGeneration&&navigator.onLine!==false)void checkServer();}
  }
- window.addEventListener('offline',()=>{serverCheckGeneration++;statuses={};activeServer=null;paintServers();});window.addEventListener('online',()=>void checkServer());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void checkServer();});setInterval(()=>void checkServer(),300000);void checkServer();
+ window.addEventListener('offline',()=>{serverCheckGeneration++;statuses={};activeServer=null;paintServers();});window.addEventListener('online',()=>void checkServer());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastServerCheckAttempt>=30000)void checkServer();});setInterval(()=>void checkServer(),300000);void checkServer();
  const nav=document.createElement('nav');nav.className='app-nav';nav.setAttribute('aria-label','Navegação principal');nav.innerHTML=[['home','Início','home'],['editor','Vistoria','edit'],['review','Relatório','report'],['cloud','Nuvem','cloud']].map(([v,t,i])=>'<button type="button" data-view="'+v+'">'+icon(i)+'<span>'+t+'</span></button>').join('');header.after(nav);
  const weeklyLink=document.createElement('button');weeklyLink.type='button';weeklyLink.innerHTML=icon('report')+'<span>Apont.</span>';weeklyLink.setAttribute('aria-label','Abrir apontamento semanal');weeklyLink.dataset.view='weekly';nav.append(weeklyLink);
  const libraryLink=document.createElement('button');libraryLink.type='button';libraryLink.dataset.view='library';libraryLink.setAttribute('aria-label','Abrir biblioteca técnica');libraryLink.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l3-1 5 15-4 1z"/></svg><span>Biblioteca</span>';nav.insertBefore(libraryLink,weeklyLink);
@@ -115,7 +115,16 @@
  cloud.id='googleCloudHost';
  meta.id='identification';home.append(history);editor.append(meta,$('form'));report.append(review);const extras=document.createElement('details');extras.className='card cloud-extras';const extrasTitle=document.createElement('summary');extrasTitle.textContent='Backup';extras.append(extrasTitle,backup);serverCloudOverview=document.createElement('section');serverCloudOverview.className='card';serverCloudOverview.id='serverCloudOverview';
  serverCloudOverview.innerHTML='<h3 style="margin:0 0 6px">Servidores e franquia gratuita</h3><p class="server-summary" style="font-weight:600;margin:6px 0"></p><p class="server-checked muted" style="font-size:12px;margin:6px 0 12px"></p><div style="display:grid;gap:10px"><div data-server="vercel" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Vercel · Principal</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Franquia Hobby: uso não confirmado</p><small>4 horas de CPU ativa e 1 milhão de invocações incluídas, entre outros limites.</small><p style="margin:8px 0 0"><a href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer">Consultar utilização oficial (%)</a></p></div><div data-server="render" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Render · Contingência</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Franquia Free: uso não confirmado</p><small>750 horas de instância por mês, compartilhadas no workspace; há também limites de tráfego e compilação.</small><p style="margin:8px 0 0"><a href="https://dashboard.render.com/" target="_blank" rel="noopener noreferrer">Consultar utilização oficial (%)</a></p></div></div><p class="muted" style="font-size:12px;margin:12px 0 0">A disponibilidade é consultada pelo mesmo diagnóstico do cabeçalho. Ela não confirma a igualdade de todos os registros; acompanhe a sincronização na nuvem abaixo. Percentuais só podem ser exibidos com dados oficiais da franquia.</p>';
- // Billing totals are not exposed by the free-plan APIs. Record only official dashboard readings; never infer zero or 100% from server status.
+ // Use only recent, explicitly recorded official dashboard readings.
+ function hostingQuotaState(record,now){
+  if(!record||!Number.isFinite(record.used)||record.used<0||!Number.isFinite(record.limit)||record.limit<=0||!Number.isFinite(record.at)||record.at>now||now-record.at>=86400000||!Number.isFinite(record.periodEnd)||record.periodEnd<=now)return {percent:null,label:record?'Leitura vencida ou inválida; atualizar':'Não informado',color:'#69707d'};
+  const percent=record.used/record.limit*100;
+  if(!Number.isFinite(percent))return {percent:null,label:'Leitura inválida; atualizar',color:'#69707d'};
+  return {percent,label:percent>=95?'Risco crítico de bloqueio':percent>=85?'Economia intensiva':percent>=70?'Atenção preventiva':'Normal',color:percent>=95?'#a33143':percent>=70?'#9a6500':'#187448'};
+ }
+ // Never infer official quota from availability or per-service telemetry.
+ const quotaAlert=document.createElement('p');quotaAlert.className='muted';quotaAlert.setAttribute('role','status');quotaAlert.hidden=true;
+ const quotaPeaks=new Map();
  const quotaKey='vistoriaHostingQuotaV1',quotaMetrics={vercel:[['cpu','CPU ativa (h)',4],['invocations','Invocações',1000000],['transfer','Transferência rápida (GB)',100],['origin','Fast Origin Transfer (GB)',10]],render:[['hours','Horas de instância',750],['bandwidth','Tráfego de saída (GB)',null]]};
  let quotaRecords={};try{quotaRecords=JSON.parse(localStorage.getItem(quotaKey)||'{}')||{}}catch{}
  for(const [provider,metrics] of Object.entries(quotaMetrics)){
@@ -124,15 +133,20 @@
   const paintQuota=()=>{
    let peak=null,stale=false;
    for(const [key,name,limit] of metrics){
-    const row=list.querySelector('[data-metric="'+key+'"]'),record=quotaRecords[provider+':'+key],current=record&&Number.isFinite(record.used)&&Number.isFinite(record.limit)&&record.limit>0&&Number.isFinite(record.at)&&Date.now()-record.at>=0&&Date.now()-record.at<86400000&&record.periodEnd>Date.now();
-    const percent=current?record.used/record.limit*100:null;
+    const row=list.querySelector('[data-metric="'+key+'"]'),record=quotaRecords[provider+':'+key];
+    const {percent,label,color}=hostingQuotaState(record,Date.now());
     const state=row.querySelector('output'),bar=row.querySelector('progress');
-    state.textContent=percent===null?(record?'Leitura vencida; atualizar':'Não informado'):percent.toLocaleString('pt-BR',{maximumFractionDigits:1})+'% · '+(percent>=90?'Crítico':percent>=70?'Atenção':'Normal');
-    state.style.color=percent===null?'#69707d':percent>=90?'#a33143':percent>=70?'#9a6500':'#187448';
+    state.textContent=percent===null?label:percent.toLocaleString('pt-BR',{maximumFractionDigits:1})+'% · '+label;
+    state.style.color=color;
     bar.hidden=percent===null;bar.value=percent===null?0:Math.min(100,percent);bar.style.accentColor=state.style.color;
     if(percent!==null)peak=peak===null?percent:Math.max(peak,percent);else stale=true;
    }
    intro.textContent=peak===null?'Franquia: sem leitura válida':('Maior consumo informado: '+peak.toLocaleString('pt-BR',{maximumFractionDigits:1})+'%'+(stale?' · leitura parcial':'')+' (manual)');
+   quotaPeaks.set(provider,peak);
+   const warnings=[...quotaPeaks.entries()].filter(([,value])=>value!==null&&value>=70).map(([name,value])=>(name==='vercel'?'Vercel':'Render')+': '+(value>=95?'risco crítico (≥95%)':value>=85?'economia intensiva (≥85%)':'atenção (≥70%)'));
+   const warning=warnings.length?'Franquia informada manualmente — '+warnings.join(' · '):'';
+   if(quotaAlert.textContent!==warning)quotaAlert.textContent=warning;
+   quotaAlert.hidden=!warning;
   };
   for(const [key,name,limit] of metrics){
    const row=document.createElement('div');row.dataset.metric=key;row.style.cssText='margin:10px 0;padding:8px 0;border-top:1px solid #ddd9e5;display:grid;gap:6px';
@@ -149,11 +163,11 @@
    row.append(title,used,max,endLabel,save,result,bar);list.append(row);
   }
   const note=document.createElement('small');note.textContent='Leitura manual, salva neste aparelho e válida por até 24 horas; não altera a conta de hospedagem. Confira o período e o limite exibidos no painel oficial.';form.append(note);panel.append(form);paintQuota();
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')paintQuota();});setInterval(paintQuota,60000);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')paintQuota();});setInterval(()=>{if(document.visibilityState==='visible')paintQuota();},60000);
  }
  const serverDisclosure=document.createElement('details');serverDisclosure.className='card cloud-server-disclosure';serverDisclosure.id='cloudServerDisclosure';
  const serverDisclosureSummary=document.createElement('summary');serverDisclosureSummary.innerHTML='<span>Servidores<small>Diagnóstico automático e consumo</small></span><span class="server-compact-state" aria-live="polite">Verificando…</span>';
- serverCloudOverview.classList.remove('card');serverDisclosure.append(serverDisclosureSummary,serverCloudOverview);
+ serverCloudOverview.classList.remove('card');serverDisclosureSummary.append(quotaAlert);serverDisclosure.append(serverDisclosureSummary,serverCloudOverview);
  storage.append(cloud,extras,install);storage.append(serverDisclosure);paintServers();oldLayout.remove();main.prepend(home,editor,report,storage);
  // Secondary report settings are kept accessible without crowding the first step.
  const settings=document.createElement('details');settings.className='advanced';settings.innerHTML='<summary>Revisão, aprovações e marca d’água <span>Opcional</span></summary><div class="fields"></div>';
