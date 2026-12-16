@@ -368,7 +368,7 @@
  const scaleHistoryButton=document.createElement('button');scaleHistoryButton.type='button';scaleHistoryButton.className='secondary';scaleHistoryButton.textContent='Reaproveitar dados anteriores da TAG';
  const sameConstants=document.createElement('button');sameConstants.type='button';sameConstants.className='secondary';sameConstants.textContent='Sem ajuste: repetir constantes verificadas';
  $('scaleName').closest('label').before(scalePrefill,scaleHistoryButton);$('scaleConstants').append(sameConstants);
- function previousScale(){
+ function previousScale(integrator=$('scaleName').value==='BL02'?'BL02':'BL01'){
   const tag=normalizeTag($('tag').value),profile=profileSelect.value;
   if(!tag||!profile.startsWith('Balança'))return [];
   const rows=[];
@@ -380,7 +380,7 @@
     let list;try{list=typeof p.checklistData==='string'?JSON.parse(p.checklistData):p.checklistData}catch{continue}
     const m=Array.isArray(list)?list.find(x=>x?.profile===profile&&x?.access!=='blocked'&&x?.calibration):null;
     if(!m)continue;
-    if(profile==='Balança CF estática'&&m.calibration.name!==($('scaleName').value==='BL02'?'BL02':'BL01'))continue;
+    if(profile==='Balança CF estática'&&String(m.calibration.name||'').trim().toUpperCase()!==integrator)continue;
     rows.push({m,date:String(doc.meta?.date||''),updated:String(row.updated||'')});
    }
   }
@@ -396,6 +396,10 @@
   put($('scaleModel'),past.find(r=>r.m.calibration.model)?.m.calibration.model);
   const standard=past.find(r=>Number.isFinite(decimal(r.m.reference))&&decimal(r.m.reference)>0&&[...unit.options].some(o=>o.value===r.m.unit));
   if(standard&&!reference.value&&!indicated.value&&!scaleError.value&&!limit.value){unit.value=standard.m.unit;put(reference,standard.m.reference);}
+  if(profileSelect.value==='Balança CF estática'){
+   put(limit,past.find(r=>r.m.unit===unit.value&&Number.isFinite(decimal(r.m.limit))&&decimal(r.m.limit)>=0)?.m.limit);
+   if(!cfSecond.hidden)cfPrefillSecond();
+  }
   scalePrefill.textContent=latest?'Último registro compatível: '+(latest.date||'data não registrada')+'. Zero final: '+(latest.m.calibration.zeroAfter||'não informado')+' · Escala final: '+(latest.m.calibration.spanAfter||'não informada')+'. Dados históricos são apenas referência; confirme em campo.':'Identificação preenchida pela TAG. Não há histórico estruturado compatível para os demais campos.';
  }
  scaleHistoryButton.onclick=()=>{
@@ -527,7 +531,7 @@
  async function loadRoutineCatalog(){
   if(!historyReady||!window.exportEquipmentCatalog){catalogState='idle';refreshEquipmentChoice();return;}
   const request=++catalogRequest;catalogState='loading';refreshEquipmentChoice();
-  try{const result=await window.exportEquipmentCatalog();if(request!==catalogRequest)return;routineCatalog=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));catalogState='ready';applyWeeklyRegisteredTag();refreshEquipmentChoice();}catch{if(request!==catalogRequest)return;catalogState='error';refreshEquipmentChoice();}
+  try{const result=await window.exportEquipmentCatalog();if(request!==catalogRequest)return;routineCatalog=(result||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));catalogState='ready';applyWeeklyRegisteredTag();if(routine&&profileSelect.value==='Balança CF estática'&&editing===null&&!cfPairSaving){const row=routineCatalog.find(r=>normalizeTag(r.tag)===normalizeTag($('tag').value));if(row){if(!$('area').value.trim())$('area').value=row.area||'';if(!$('equipment').value.trim())$('equipment').value=row.equipment||'';}fillScaleFromTag();updateRoutineFields();}refreshEquipmentChoice();}catch{if(request!==catalogRequest)return;catalogState='error';refreshEquipmentChoice();}
  }
  // Presentation only: the four original values, profile labels and persisted checklist remain unchanged.
  function routineVisualStats(values){
@@ -614,7 +618,7 @@
   return '[Calibração: '+role+'] TAG '+(String(tag||'').trim()||'a informar')+' — '+role+(clean?' | '+clean:'');
  }
  window.VistoriaCFPhotoCaption={role:cfCaptionRole,note:cfCaptionNote,make:cfCaption};
- cfSecond.innerHTML='<h3>2 · Integrador BL02</h3><p class="muted">Mesmo TAG e mesma OS do BL01. Checklist, medições e fotos independentes.</p><h4>Identificação</h4><p>Identificação do integrador: <strong>BL02</strong></p><label>Indicador / integrador<input id="cf2Model"></label><label>Atividade<select id="cf2Activity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><h4>Checklist</h4><p class="muted">✓ Conforme · ✕ Não conforme · N/A Não se aplica · — A avaliar</p><p id="cf2ProgressText" role="status" class="muted">0 de 8 itens avaliados</p><progress id="cf2Progress" max="100" value="0" aria-label="Progresso do checklist da balança 2"></progress><div id="cf2Checklist" class="routine-compact-checklist"></div><h4>Aferição</h4><label>Zero antes<input id="cf2InitialZero" inputmode="decimal"></label><label>Zero após<input id="cf2FinalZero" inputmode="decimal"></label><label>Peso padrão<input id="cf2Reference" inputmode="decimal"></label><label>Peso indicado<input id="cf2Indicated" inputmode="decimal"></label><label>Unidade<select id="cf2Unit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — opcional<input id="cf2Error" inputmode="decimal"></label><label>Limite de aceitação ± %<input id="cf2Limit" inputmode="decimal"></label><p id="cf2Result" class="muted"></p><h3 class="routine-result-title">Resultado · BL02</h3><label>Prioridade<select id="cf2Priority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="cf2Status"><option value="Não executado">Não executado</option><option value="Pendente">Pendente</option><option value="Em acompanhamento">Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option value="Corrigido">Corrigido (registro anterior)</option></select></label><label>Observação (opcional)<textarea id="cf2Observation" rows="3" placeholder="Descreva anormalidades ou informações complementares."></textarea></label><p class="muted routine-result-hint">Não se aplica: não impede a conclusão. Não verificado ou não executado: requer acompanhamento.</p><p id="cf2Outcome" role="status" class="muted"></p><div id="cf2Evidence"><h4>Fotos · BL02</h4><p class="muted">Escolha o tipo de evidência. A legenda é preenchida automaticamente com a TAG e o vínculo; acrescente detalhes se necessário.</p><label>Tipo de evidência<select id="cf2PhotoRole"></select></label><label class="filebtn">Galeria / Google Fotos<input id="cf2File" type="file" accept="image/*" multiple hidden></label><label class="filebtn secondary">Tirar foto agora<input id="cf2Camera" type="file" accept="image/*" capture="environment" hidden></label><div id="cf2Photos" class="thumbs"></div></div>';
+ cfSecond.innerHTML='<h3>2 · Integrador BL02</h3><p class="muted">Mesmo TAG e mesma OS do BL01. Checklist, medições e fotos independentes.</p><h4>Identificação</h4><p>Identificação do integrador: <strong>BL02</strong></p><p id="cf2Prefill" class="muted" role="status"></p><label>Indicador / integrador<input id="cf2Model"></label><label>Atividade<select id="cf2Activity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><h4>Checklist</h4><p class="muted">✓ Conforme · ✕ Não conforme · N/A Não se aplica · — A avaliar</p><p id="cf2ProgressText" role="status" class="muted">0 de 8 itens avaliados</p><progress id="cf2Progress" max="100" value="0" aria-label="Progresso do checklist da balança 2"></progress><div id="cf2Checklist" class="routine-compact-checklist"></div><h4>Aferição</h4><label>Zero antes<input id="cf2InitialZero" inputmode="decimal"></label><label>Zero após<input id="cf2FinalZero" inputmode="decimal"></label><label>Peso padrão<input id="cf2Reference" inputmode="decimal"></label><label>Peso indicado<input id="cf2Indicated" inputmode="decimal"></label><label>Unidade<select id="cf2Unit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — opcional<input id="cf2Error" inputmode="decimal"></label><label>Limite de aceitação ± %<input id="cf2Limit" inputmode="decimal"></label><p id="cf2Result" class="muted"></p><h3 class="routine-result-title">Resultado · BL02</h3><label>Prioridade<select id="cf2Priority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="cf2Status"><option value="Não executado">Não executado</option><option value="Pendente">Pendente</option><option value="Em acompanhamento">Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option value="Corrigido">Corrigido (registro anterior)</option></select></label><label>Observação (opcional)<textarea id="cf2Observation" rows="3" placeholder="Descreva anormalidades ou informações complementares."></textarea></label><p class="muted routine-result-hint">Não se aplica: não impede a conclusão. Não verificado ou não executado: requer acompanhamento.</p><p id="cf2Outcome" role="status" class="muted"></p><div id="cf2Evidence"><h4>Fotos · BL02</h4><p class="muted">Escolha o tipo de evidência. A legenda é preenchida automaticamente com a TAG e o vínculo; acrescente detalhes se necessário.</p><label>Tipo de evidência<select id="cf2PhotoRole"></select></label><label class="filebtn">Galeria / Google Fotos<input id="cf2File" type="file" accept="image/*" multiple hidden></label><label class="filebtn secondary">Tirar foto agora<input id="cf2Camera" type="file" accept="image/*" capture="environment" hidden></label><div id="cf2Photos" class="thumbs"></div></div>';
  routinePanel.append(cfSecond);
  const cfEvidence=document.createElement('section');cfEvidence.id='cfEvidence';cfEvidence.hidden=true;
  cfEvidence.innerHTML='<h3>3 · Evidências fotográficas</h3><p class="muted">Anexe ou vincule várias fotos ao integrador correto. As legendas acompanham as evidências no PDF e no slide.</p><div id="cf1Evidence"><h4>Fotos · BL01</h4></div>';
@@ -637,7 +641,20 @@
   for(const [j,v] of cfOptions.entries()){const label=document.createElement('label'),input=document.createElement('input');input.type='radio';input.name='cf2-check-'+i;input.value=v;input.defaultChecked=v==='Não verificado';input.checked=input.defaultChecked;input.setAttribute('aria-label',item+': '+v);label.title=v;label.dataset.routineChoice=v;label.append(input,document.createTextNode(cfSymbols[j]));field.append(label);}
   $('cf2Checklist').append(field);
  }
- let cfPhotos=[],cfPairSaving=false,cfDraftReport=null;
+ let cfPhotos=[],cfPairSaving=false,cfDraftReport=null,cfPrefillKey='',cfAutoValues=new Map();
+ function cfPrefillSecond(){
+  if(editing!==null||cfPairSaving||cfSecond.hidden||profileSelect.value!==cfProfile)return;
+  const tag=normalizeTag($('tag').value);if(!tag)return;
+  const key=String(activeReportId)+'|'+tag;
+  if(cfPrefillKey!==key){for(const [id,v] of cfAutoValues){if($(id).value===v)$(id).value=id==='cf2Unit'?'kg':'';}cfAutoValues.clear();cfPrefillKey=key;}
+  const past=previousScale('BL02');
+  const put=(id,value)=>{const el=$(id);if(!el.value.trim()&&value!==undefined&&value!==null&&String(value).trim()){el.value=String(value);cfAutoValues.set(id,el.value);}};
+  put('cf2Model',past.find(r=>r.m.calibration.model)?.m.calibration.model);
+  const standard=past.find(r=>Number.isFinite(decimal(r.m.reference))&&decimal(r.m.reference)>0&&[...$('cf2Unit').options].some(o=>o.value===r.m.unit));
+  if(standard&&!$('cf2Reference').value&&!$('cf2Indicated').value&&!$('cf2Error').value&&!$('cf2Limit').value){$('cf2Unit').value=standard.m.unit;cfAutoValues.set('cf2Unit',standard.m.unit);put('cf2Reference',standard.m.reference);}
+  put('cf2Limit',past.find(r=>r.m.unit===$('cf2Unit').value&&Number.isFinite(decimal(r.m.limit))&&decimal(r.m.limit)>=0)?.m.limit);
+  $('cf2Prefill').textContent=past.length?'Dados anteriores do BL02 ('+(past[0].date||'sem data')+'). Confirme modelo, padrão e limite em campo.':'Sem histórico compatível do BL02 para esta TAG.';
+ }
  const cfRecord=p=>{try{return JSON.parse(p.checklistData||'[]')[0]?.profile===cfProfile}catch{return false}};
  function cfPaintPhotos(){
   const host=$('cf2Photos');host.replaceChildren();
@@ -665,7 +682,7 @@
   $('scaleName').readOnly=active&&(pair||['BL01','BL02'].includes($('scaleName').value));
   const resultTitle=routinePanel.querySelector('.routine-result-title');
   if(!active){resultTitle.textContent='Resultado da vistoria';return;}
-  if(pair&&!cfPairSaving)$('scaleName').value='BL01';
+  if(pair&&!cfPairSaving){$('scaleName').value='BL01';cfPrefillSecond();}
   const integrator=$('scaleName').value||'CF';
   cfFirst.querySelector('h3').textContent=(pair?'1 · ':'')+'Integrador '+integrator;
   resultTitle.textContent='Resultado · '+integrator;
@@ -1259,7 +1276,7 @@
  const oldBlankReport=blankReport;
  blankReport=function(){const result=oldBlankReport.apply(this,arguments);$('author').value=window.VistoriaGoogleDrive?.currentTechnician?.()||'';$('sector').value=preferredSector();$('company').value='CMOC Brasil — Unidade Nióbio Planta';$('watermark').value='';reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
  const oldReset=reset;
- reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);if(!cfPairSaving){cfPhotos=[];cfPaintPhotos();cfSecondProgress();}pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
+ reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);if(!cfPairSaving){cfPhotos=[];cfPrefillKey='';cfAutoValues.clear();cfPaintPhotos();cfSecondProgress();}pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
  fill=function(){const result=oldFill.apply(this,arguments);reportAreaManual=false;pointOsManual=false;inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
  const fillWithView=fill;
