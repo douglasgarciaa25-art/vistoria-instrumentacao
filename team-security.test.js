@@ -48,3 +48,26 @@ test('API da equipe: autorização, propriedade, lixeira e partes',async()=>{
   deleted=true;expired=true;assert.equal((await invoke('POST',{id:'r1'},{action:'restore',revision:2})).status,410);
  }finally{globalThis.fetch=original;for(const k of ['VISTORIA_GOOGLE_CLIENT_ID','my_super_base_secrety_key133']){if(env[k]===undefined)delete process.env[k];else process.env[k]=env[k];}}
 });
+
+test('Banco da equipe: autenticação legada e opaca sem aceitar substituição de cabeçalhos',async()=>{
+ const {teamDb}=await import('./team-auth.mjs');
+ const original=globalThis.fetch;
+ const old=process.env.my_super_base_secrety_key133;
+ const received=[];
+ globalThis.fetch=async(url,options)=>{
+  assert.match(String(url),/^https:\/\/[^/]+\.supabase\.co\/rest\/v1\//);
+  received.push(new Headers(options.headers));
+  return Response.json([]);
+ };
+ try{
+  for(const [key,expected] of [['eyJtest.payload.signature','Bearer eyJtest.payload.signature'],['sb_secret_test-only',null]]){
+   process.env.my_super_base_secrety_key133=key;
+   assert.deepEqual(await teamDb('vistoria_members?select=status&limit=1',{headers:{Authorization:'Bearer caller',apikey:'caller',Prefer:'return=minimal'}}),[]);
+   const h=received.at(-1);
+   assert.equal(h.get('apikey'),key);
+   assert.equal(h.get('authorization'),expected);
+   assert.equal(h.get('prefer'),'return=minimal');
+   assert.equal(h.get('content-type'),'application/json');
+  }
+ }finally{globalThis.fetch=original;if(old===undefined)delete process.env.my_super_base_secrety_key133;else process.env.my_super_base_secrety_key133=old;}
+});
