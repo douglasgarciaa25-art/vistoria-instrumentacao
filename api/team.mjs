@@ -125,6 +125,19 @@ export default async function handler(req,res){
   if(['invited','revoked'].includes(result))return reply(200,{ok:true});
   return reply(result==='forbidden'?403:result==='invalid'?400:409,{error:({registered:'Usuário já cadastrado. Utilize a lista de usuários para administrar seu acesso.',exists:'E-mail já autorizado previamente.',missing:'Autorização não encontrada ou já utilizada.',forbidden:'Acesso administrativo necessário.'})[result]||'Não foi possível alterar a autorização.'});
  }
+ if(req.method==='POST'&&req.body?.action==='change-invite-email'){
+  const clean=v=>typeof v==='string'?v.trim().toLowerCase():'';
+  const valid=v=>v.length<=254&&/^[a-z0-9._+%-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(v);
+  const email=clean(req.body.email),newEmail=clean(req.body.newEmail);
+  if(!valid(email)||!valid(newEmail)||email===newEmail)return reply(400,{error:'Informe um novo e-mail válido e diferente do atual.'});
+  if(admins.includes(newEmail))return reply(409,{error:'E-mail reservado para administrador.'});
+  const target='email=eq.'+encodeURIComponent(newEmail);
+  const [members,invites]=await Promise.all([teamDb('vistoria_members?'+target+'&select=google_subject&limit=1'),teamDb('vistoria_user_invites?'+target+'&select=email&limit=1')]);
+  if(members.length||invites.length)return reply(409,{error:'Este e-mail já possui cadastro ou autorização. Confira a lista de usuários.'});
+  const updated=await teamDb('vistoria_user_invites?email=eq.'+encodeURIComponent(email)+'&claimed_at=is.null&revoked_at=is.null',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({email:newEmail})});
+  if(updated.length!==1)return reply(409,{error:'Autorização já utilizada, revogada ou alterada. Atualize a lista.'});
+  return reply(200,{ok:true});
+ }
  if(req.method==='POST'&&req.body?.action==='rename-invite'){
  const email=String(req.body.email||'').trim().toLowerCase();
  const name=String(req.body.name||'').normalize('NFC').trim().replace(/\s+/g,' ');
