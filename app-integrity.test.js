@@ -1081,3 +1081,17 @@ test('healthz usa função existente e recusa métodos de escrita',async()=>{
  assert.deepEqual(response.body,{ok:false});
  assert.equal(response.headers['Cache-Control'],'no-store');
 });
+
+
+test('indicador não confunde consulta inconclusiva com servidor offline',()=>{
+ const source=readFileSync('layout.js','utf8');
+ const start=source.indexOf(' function paintServers(){'),end=source.indexOf('\n paintServers();',start);
+ assert.ok(start>=0&&end>start);
+ const context={navigator:{onLine:true},names:{render:'Render',vercel:'Vercel'},native:'render',statuses:{},activeServer:null,serverChecked:true,checkingServer:false,serverCloudOverview:null,label:{},dot:{style:{}},serverBadge:{setAttribute(){}}};
+ const paint=vm.runInNewContext(source.slice(start,end)+'\npaintServers',context);
+ paint();assert.equal(context.label.textContent,'Não confirmado');
+ context.checkingServer=true;paint();assert.equal(context.label.textContent,'Verificando');
+ context.checkingServer=false;context.statuses.render=false;paint();assert.equal(context.label.textContent,'Indisponível');
+ context.statuses.render=true;context.activeServer='render';paint();assert.equal(context.label.textContent,'Render');
+ context.navigator.onLine=false;paint();assert.equal(context.label.textContent,'Sem internet');
+});
