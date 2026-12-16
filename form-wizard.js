@@ -380,7 +380,6 @@
     let list;try{list=typeof p.checklistData==='string'?JSON.parse(p.checklistData):p.checklistData}catch{continue}
     const m=Array.isArray(list)?list.find(x=>x?.profile===profile&&x?.access!=='blocked'&&x?.calibration):null;
     if(!m)continue;
-    if(profile==='Balança CF estática'){const name=$('scaleName').value.trim().toLocaleLowerCase('pt-BR');if(!name||name===tag.toLocaleLowerCase('pt-BR')||String(m.calibration.name||'').trim().toLocaleLowerCase('pt-BR')!==name)continue;}
     rows.push({m,date:String(doc.meta?.date||''),updated:String(row.updated||'')});
    }
   }
@@ -856,12 +855,13 @@
   const context=String(activeReportId||'')+'|'+String(editing??'novo');
   if(context!==pointOsContext){pointOsContext=context;pointOsManual=false;}
   const different=!!specific&&specific!==general;
-  const visible=different;
+  const visible=different||($('routineProfile')?.value==='Balança CF estática'&&$('inspectionType')?.value==='Rotina');
   pointOsLabel.classList.toggle('compact-point-os-hidden',!visible);
   pointOsToggle.hidden=true;
   pointOsToggle.setAttribute('aria-expanded',String(visible));
  }
  pointOsToggle.addEventListener('click',()=>{pointOsManual=true;expanded[0]=true;render();pointOs.focus();});
+ profileSelect.addEventListener('change',refreshPointOs);
  function refreshReportAreaPicker(){
   if(!reportAreaPicker)return;
   const canonical=value=>typeof vistoriaCanonicalAreaName==='function'?vistoriaCanonicalAreaName(value):String(value||'').trim();

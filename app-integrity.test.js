@@ -1099,7 +1099,7 @@ test('indicador não confunde consulta inconclusiva com servidor offline',()=>{
 });
 
 
-test('Balança CF estática tem perfil próprio, checklist estático e PowerPoint conjunto pela mesma TAG',()=>{
+test('Balança CF estática tem perfil próprio, checklist estático e PowerPoint conjunto com TAGs diferentes',()=>{
  const form=readFileSync('form-wizard.js','utf8'),ppt=readFileSync('scale-pptx.js','utf8');
  assert.doesNotThrow(()=>new vm.Script(form));assert.doesNotThrow(()=>new vm.Script(ppt));
  assert.match(form,/"Balança estática","Balança CF estática","Célula de carga"/);
@@ -1108,7 +1108,9 @@ test('Balança CF estática tem perfil próprio, checklist estático e PowerPoin
  assert.match(ppt,/stat:\['Balança estática','Balança CF estática'\]\.includes\(a.profile\)/);
  assert.match(ppt,/scaleSecondWrap'\)\.hidden=!currentCF\(\)/);
  const distinct=new Function(ppt.slice(ppt.indexOf('const scaleNameKey='),ppt.indexOf('function refreshRoles(){'))+';return distinctStaticScale;')();
- assert.equal(distinct({tag:'CF',name:'Balança 1'},{tag:'CF',name:'Balança 2',stat:true}),true);
- assert.equal(distinct({tag:'CF',name:'Balança 1'},{tag:'CF',name:'Balança 1',stat:true}),false);
- assert.equal(distinct({tag:'CF',name:'Balança 1'},{tag:'OUTRA',name:'Balança 2',stat:true}),false);
+ assert.equal(distinct({tag:'CF-01',name:'Balança 1'},{tag:'CF-02',name:'Balança 2',stat:true,cf:true}),true);
+ assert.equal(distinct({tag:'CF-01',name:'Balança 1'},{tag:'cf-01',name:'Balança 2',stat:true,cf:true}),false);
+ assert.equal(distinct({tag:'CF-01',name:'Balança 1'},{tag:'OUTRA',name:'Balança 2',stat:true,cf:false}),false);
+ assert.match(ppt,/Salve e selecione a outra TAG da CF/);
+ assert.match(form,/const visible=different\|\|\(\$\('routineProfile'\)\?\.value==='Balança CF estática'/);
 });
