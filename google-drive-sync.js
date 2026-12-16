@@ -534,9 +534,8 @@
     throw Object.assign(Error('Autorize sua conta Google na aba Nuvem.'),{code:'GOOGLE_LOGIN_REQUIRED'});
   }
   async function tryAutomaticPersistence(){
-    // On standby, do not interrupt a working Google session with a second OAuth redirect.
-    // The explicit “Manter conectado” action remains available after callback authorization.
-    if(location.origin==='https://vistoria-tecnica-contingencia.onrender.com')return false;
+    // Personal offline authorization is available on every approved application origin.
+    // The per-tab guard below prevents repeated OAuth redirects; the server still validates membership and origin.
     try{
       if(sessionStorage.getItem(PERSISTENCE_ATTEMPT_KEY))return false;
       const {member}=await teamRequest('POST',{action:'request'});
