@@ -137,7 +137,7 @@ async function buildPresentation(template,meta,points,kind){
 }
 const scaleFields=document.getElementById('routineScaleFields');if(!scaleFields||!window.VistoriaScaleChecklist)return;
 const section=document.createElement('details');section.className='routine-presentation';section.open=true;
-section.innerHTML='<summary><b>Gerar apresentação gerencial (PowerPoint)</b></summary><p class="muted">Modelo CMOC, 7 slides, português e chinês. Preencha os dados acima e vincule as fotos abaixo. O arquivo é gerado no aparelho.</p><p id="scaleTemplateState" class="muted"></p><button type="button" class="secondary" id="scalePhotoJump">Adicionar fotos da câmera, Google Fotos ou galeria</button><div id="scalePhotoRoles"></div><label id="scaleSecondWrap" hidden>Segunda balança estática já salva nesta vistoria (opcional)<select id="scaleSecond"></select></label><button type="button" id="scalePowerPoint">Gerar PowerPoint (.pptx)</button><p id="scalePowerPointState" role="status" class="muted"></p>';
+section.innerHTML='<summary><b>Gerar apresentação gerencial (PowerPoint)</b></summary><p class="muted">Modelo CMOC, 7 slides, português e chinês. Preencha os dados acima e vincule as fotos abaixo. O arquivo é gerado no aparelho.</p><p id="scaleTemplateState" class="muted"></p><button type="button" class="secondary" id="scalePhotoJump">Adicionar fotos da câmera, Google Fotos ou galeria</button><div id="scalePhotoRoles"></div><label id="scaleSecondWrap" hidden>Segunda balança estática da mesma vistoria (opcional)<select id="scaleSecond"></select><small class="muted">Para equipamento com duas balanças, salve um ponto por balança com a mesma TAG e nomes diferentes (ex.: Concentrado final — Balança 1 e Balança 2). Depois abra a primeira e selecione a segunda para gerar um PowerPoint único.</small></label><button type="button" id="scalePowerPoint">Gerar PowerPoint (.pptx)</button><p id="scalePowerPointState" role="status" class="muted"></p>';
 scaleFields.append(section);
 const currentKind=()=>$('routineProfile').value==='Balança estática'?'static':'integrator';
 const templateCache=new Map();
@@ -156,6 +156,8 @@ async function refreshTemplateState(){
  try{await getTemplate(kind);if(kind===currentKind())state.textContent='Modelo CMOC '+(kind==='static'?'de aferição estática':'de calibração integradora')+' selecionado automaticamente.';}
  catch(e){if(kind===currentKind())state.textContent=e.message;}
 }
+const scaleNameKey=value=>String(value||'').trim().toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');
+function distinctStaticScale(first,second){return second.stat&&(scaleNameKey(first.tag)!==scaleNameKey(second.tag)||!!scaleNameKey(first.name)&&!!scaleNameKey(second.name)&&scaleNameKey(first.name)!==scaleNameKey(second.name));}
 function refreshRoles(){
  const kind=currentKind(),host=$('scalePhotoRoles');host.replaceChildren();
  if(!photos.length){const p=document.createElement('p');p.className='muted';p.textContent='Selecione uma ou mais fotos do Google Fotos / galeria em cada campo ou use as evidências já adicionadas.';host.append(p);}
@@ -209,14 +211,15 @@ function refreshRoles(){
  }
  const select=$('scaleSecond'),old=select.value;select.replaceChildren(new Option('Somente a balança atual',''));
  $('scaleSecondWrap').hidden=kind!=='static';
- if(kind==='static')for(const [i,p] of records.entries()){if(i===editing||p.tag===$('tag').value)continue;try{const info=pointInfo(p,{workOrder:$('workOrder').value});if(info.stat)select.append(new Option(info.name+' — '+info.tag,String(i)));}catch{}}
+ if(kind==='static')for(const [i,p] of records.entries()){if(i===editing)continue;try{const info=pointInfo(p,{workOrder:$('workOrder').value});const first={tag:$('tag').value,name:$('scaleName').value||$('tag').value};if(distinctStaticScale(first,info))select.append(new Option(info.name+' — '+info.tag,String(i)));}catch{}}
  if([...select.options].some(o=>o.value===old))select.value=old;
 }
 $('scalePhotoJump').onclick=()=>$('form').querySelector('.photo')?.scrollIntoView({behavior:'smooth',block:'start'});
 $('routineProfile').addEventListener('change',()=>{refreshRoles();void refreshTemplateState()});
 const originalThumbs=thumbs;thumbs=function(){const v=originalThumbs.apply(this,arguments);refreshRoles();return v};
 const originalFill=fill;fill=function(){const v=originalFill.apply(this,arguments);refreshRoles();void refreshTemplateState();return v};
-const originalReset=reset;reset=function(){const v=originalReset.apply(this,arguments);refreshRoles();void refreshTemplateState();return v};
+const originalReset=reset;reset=function(){const v=originalReset.apply(this,arguments);$('scaleSecond').value='';refreshRoles();void refreshTemplateState();return v};
+$('scaleName').addEventListener('change',refreshRoles);
 $('entries').addEventListener('click',event=>{if(event.target.closest('[data-edit],[data-duplicate-item]'))queueMicrotask(()=>{refreshRoles();void refreshTemplateState();});},true);
 $('routineMode').addEventListener('click',()=>{refreshRoles();void refreshTemplateState()});
 $('routineEquipment').addEventListener('change',()=>{refreshRoles();void refreshTemplateState()});
@@ -225,7 +228,7 @@ $('scalePowerPoint').onclick=async()=>{
  const button=$('scalePowerPoint'),status=$('scalePowerPointState');button.disabled=true;
  try{
   const current=window.VistoriaScaleChecklist.current(),p=pointInfo(current.point,current.meta),kind=p.stat?'static':'integrator',points=[p];
-  if(p.stat&&$('scaleSecond').value!==''){const other=records[Number($('scaleSecond').value)];if(!other||other.tag===p.tag||Number($('scaleSecond').value)===current.editing)throw Error('Selecione outra balança válida.');const q=pointInfo(other,current.meta);if(!q.stat)throw Error('A segunda balança deve ser estática.');points.push(q);}
+  if(p.stat&&$('scaleSecond').value!==''){const other=records[Number($('scaleSecond').value)];if(!other||Number($('scaleSecond').value)===current.editing)throw Error('Selecione outro ponto de balança válido.');const q=pointInfo(other,current.meta);if(!distinctStaticScale(p,q))throw Error('Use nomes diferentes para identificar as duas balanças da mesma TAG.');points.push(q);}
   const template=await getTemplate(kind);if(!template)throw Error('Modelo CMOC indisponível. Atualize o aplicativo.');
   status.textContent='Preparando apresentação...';
   const result=await buildPresentation(template,current.meta,points,kind),filename=('Calibracao-'+points.map(x=>x.name).join('-')+'-'+current.meta.date).replace(/[^a-zA-Z0-9À-ÿ._-]/g,'_').slice(0,150)+'.pptx';
