@@ -1599,7 +1599,9 @@
             for(const revision of revisions){
               if(accessToken!==runToken||!validToken()||queueMember?.google_subject!==member.google_subject)break;
               let packet;try{packet=await reportRequest('GET',item.report_id,null,false,false,revision);}catch(e){if(e?.status===404)continue;throw e;}
-              if(packet.revision!==revision||!packet.document||!await confirmedTeamBase(packet.document,localHash))continue;
+              if(packet.revision!==revision||!packet.document)continue;
+              // Ordem de chaves ou serialização de fotos pode variar sem alterar o conteúdo.
+              if(!await confirmedTeamBase(packet.document,localHash)&&!await canonicalReceiptMatches(item.report_id,revision,row.document).catch(()=>false))continue;
               const latestLocal=await idbReq(db.transaction('reports').objectStore('reports').get(item.report_id));
               if(!latestLocal||await digest(latestLocal.document)!==localHash||!await activeMatchesSaved(item.report_id,localHash)||accessToken!==runToken||!validToken()||queueMember?.google_subject!==member.google_subject)break;
               previous={revision,hash:localHash};
@@ -1617,9 +1619,12 @@
           const latest=await idbReq(db.transaction('reports').objectStore('reports').get(item.report_id));
           if(!latest||await digest(latest.document)!==localHash){teamDeferred++;continue;}
           const receivedHash=await digest(received.originalDocument||received.document);
-          if(receivedHash===localHash){
-            baseline[item.report_id]={revision:received.revision,hash:receivedHash};
-            localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,item.report_id,received.revision,received.originalDocument||received.document);markTeamRenewed(item.report_id,received.revision);
+          if(receivedHash===localHash||(!received.originalDocument&&await canonicalReceiptMatches(item.report_id,received.revision,row.document).catch(()=>false))){
+            if(accessToken!==runToken||!validToken()||queueMember?.google_subject!==member.google_subject||!await activeMatchesSaved(item.report_id,localHash)){teamDeferred++;continue;}
+            const verifiedLocal=await idbReq(db.transaction('reports').objectStore('reports').get(item.report_id));
+            if(!verifiedLocal||await digest(verifiedLocal.document)!==localHash||accessToken!==runToken||queueMember?.google_subject!==member.google_subject||!validToken()){teamDeferred++;continue;}
+            baseline[item.report_id]={revision:received.revision,hash:localHash};
+            localStorage.setItem(key,JSON.stringify(baseline));await rememberTeamSnapshot(member.google_subject,item.report_id,received.revision,verifiedLocal.document);markTeamRenewed(item.report_id,received.revision);teamRecovered++;
             continue;
           }
           // Sem base, não inferir quais campos são alterações locais.
@@ -2255,6 +2260,37 @@
     lastFrontCheck=null;void synchronizeEverything(false);
    }
   }
+  // Prioridade local explícita em lote. A mesma rotina de envio individual
+  // arquiva os dois originais, usa a revisão atual e exige recibo por vistoria.
+  async function publishConflictCopies(ids){
+   const token=accessToken,account=queueMember?.google_subject;
+   const allowed=new Set(frontTeamOutcome?.token===token?(frontTeamOutcome.team?.conflictRecords||[]).map(c=>c.id):[]);
+   ids=[...new Set(ids)].filter(id=>allowed.has(id));
+   const sessionOK=()=>account&&validToken()&&accessToken===token&&queueMember?.google_subject===account&&!appUpdatePriority;
+   if(!ids.length||!sessionOK()||navigator.onLine===false||cloudResetBusy||teamRunning||fullSyncRunning||frontCheckRunning||running||busy||historyBusy||!historyReady||manualReportPriority){notify('Feche a edição e atualize o diagnóstico com internet.');return;}
+   if(ids.includes(activeReportId)){notify('Feche a vistoria em edição antes do envio em lote.');return;}
+   if(!confirm('Enviar '+ids.length+' vistoria(s) deste aparelho como versão principal da equipe? A versão atual de cada vistoria na nuvem será preservada no histórico. Registros excluídos ou alterados durante o envio não serão sobrescritos.'))return;
+   cloudResetBusy=true;teamRunning=true;manualReportPriority='conflict-batch';paintFrontDiagnostics();
+   let sent=0;const failed=[];
+   try{
+    if(typeof persistQueue!=='undefined')await persistQueue;
+    const approved=(await teamRequest()).member;
+    if(!sessionOK()||approved?.google_subject!==account||approved.status!=='approved')throw Error('Conta alterada ou sem autorização.');
+    for(const id of ids){
+     if(!sessionOK()||navigator.onLine===false)break;
+     try{
+      if(activeReportId===id||historyBusy||busy)throw Error('Vistoria em edição.');
+      const row=await idbReq(db.transaction('reports').objectStore('reports').get(id));
+      if(!row||!validate(row))throw Error('Cópia local inválida ou indisponível.');
+      const state=await teamState(id);
+      if(!sessionOK()||state?.report_id!==id||!Number.isSafeInteger(state.revision)||state.revision<1||state.deleted_at||state.purged_at)throw Error('Versão ativa na nuvem não confirmada.');
+      await publishLocalConflict(account,row,state);sent++;
+     }catch(e){syncRecordFailures.set(id,e?.message||'Envio não confirmado');failed.push(id+': '+(e?.message||'Envio não confirmado'));}
+    }
+   }catch(e){failed.push(e?.message||'Envio interrompido');}
+   finally{manualReportPriority=null;teamRunning=false;cloudResetBusy=false;paintFrontDiagnostics();}
+   if(sessionOK()){notify(sent+' de '+ids.length+' vistorias confirmadas na nuvem.'+(failed.length?' '+failed.length+' pendência(s): '+failed[0]:' Originais preservados.'));lastFrontCheck=null;void synchronizeEverything(false);}
+  }
   function paintConflictRecords(host,team){
    if(!host)return;
    const records=Array.isArray(team?.conflictRecords)?team.conflictRecords:[];
@@ -2268,6 +2304,7 @@
    if(team?.recovered)summary.textContent+=' Recuperações automáticas nesta conferência: '+team.recovered+'.';host.append(summary);
    const retry=document.createElement('button');retry.type='button';retry.className='secondary';retry.textContent='Tentar resolver e conferir';retry.disabled=working||!validToken()||navigator.onLine===false||historyBusy||busy;retry.onclick=()=>{if(!validToken()||navigator.onLine===false||fullSyncRunning||teamRunning||frontCheckRunning)return;lastFrontCheck=null;void synchronizeEverything(false);};host.append(retry);
    if(records.length){
+    const publishAll=document.createElement('button');publishAll.type='button';publishAll.className='primary';publishAll.textContent='Enviar todas as versões deste celular';publishAll.disabled=working||cloudResetBusy||!validToken()||navigator.onLine===false||historyBusy||busy;publishAll.onclick=()=>void publishConflictCopies(records.map(c=>c.id));host.append(publishAll);
     const restoreAll=document.createElement('button');restoreAll.type='button';restoreAll.className='secondary';restoreAll.textContent='Substituir todas as cópias locais em conflito pela nuvem';restoreAll.disabled=working||cloudResetBusy||!validToken()||navigator.onLine===false||historyBusy||busy;restoreAll.onclick=()=>void restoreConflictCopies(records.map(c=>c.id));host.append(restoreAll);
     const hint=document.createElement('p');hint.className='muted';hint.textContent='Somente neste aparelho. A versão local original ficará no histórico de conflitos; nenhum registro da equipe será excluído.';host.append(hint);
    }
