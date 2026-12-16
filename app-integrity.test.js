@@ -1142,3 +1142,15 @@ test('CF reúne fotos por balança, navegação e exportação consolidada diret
  for(const id of ['cfGo1','cfGo2','cfNext','cfPhotoAnchor'])assert.ok(s.includes(id),id);
  for(const id of ['cfExportPdf','cfExportPpt','savedCFPair','showCaptions'])assert.ok(p.includes(id),id);
 });
+
+
+test('CF herda a OS diretamente do cabeçalho sem segundo campo editável',()=>{
+ const s=readFileSync('form-wizard.js','utf8');
+ const fields={workOrder:{value:' 10505291 '},pointWorkOrder:{value:'999'},cfFirstOs:{textContent:''}};
+ const ctx={$:id=>fields[id],editing:null};
+ vm.runInNewContext(s.slice(s.indexOf(' function cfHeaderOs(){'),s.indexOf(" $('workOrder').addEventListener('input',cfRefreshSharedOs);"))+';cfRefreshSharedOs();',ctx);
+ assert.equal(fields.cfFirstOs.textContent,'10505291');
+ fields.workOrder.value='10505300';ctx.cfRefreshSharedOs();assert.equal(fields.cfFirstOs.textContent,'10505300');
+ fields.workOrder.value='';ctx.cfRefreshSharedOs();assert.equal(fields.cfFirstOs.textContent,'Informe acima');
+ assert.match(s,/os=cfHeaderOs\(\),firstOs=os/);assert.doesNotMatch(s,/<input id="cfFirstOs"/);
+});

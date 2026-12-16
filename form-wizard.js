@@ -598,7 +598,7 @@
  // pelo mesmo fluxo de submissão e identidade dos demais pontos.
  const cfProfile='Balança CF estática';
  const cfFirst=document.createElement('section');cfFirst.id='cfFirstPanel';cfFirst.hidden=true;
- cfFirst.innerHTML='<h3>Integrador BL01</h3><p class="muted">TAG geral: <strong id="cfFirstTag">Selecione acima</strong></p><label>OS única do CF<input id="cfFirstOs" inputmode="numeric" placeholder="OS compartilhada por BL01 e BL02"></label><p id="cfPairHint" class="muted"></p>';
+ cfFirst.innerHTML='<h3>Integrador BL01</h3><p class="muted">TAG geral: <strong id="cfFirstTag">Selecione acima</strong></p><p class="muted">OS única do CF: <strong id="cfFirstOs" role="status">Informe acima</strong></p><p id="cfPairHint" class="muted"></p>';
  $('routineAccess').closest('label').before(cfFirst);
  const cfSecond=document.createElement('section');cfSecond.id='cfSecondPanel';cfSecond.hidden=true;
  const cfOptions=['Conforme','Não conforme','Não se aplica','Não verificado'];
@@ -659,11 +659,16 @@
   cfFirst.querySelector('h3').textContent='Integrador '+($('scaleName').value||'CF');
   $('cfFirstTag').textContent=$('tag').value.trim()||'Selecione acima';
   cfSecondProgress();
-  if(document.activeElement!==$('cfFirstOs'))$('cfFirstOs').value=$('pointWorkOrder').value||$('workOrder').value;
-  $('cfPairHint').textContent=cfSecond.hidden?(saved.length+' ponto(s) CF já registrado(s) nesta vistoria. Cada integrador tem seu próprio checklist.'):'Preencha identificação, checklist, aferição e fotos. Depois avance para BL02.';
+  cfRefreshSharedOs();
+  $('cfPairHint').textContent=cfSecond.hidden?(saved.length+' ponto(s) CF já registrado(s) nesta vistoria. Cada integrador tem seu próprio checklist.'):'A OS é aproveitada do cabeçalho. Preencha checklist, aferição e fotos; depois avance para BL02.';
  }
- $('cfFirstOs').addEventListener('input',()=>{$('pointWorkOrder').value=$('cfFirstOs').value;save();});
- $('cfFirstOs').addEventListener('change',()=>{$('pointWorkOrder').value=$('cfFirstOs').value;save();});
+ function cfHeaderOs(){return $('workOrder').value.trim();}
+ function cfRefreshSharedOs(){
+  const savedPointOs=editing!==null?$('pointWorkOrder').value.trim():'';
+  $('cfFirstOs').textContent=savedPointOs||cfHeaderOs()||'Informe acima';
+ }
+ $('workOrder').addEventListener('input',cfRefreshSharedOs);
+ $('workOrder').addEventListener('change',cfRefreshSharedOs);
  $('tag').addEventListener('change',()=>{for(const p of cfPhotos){const role=cfCaptionRole(p.caption);if(role)p.caption=cfCaption(role,cfSecondPhotoTag(),cfCaptionNote(p.caption));}cfPaintPhotos();});
  function cfSecondAssessment(){return scaleAssessment($('cf2Reference').value,$('cf2Indicated').value,$('cf2Error').value,$('cf2Limit').value);}
  function cfSecondProgress(){const stats=routineVisualStats(routineProfiles[cfProfile].map((label,i)=>({label,value:cfSecond.querySelector('input[name="cf2-check-'+i+'"]:checked')?.value||'Não verificado'})));$('cf2Progress').value=stats.percent;$('cf2ProgressText').textContent=stats.answered+' de '+stats.total+' itens avaliados · '+stats.percent+'%';}
@@ -677,9 +682,9 @@
   catch(e){notify(e.message);}finally{busy--;$('submit').disabled=busy>0;$('cfPairSave').disabled=false;}
  };
  function cfSnapshot(){
-  const tag=$('tag').value.trim(),os=$('cfFirstOs').value.trim()||$('workOrder').value.trim(),firstOs=os;
+  const tag=$('tag').value.trim(),os=cfHeaderOs(),firstOs=os;
   if(!tag)throw Error('Informe o TAG geral do CF.');
-  if(!os)throw Error('Informe a OS única do CF.');
+  if(!os)throw Error('Informe o número da OS no cabeçalho da vistoria.');
   const a=cfSecondAssessment();if(!a.valid||['cf2InitialZero','cf2FinalZero'].some(id=>$(id).value.trim()&&!Number.isFinite(decimal($(id).value))))throw Error('Confira os dados de aferição da balança 2.');
   const calibration={name:'BL02',model:$('cf2Model').value.trim(),activity:$('cf2Activity').value,initialZero:$('cf2InitialZero').value.trim(),finalZero:$('cf2FinalZero').value.trim(),zeroBefore:'',zeroAfter:'',spanBefore:'',spanAfter:''};
   const meta={type:'Rotina',profile:cfProfile,access:'available',priorityChoice:$('cf2Priority').value,statusChoice:$('cf2Status').value,observation:$('cf2Observation').value,reference:$('cf2Reference').value,indicated:$('cf2Indicated').value,unit:$('cf2Unit').value,errorPercent:$('cf2Error').value,limit:$('cf2Limit').value,calibration};
