@@ -1097,3 +1097,18 @@ test('indicador não confunde consulta inconclusiva com servidor offline',()=>{
  context.statuses.render=true;context.activeServer='render';paint();assert.equal(context.label.textContent,'Render');
  context.navigator.onLine=false;paint();assert.equal(context.label.textContent,'Sem internet');
 });
+
+
+test('Balança CF estática tem perfil próprio, checklist estático e PowerPoint conjunto pela mesma TAG',()=>{
+ const form=readFileSync('form-wizard.js','utf8'),ppt=readFileSync('scale-pptx.js','utf8');
+ assert.doesNotThrow(()=>new vm.Script(form));assert.doesNotThrow(()=>new vm.Script(ppt));
+ assert.match(form,/"Balança estática","Balança CF estática","Célula de carga"/);
+ assert.match(form,/"Balança CF estática":\[/);
+ assert.match(form,/isStaticProfile=profile=>\['Balança estática','Balança CF estática'\]/);
+ assert.match(ppt,/stat:\['Balança estática','Balança CF estática'\]\.includes\(a.profile\)/);
+ assert.match(ppt,/scaleSecondWrap'\)\.hidden=!currentCF\(\)/);
+ const distinct=new Function(ppt.slice(ppt.indexOf('const scaleNameKey='),ppt.indexOf('function refreshRoles(){'))+';return distinctStaticScale;')();
+ assert.equal(distinct({tag:'CF',name:'Balança 1'},{tag:'CF',name:'Balança 2',stat:true}),true);
+ assert.equal(distinct({tag:'CF',name:'Balança 1'},{tag:'CF',name:'Balança 1',stat:true}),false);
+ assert.equal(distinct({tag:'CF',name:'Balança 1'},{tag:'OUTRA',name:'Balança 2',stat:true}),false);
+});
