@@ -196,9 +196,9 @@ test('Approved pair rejects an outdated Vercel until its exact release is valida
  const v='a'.repeat(40),r='b'.repeat(40);
  const settings={...env,PRODUCTION_ENABLED:'true',APPROVED_RELEASES:JSON.stringify({vercel:v,render:r})};
  setup({...primary,revision:'c'.repeat(40)},{...standby,revision:r});
- assert.equal(await (await worker.fetch(get('/'),settings)).text(),env.RENDER_ORIGIN);
+ assert.equal(await (await worker.fetch(get('/'),settings)).text(),new URL(env.RENDER_ORIGIN).hostname);
  setup({...primary,revision:v},{...standby,revision:r});
- assert.equal(await (await worker.fetch(get('/'),settings)).text(),env.VERCEL_ORIGIN);
+ assert.equal(await (await worker.fetch(get('/'),settings)).text(),new URL(env.VERCEL_ORIGIN).hostname);
 });
 test('Approved pair prevents failover to an old or unidentified Render',async()=>{
  const v='a'.repeat(40),r='b'.repeat(40),settings={...env,PRODUCTION_ENABLED:'true',APPROVED_RELEASES:JSON.stringify({vercel:v,render:r})};
@@ -208,7 +208,7 @@ test('Approved pair prevents failover to an old or unidentified Render',async()=
   assert.equal(calls.filter(([,method])=>method==='POST').length,0);
  }
  setup(null,{...standby,revision:r});
- assert.equal(await (await worker.fetch(get('/'),settings)).text(),env.RENDER_ORIGIN);
+ assert.equal(await (await worker.fetch(get('/'),settings)).text(),new URL(env.RENDER_ORIGIN).hostname);
 });
 test('Configured release approval fails closed for invalid pins and unknown origins',async()=>{
  for(const raw of ['','not-json','{}',JSON.stringify({render:'bad'}),JSON.stringify({unknown:'a'.repeat(40)})]){
