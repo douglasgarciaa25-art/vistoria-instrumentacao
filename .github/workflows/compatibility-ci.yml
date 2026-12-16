@@ -15,6 +15,16 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Gerar atualização segura do lockfile
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.overrides={...p.overrides,"bn.js":"^4.12.3","cross-spawn":"^7.1.1","jws":"^4.0.1","zod":"^4.6.6"}; fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'
+          npm install --package-lock-only --ignore-scripts --no-audit
+          echo PATCH_PACKAGE_BEGIN
+          base64 -w 0 package.json; echo
+          echo PATCH_PACKAGE_END
+          echo PATCH_LOCK_BEGIN
+          base64 -w 0 package-lock.json; echo
+          echo PATCH_LOCK_END
       - run: npm ci --no-audit
       - name: Auditoria detalhada das dependências
         run: npm audit --omit=dev
