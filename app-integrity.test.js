@@ -1132,3 +1132,10 @@ test('CF gera legendas por TAG e vínculo preservando complementos',()=>{
  const x=c.make('Zero indicado','CF-02','Após ajuste');assert.equal(x,'[Calibração: Zero indicado] TAG CF-02 — Zero indicado | Após ajuste');assert.equal(c.role(x),'Zero indicado');assert.equal(c.note(x),'Após ajuste');assert.equal(c.note('[Calibração: Peso indicado]'),'');assert.equal(c.note(c.make('Peso indicado','CF-01')),'');assert.equal(c.note('observação antiga'),'observação antiga');
  assert.ok(s.includes('cf2Camera'));assert.ok(p.includes('dataset.cfCaptionRole=role'));assert.doesNotThrow(()=>new vm.Script(s));assert.doesNotThrow(()=>new vm.Script(p));
 });
+
+
+test('CF reúne fotos por balança, navegação e exportação consolidada direta',()=>{
+ const s=readFileSync('form-wizard.js','utf8'),p=readFileSync('scale-pptx.js','utf8');assert.doesNotThrow(()=>new vm.Script(s));assert.doesNotThrow(()=>new vm.Script(p));
+ for(const id of ['cfGo1','cfGo2','cfNext','cfKnownTags','cfPhotoAnchor'])assert.ok(s.includes(id),id);
+ for(const id of ['cfExportPdf','cfExportPpt','savedCFPair','showCaptions'])assert.ok(p.includes(id),id);
+});

@@ -107,7 +107,7 @@ function validateTemplate(parts,kind){
  for(const [name,bytes] of parts)if(name.endsWith('.rels')&&/TargetMode\s*=\s*["']External["']/i.test(dec.decode(bytes)))throw Error('Modelo contém vínculos externos.');
  return slides;
 }
-async function renderPhoto(linked,ratio){
+async function renderPhoto(linked,ratio,showCaptions=false){
  const selected=(linked||[]).filter(photo=>photo?.src&&/^data:image\/jpeg;base64,/.test(photo.src));
  const canvas=document.createElement('canvas');canvas.width=selected.length>1?1600:1000;canvas.height=Math.round(canvas.width/ratio);
  const ctx=canvas.getContext('2d');ctx.fillStyle='#f0eef4';ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -116,10 +116,13 @@ async function renderPhoto(linked,ratio){
   const cw=canvas.width/cols,ch=canvas.height/rows;
   for(const [i,photo] of selected.entries()){
    const im=new Image();im.src=photo.src;await im.decode();
-   const f=Math.min((cw-gap)/im.naturalWidth,(ch-gap)/im.naturalHeight),w=im.naturalWidth*f,h=im.naturalHeight*f;
+   const caption=showCaptions?String(photo.caption||'').replace(/^\[Calibração: [^\]]+\]\s*/,'').trim():'';
+   const capHeight=caption?Math.min(ch*.22,90):0;
+   const f=Math.min((cw-gap)/im.naturalWidth,Math.max(1,ch-gap-capHeight)/im.naturalHeight),w=im.naturalWidth*f,h=im.naturalHeight*f;
    const inRow=Math.min(cols,selected.length-Math.floor(i/cols)*cols);
-   const x=(canvas.width-inRow*cw)/2+(i%cols)*cw+(cw-w)/2,y=Math.floor(i/cols)*ch+(ch-h)/2;
+   const x=(canvas.width-inRow*cw)/2+(i%cols)*cw+(cw-w)/2,y=Math.floor(i/cols)*ch+(ch-capHeight-h)/2;
    ctx.drawImage(im,x,y,w,h);
+   if(caption){const cellX=(canvas.width-inRow*cw)/2+(i%cols)*cw;ctx.fillStyle='#514461';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold '+Math.max(12,Math.min(24,Math.floor(capHeight*.42)))+'px Arial';const label=caption.length>140?caption.slice(0,137)+'…':caption;ctx.fillText(label,cellX+cw/2,Math.floor(i/cols)*ch+ch-capHeight/2,cw-12);}
   }
  }else{ctx.fillStyle='#665d76';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 30px Arial';ctx.fillText('Sem foto vinculada',canvas.width/2,canvas.height/2);}
  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.91));if(!blob)throw Error('Não foi possível preparar as fotos.');return new Uint8Array(await blob.arrayBuffer());
@@ -132,7 +135,7 @@ async function buildPresentation(template,meta,points,kind){
   if(kind==='integrator'&&points[0].activity==='verification')xml=xml.replace(/BALANÇA ATENDIDA/g,'BALANÇA VERIFICADA').replace(/Abrangência da calibração/g,'Abrangência da verificação').replace(/Registros fotográficos da calibração/g,'Registros fotográficos da verificação').replace(/ERRO DE CALIBRAÇÃO/g,'ERRO DE AFERIÇÃO');
   parts.set(name,enc.encode(xml));
  }
- for(const [file,role,ratio,index=0] of slots[kind])parts.set('ppt/media/'+file,await renderPhoto(points[index]?.photos.filter(p=>isRole(p,role)),ratio));
+ for(const [file,role,ratio,index=0] of slots[kind])parts.set('ppt/media/'+file,await renderPhoto(points[index]?.photos.filter(p=>isRole(p,role)),ratio,Boolean(points[index]?.cf)));
  return zip(parts);
 }
 const scaleFields=document.getElementById('routineScaleFields');if(!scaleFields||!window.VistoriaScaleChecklist)return;
@@ -238,5 +241,20 @@ $('scalePowerPoint').onclick=async()=>{
   status.textContent='PowerPoint gerado com os dados do checklist. Confira as evidências antes de enviar.';save();
  }catch(e){status.textContent=e.message;notify(e.message)}finally{button.disabled=false;}
 };
-refreshRoles();void refreshTemplateState();document.addEventListener('vistoria-history-refreshed',()=>{void refreshTemplateState();});
+
+const cfExports=document.createElement('section');cfExports.id='cfExports';cfExports.className='card';cfExports.hidden=true;
+cfExports.innerHTML='<h3>Relatórios · Concentrado final</h3><p id="cfExportTags" class="muted"></p><div class="actions"><button type="button" id="cfExportPdf">PDF das duas balanças</button><button type="button" id="cfExportPpt">PowerPoint das duas balanças</button></div><p id="cfExportState" class="muted" role="status"></p>';
+$('entries').before(cfExports);
+function savedCFPair(){const items=records.map((p,i)=>({p,i})).filter(({p})=>{try{return JSON.parse(p.checklistData||'[]')[0]?.profile==='Balança CF estática'}catch{return false}});return items.length===2&&scaleNameKey(items[0].p.tag)&&scaleNameKey(items[1].p.tag)&&scaleNameKey(items[0].p.tag)!==scaleNameKey(items[1].p.tag)?items:[];}
+function paintCFExports(){const pair=savedCFPair();cfExports.hidden=pair.length!==2;if(pair.length===2)$('cfExportTags').textContent=pair.map(({p})=>p.tag+' · OS '+(p.pointWorkOrder||$('workOrder').value||'não informada')).join(' | ');}
+async function exportSavedCF(asPpt){
+ const pair=savedCFPair();if(pair.length!==2)return notify('Salve as duas TAGs da CF na mesma vistoria.');
+ if(window.VistoriaExplicitEdit?.active?.())return notify('Salve ou descarte a edição atual antes de exportar.');
+ const snapshot=structuredClone(data()),button=$(asPpt?'cfExportPpt':'cfExportPdf'),status=$('cfExportState');button.disabled=true;status.textContent='Preparando arquivo…';
+ try{if(asPpt){const points=pair.map(({i})=>pointInfo(snapshot.records[i],snapshot.meta));const result=await buildPresentation(await getTemplate('static'),snapshot.meta,points,'static');const url=URL.createObjectURL(result),a=document.createElement('a');a.href=url;a.download=('CF-'+points.map(x=>x.tag).join('-')+'-'+snapshot.meta.date).replace(/[^a-zA-Z0-9À-ÿ._-]/g,'_')+'.pptx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}else{snapshot.records=pair.map(({i})=>snapshot.records[i]);snapshot.exportPointNumbers=pair.map(({i})=>i+1);delete snapshot.pending;snapshot.meta.sourcePdf='';snapshot.meta.sourcePdfName='';await exportReportDocuments([snapshot]);}status.textContent='Confira o arquivo gerado.';}catch(e){status.textContent=e.message;notify(e.message);}finally{button.disabled=false;}
+}
+$('cfExportPdf').onclick=()=>void exportSavedCF(false);$('cfExportPpt').onclick=()=>void exportSavedCF(true);
+const cfPriorRender=render;render=function(){const v=cfPriorRender.apply(this,arguments);paintCFExports();return v;};paintCFExports();
+
+refreshRoles();void refreshTemplateState();document.addEventListener('vistoria-history-refreshed',()=>{void refreshTemplateState();paintCFExports();});
 })();

@@ -598,7 +598,7 @@
  const cfProfile='Balança CF estática';
  const cfFirst=document.createElement('section');cfFirst.id='cfFirstPanel';cfFirst.hidden=true;
  cfFirst.innerHTML='<h3>Balança CF 1</h3><p class="muted">TAG da primeira balança: <strong id="cfFirstTag">Selecione acima</strong></p><label>OS da balança 1<input id="cfFirstOs" inputmode="numeric" placeholder="Informe a OS da primeira TAG"></label><p id="cfPairHint" class="muted"></p>';
- $('routineChecklist').before(cfFirst);
+ $('routineAccess').closest('label').before(cfFirst);
  const cfSecond=document.createElement('section');cfSecond.id='cfSecondPanel';cfSecond.hidden=true;
  const cfOptions=['Conforme','Não conforme','Não se aplica','Não verificado'];
  const cfSymbols=['✓','✕','N/A','—'];
@@ -615,6 +615,15 @@
  window.VistoriaCFPhotoCaption={role:cfCaptionRole,note:cfCaptionNote,make:cfCaption};
  cfSecond.innerHTML='<h3>Balança CF 2</h3><p class="muted">Segunda TAG, OS, checklist, medições e evidências independentes.</p><h4>1 · Identificação</h4><label>TAG da balança 2<input id="cf2Tag" autocomplete="off" placeholder="Informe a segunda TAG"></label><label>OS da balança 2<input id="cf2Os" inputmode="numeric"></label><label>Nome da balança<input id="cf2Name" placeholder="Balança 2"></label><label>Indicador / integrador<input id="cf2Model"></label><label>Atividade<select id="cf2Activity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><h4>2 · Checklist</h4><p class="muted">✓ Conforme · ✕ Não conforme · N/A Não se aplica · — A avaliar</p><p id="cf2ProgressText" role="status" class="muted">0 de 8 itens avaliados</p><progress id="cf2Progress" max="100" value="0" aria-label="Progresso do checklist da balança 2"></progress><div id="cf2Checklist" class="routine-compact-checklist"></div><h4>3 · Aferição</h4><label>Zero antes<input id="cf2InitialZero" inputmode="decimal"></label><label>Zero após<input id="cf2FinalZero" inputmode="decimal"></label><label>Peso padrão<input id="cf2Reference" inputmode="decimal"></label><label>Peso indicado<input id="cf2Indicated" inputmode="decimal"></label><label>Unidade<select id="cf2Unit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — opcional<input id="cf2Error" inputmode="decimal"></label><label>Limite de aceitação ± %<input id="cf2Limit" inputmode="decimal"></label><p id="cf2Result" class="muted"></p><h4>4 · Resultado</h4><label>Prioridade<select id="cf2Priority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="cf2Status"><option>Não executado</option><option>Pendente</option><option>Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option>Corrigido</option></select></label><label>Observação<textarea id="cf2Observation" rows="2"></textarea></label><h4>5 · Fotos da balança 2</h4><p class="muted">Escolha o tipo de evidência. A legenda é preenchida automaticamente com a TAG e o vínculo; acrescente detalhes se necessário.</p><label>Tipo de evidência<select id="cf2PhotoRole"></select></label><label class="filebtn">Galeria / Google Fotos<input id="cf2File" type="file" accept="image/*" multiple hidden></label><label class="filebtn secondary">Tirar foto agora<input id="cf2Camera" type="file" accept="image/*" capture="environment" hidden></label><div id="cf2Photos" class="thumbs"></div><p class="muted">Confira os dados e salve as duas balanças na mesma vistoria. As horas devem ser lançadas nas respectivas OS.</p><button id="cfPairSave" type="button">Salvar as duas balanças CF</button>';
  routinePanel.append(cfSecond);
+ const cfNav=document.createElement('div');cfNav.id='cfNav';cfNav.hidden=true;
+ cfNav.innerHTML='<strong>Concentrado final · duas balanças</strong><div class="cf-nav-grid"><button type="button" class="secondary" id="cfGo1">1 · Balança 1</button><button type="button" class="secondary" id="cfGo2">2 · Balança 2</button></div>';
+ cfFirst.before(cfNav);
+ const cfPhotoAnchor=document.createComment('posição original das fotos');photo.before(cfPhotoAnchor);
+ const cfNext=document.createElement('button');cfNext.id='cfNext';cfNext.type='button';cfNext.className='secondary';cfNext.textContent='Continuar para balança 2';cfNext.hidden=true;cfSecond.before(cfNext);
+ const cfJump=target=>target.scrollIntoView({block:'start',behavior:'smooth'});
+ $('cfGo1').onclick=()=>cfJump(cfFirst);$('cfGo2').onclick=cfNext.onclick=()=>cfJump(cfSecond);
+ const cfKnownTags=document.createElement('datalist');cfKnownTags.id='cfKnownTags';cfSecond.append(cfKnownTags);$('cf2Tag').setAttribute('list',cfKnownTags.id);
+
  for(const role of cfRoles)$('cf2PhotoRole').append(new Option(role,role));
  for(const [i,item] of routineProfiles[cfProfile].entries()){
   const field=document.createElement('fieldset');field.className='routine-check';const legend=document.createElement('legend');legend.textContent=item;field.append(legend);
@@ -639,13 +648,16 @@
   const active=routine&&profileSelect.value===cfProfile;
   const saved=records.filter(cfRecord);
   cfFirst.hidden=!active;cfSecond.hidden=!active||editing!==null||saved.length>0;
+  const pair=!cfSecond.hidden;cfNav.hidden=!pair;cfNext.hidden=!pair;form.dataset.cfPair=String(pair);
+  if(pair){if(photo.parentElement!==routinePanel)cfNext.before(photo);photo.dataset.cfPhoto='first';const tags=routineCatalog.filter(row=>normalizeTag(row.tag)!==normalizeTag($('tag').value)).map(row=>row.tag);const signature=JSON.stringify(tags);if(cfKnownTags.dataset.signature!==signature){cfKnownTags.replaceChildren(...tags.map(tag=>new Option(tag,tag)));cfKnownTags.dataset.signature=signature;}}
+  else{if(photo.parentElement===routinePanel)cfPhotoAnchor.after(photo);delete photo.dataset.cfPhoto;}
   if(cfDraftReport!==activeReportId){cfDraftReport=activeReportId;cfPhotos=[];cfPaintPhotos();}
   if(!active)return;
   cfFirst.querySelector('h3').textContent=cfSecond.hidden?'Balança CF — ponto atual':'Balança CF 1';
   $('cfFirstTag').textContent=$('tag').value.trim()||'Selecione acima';
   cfSecondProgress();
-  $('cfFirstOs').value=$('pointWorkOrder').value||$('workOrder').value;
-  $('cfPairHint').textContent=cfSecond.hidden?(saved.length+' ponto(s) CF já registrado(s) nesta vistoria. Cada TAG tem seu próprio checklist e OS.'):'Preencha os campos da primeira balança abaixo. O segundo formulário está ao final.';
+  if(document.activeElement!==$('cfFirstOs'))$('cfFirstOs').value=$('pointWorkOrder').value||$('workOrder').value;
+  $('cfPairHint').textContent=cfSecond.hidden?(saved.length+' ponto(s) CF já registrado(s) nesta vistoria. Cada TAG tem seu próprio checklist e OS.'):'Preencha identificação, checklist, aferição e fotos. Depois avance para a balança 2.';
  }
  $('cfFirstOs').addEventListener('input',()=>{$('pointWorkOrder').value=$('cfFirstOs').value;save();});
  $('cfFirstOs').addEventListener('change',()=>{$('pointWorkOrder').value=$('cfFirstOs').value;save();});
@@ -688,7 +700,7 @@
    else notify('Balança 1 salva. Confira e salve o formulário da balança 2.');
   }finally{cfPairSaving=false;}
  };
- style.textContent+='\n#form #cfFirstPanel,#form #cfSecondPanel{display:grid;gap:10px;padding:12px;border:1px solid #d9cce8;border-radius:12px;background:#faf7ff}#form #cfFirstPanel h3,#form #cfSecondPanel h3{margin:0;color:#351463}#form #cfSecondPanel h4{margin:6px 0;color:#351463}#form #cfSecondPanel .filebtn{width:100%;text-align:center}#form #cfSecondPanel .thumbs img{max-width:100%;object-fit:contain}';
+ style.textContent+='\n#form #cfFirstPanel,#form #cfSecondPanel{display:grid;gap:10px;padding:12px;border:1px solid #d9cce8;border-radius:12px;background:#faf7ff}#form #cfFirstPanel h3,#form #cfSecondPanel h3{margin:0;color:#351463}#form #cfSecondPanel h4{margin:6px 0;color:#351463}#form #cfSecondPanel .filebtn{width:100%;text-align:center}#form #cfSecondPanel .thumbs img{max-width:100%;object-fit:contain}#form #cfNav{padding:12px;background:#edf5ff;border:1px solid #94b5de;border-radius:12px;display:grid;gap:8px}#form .cf-nav-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#form .cf-nav-grid button{min-height:48px;white-space:normal;margin:0}#form [data-cf-photo=first]>strong:after{content:" · Balança 1"}#form[data-cf-pair=true] #scaleSecondWrap,#form[data-cf-pair=true] #scalePowerPoint,#form[data-cf-pair=true] #scalePowerPointState,#form[data-cf-pair=true] #submit{display:none!important}#form #cfPairSave,#form #cfNext{min-height:50px}#form #cfFirstPanel,#form #cfSecondPanel{scroll-margin-top:80px}';
 
  function showRoutineUI(){
   cfPaint();
