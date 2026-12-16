@@ -107,13 +107,22 @@ function validateTemplate(parts,kind){
  for(const [name,bytes] of parts)if(name.endsWith('.rels')&&/TargetMode\s*=\s*["']External["']/i.test(dec.decode(bytes)))throw Error('Modelo contém vínculos externos.');
  return slides;
 }
-async function renderPhoto(photo,ratio){
- const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=Math.round(1000/ratio);
+async function renderPhoto(linked,ratio){
+ const selected=(linked||[]).filter(photo=>photo?.src&&/^data:image\/jpeg;base64,/.test(photo.src));
+ const canvas=document.createElement('canvas');canvas.width=selected.length>1?1600:1000;canvas.height=Math.round(canvas.width/ratio);
  const ctx=canvas.getContext('2d');ctx.fillStyle='#f0eef4';ctx.fillRect(0,0,canvas.width,canvas.height);
- if(photo?.src&&/^data:image\/jpeg;base64,/.test(photo.src)){
-  const im=new Image();im.src=photo.src;await im.decode();const f=Math.min(canvas.width/im.naturalWidth,canvas.height/im.naturalHeight),w=im.naturalWidth*f,h=im.naturalHeight*f;ctx.drawImage(im,(canvas.width-w)/2,(canvas.height-h)/2,w,h);
+ if(selected.length){
+  const cols=Math.min(selected.length,Math.max(1,Math.ceil(Math.sqrt(selected.length*ratio)))),rows=Math.ceil(selected.length/cols),gap=selected.length>1?12:0;
+  const cw=canvas.width/cols,ch=canvas.height/rows;
+  for(const [i,photo] of selected.entries()){
+   const im=new Image();im.src=photo.src;await im.decode();
+   const f=Math.min((cw-gap)/im.naturalWidth,(ch-gap)/im.naturalHeight),w=im.naturalWidth*f,h=im.naturalHeight*f;
+   const inRow=Math.min(cols,selected.length-Math.floor(i/cols)*cols);
+   const x=(canvas.width-inRow*cw)/2+(i%cols)*cw+(cw-w)/2,y=Math.floor(i/cols)*ch+(ch-h)/2;
+   ctx.drawImage(im,x,y,w,h);
+  }
  }else{ctx.fillStyle='#665d76';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 30px Arial';ctx.fillText('Sem foto vinculada',canvas.width/2,canvas.height/2);}
- const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.91));if(!blob)throw Error('Não foi possível preparar uma foto.');return new Uint8Array(await blob.arrayBuffer());
+ const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.91));if(!blob)throw Error('Não foi possível preparar as fotos.');return new Uint8Array(await blob.arrayBuffer());
 }
 async function buildPresentation(template,meta,points,kind){
  const parts=await unzip(await template.arrayBuffer()),slides=validateTemplate(parts,kind),map=kind==='static'?staticMap(meta,points):integrator(meta,points[0]);
@@ -123,7 +132,7 @@ async function buildPresentation(template,meta,points,kind){
   if(kind==='integrator'&&points[0].activity==='verification')xml=xml.replace(/BALANÇA ATENDIDA/g,'BALANÇA VERIFICADA').replace(/Abrangência da calibração/g,'Abrangência da verificação').replace(/Registros fotográficos da calibração/g,'Registros fotográficos da verificação').replace(/ERRO DE CALIBRAÇÃO/g,'ERRO DE AFERIÇÃO');
   parts.set(name,enc.encode(xml));
  }
- for(const [file,role,ratio,index=0] of slots[kind])parts.set('ppt/media/'+file,await renderPhoto(points[index]?.photos.find(p=>isRole(p,role)),ratio));
+ for(const [file,role,ratio,index=0] of slots[kind])parts.set('ppt/media/'+file,await renderPhoto(points[index]?.photos.filter(p=>isRole(p,role)),ratio));
  return zip(parts);
 }
 const scaleFields=document.getElementById('routineScaleFields');if(!scaleFields||!window.VistoriaScaleChecklist)return;
@@ -149,15 +158,23 @@ async function refreshTemplateState(){
 }
 function refreshRoles(){
  const kind=currentKind(),host=$('scalePhotoRoles');host.replaceChildren();
- if(!photos.length){const p=document.createElement('p');p.className='muted';p.textContent='Selecione uma foto do Google Fotos / galeria em cada campo ou use as evidências já adicionadas.';host.append(p);}
+ if(!photos.length){const p=document.createElement('p');p.className='muted';p.textContent='Selecione uma ou mais fotos do Google Fotos / galeria em cada campo ou use as evidências já adicionadas.';host.append(p);}
  for(const role of [...new Set(slots[kind].map(s=>s[1]))]){
-  const label=document.createElement('label'),select=document.createElement('select');label.textContent=role+' — foto';select.append(new Option('Sem foto vinculada',''));
-  for(const [i,p] of photos.entries())select.append(new Option('Foto '+(i+1)+(p.caption?' — '+p.caption.slice(0,80):''),String(i)));
-  const found=photos.findIndex(p=>isRole(p,role));select.value=found<0?'':String(found);
-  select.onchange=()=>{const choice=select.value;for(const p of photos)if(isRole(p,role))p.caption=p.caption.slice(marker(role).length).trim();if(choice!==''&&photos[Number(choice)]){const p=photos[Number(choice)];p.caption=marker(role)+' '+String(p.caption||'').replace(/^\[Calibração: [^\]]+\]\s*/,'');}thumbs();save();};
+  const linked=photos.map((p,i)=>({p,i})).filter(({p})=>isRole(p,role));
+  const label=document.createElement('label'),select=document.createElement('select');label.textContent=role+' — '+linked.length+' '+(linked.length===1?'foto vinculada':'fotos vinculadas');select.append(new Option('Adicionar foto existente…',''));
+  for(const [i,p] of photos.entries())if(!isRole(p,role))select.append(new Option('Foto '+(i+1)+(p.caption?' — '+p.caption.slice(0,80):''),String(i)));
+  select.disabled=select.options.length===1;
+  select.onchange=()=>{if(busy)return;const choice=select.value;if(choice!==''&&photos[Number(choice)]){const p=photos[Number(choice)];p.caption=marker(role)+' '+String(p.caption||'').replace(/^\[Calibração: [^\]]+\]\s*/,'');thumbs();save();}};
   label.append(select);host.append(label);
-  const picker=document.createElement('input');picker.type='file';picker.accept='image/*';picker.hidden=true;
-  const pick=document.createElement('button');pick.type='button';pick.className='secondary';pick.textContent='Vincular do Google Fotos / galeria';pick.setAttribute('aria-label','Vincular do Google Fotos ou galeria: '+role);
+  for(const {p,i} of linked){
+   const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:8px;margin:4px 0';
+   const name=document.createElement('span');name.textContent='Foto '+(i+1);name.style.flex='1';
+   const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Desvincular';remove.setAttribute('aria-label','Desvincular foto '+(i+1)+' de '+role);
+   remove.onclick=()=>{if(busy||!photos.includes(p)||!isRole(p,role))return;p.caption=p.caption.slice(marker(role).length).trim();thumbs();save();};
+   row.append(name,remove);host.append(row);
+  }
+  const picker=document.createElement('input');picker.type='file';picker.accept='image/*';picker.multiple=true;picker.hidden=true;
+  const pick=document.createElement('button');pick.type='button';pick.className='secondary';pick.textContent='Vincular fotos do Google Fotos / galeria';pick.setAttribute('aria-label','Vincular uma ou mais fotos do Google Fotos ou galeria: '+role);
   pick.style.cssText='width:100%;margin:6px 0 14px;min-height:44px';
   let context;
   const samePoint=()=>context&&context.photos===photos&&context.report===activeReportId&&context.editing===editing&&context.tag===$('tag').value&&context.kind===currentKind();
@@ -168,18 +185,24 @@ function refreshRoles(){
    picker.value='';picker.click();
   };
   picker.onchange=async()=>{
-   const file=picker.files?.[0];picker.value='';if(!file)return;
-   if(!samePoint())return notify('O ponto mudou. Selecione a foto novamente.');
-   if(busy)return notify('Aguarde a importação da foto anterior e tente novamente.');
+   const files=Array.from(picker.files||[]);picker.value='';if(!files.length)return;
+   if(!samePoint())return notify('O ponto mudou. Selecione as fotos novamente.');
+   if(busy)return notify('Aguarde a importação anterior e tente novamente.');
+   const remaining=8-photos.length;
+   if(files.length>remaining)return notify('Limite de 8 fotos por registro. Você pode adicionar '+remaining+' agora.');
    busy++;$('submit').disabled=true;pick.disabled=true;
    try{
-    const photo=await compress(file);
-    if(!samePoint())throw Error('O ponto mudou. Selecione a foto novamente.');
-    if(photos.length>=8)throw Error('Limite de 8 fotos por registro.');
-    for(const p of photos)if(isRole(p,role))p.caption=p.caption.slice(marker(role).length).trim();
-    photo.caption=marker(role);photos.push(photo);thumbs();save();
-    notify('Foto vinculada: '+role+'.');
-   }catch(e){notify(e.message||'Não foi possível importar a foto.');}
+    const imported=[];
+    for(const file of files){
+     const photo=await compress(file);
+     if(!samePoint())throw Error('O ponto mudou. Selecione as fotos novamente.');
+     photo.caption=marker(role);imported.push(photo);
+    }
+    if(!samePoint())throw Error('O ponto mudou. Selecione as fotos novamente.');
+    if(photos.length+imported.length>8)throw Error('Limite de 8 fotos por registro.');
+    photos.push(...imported);thumbs();save();
+    notify(imported.length+' '+(imported.length===1?'foto vinculada':'fotos vinculadas')+': '+role+'.');
+   }catch(e){notify(e.message||'Não foi possível importar as fotos.');}
    finally{busy--;$('submit').disabled=busy>0;pick.disabled=false;}
   };
   host.append(pick,picker);
