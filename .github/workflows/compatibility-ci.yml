@@ -18,7 +18,6 @@ jobs:
       - run: npm ci --no-audit
       - name: Auditoria detalhada das dependências
         run: npm audit --omit=dev
-        continue-on-error: true
       - run: npm test
       - name: Testes de contingência
         run: |
