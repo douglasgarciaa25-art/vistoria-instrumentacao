@@ -1122,7 +1122,7 @@ test('Balança CF estática tem perfil próprio, checklist estático e PowerPoin
 test('CF oferece dois formulários no mesmo editor e salva pelo fluxo original',()=>{
  const s=readFileSync('form-wizard.js','utf8');assert.doesNotThrow(()=>new vm.Script(s));
  for(const id of ['cf2Checklist','cf2Reference','cf2Indicated','cf2Photos','cfPairSave'])assert.ok(s.includes(id));
- assert.match(s,/OS única do CF/);assert.match(s,/name:'BL02'/);assert.match(s,/\$\('scaleName'\)\.value='BL01'/);assert.doesNotMatch(s,/cf2Tag|cf2Os/);
+ assert.match(s,/cfHeaderOs/);assert.match(s,/name:'BL02'/);assert.match(s,/\$\('scaleName'\)\.value='BL01'/);assert.doesNotMatch(s,/cf2Tag|cf2Os/);
  assert.match(s,/form\.requestSubmit\(\);\s*if\(activeReportId!==id\|\|records\.length!==count\+1\)return/);
  assert.match(s,/records\.length===count\+2/);
 });
@@ -1154,4 +1154,18 @@ test('CF herda a OS do cabeçalho sem campo ou exibição duplicada',()=>{
  fields.workOrder.value='';assert.equal(ctx.cfHeaderOs(),'');
  assert.match(s,/os=cfHeaderOs\(\),firstOs=os/);
  assert.doesNotMatch(s,/cfFirstOs|cfRefreshSharedOs|cf2Os/);
+});
+
+
+test('CF posiciona fotos após BL02 e geração conjunta na última etapa',()=>{
+ const s=readFileSync('form-wizard.js','utf8'),p=readFileSync('scale-pptx.js','utf8');
+ assert.ok(s.indexOf('routinePanel.append(cfSecond)')<s.indexOf('routinePanel.append(cfEvidence)'));
+ assert.ok(s.indexOf('routinePanel.append(cfEvidence)')<s.indexOf('routinePanel.append(cfFinal)'));
+ assert.ok(s.includes("cfEvidence.append($('cf2Evidence'))"));
+ assert.ok(s.includes("$('cf1Evidence').append(photo)"));
+ assert.ok(s.includes('if(saveCFPair())void window.VistoriaCFExport(true)'));
+ assert.ok(s.includes('if(saveCFPair())void window.VistoriaCFExport(false)'));
+ assert.ok(p.includes("pair?$('cf1Evidence'):scaleFields"));
+ assert.ok(p.includes('window.VistoriaCFExport=exportSavedCF'));
+ assert.doesNotThrow(()=>new vm.Script(s));assert.doesNotThrow(()=>new vm.Script(p));
 });
