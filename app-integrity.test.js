@@ -1182,3 +1182,14 @@ test('CF usa quatro etapas principais e padroniza os resultados dos integradores
  assert.doesNotMatch(s,/<h4>4 · Resultado<\/h4>/);
  assert.doesNotThrow(()=>new vm.Script(s));
 });
+
+
+test('CF preenche histórico separado por integrador sem copiar medições atuais',()=>{
+ const s=readFileSync('form-wizard.js','utf8');
+ assert.ok(s.includes("previousScale('BL02')"));
+ assert.ok(s.includes("String(m.calibration.name||'').trim().toUpperCase()!==integrator"));
+ const a=s.slice(s.indexOf(' function cfPrefillSecond(){'),s.indexOf(' const cfRecord='));
+ for(const id of ['cf2Model','cf2Reference','cf2Limit','cf2Unit'])assert.ok(a.includes(id));
+ assert.doesNotMatch(a,/put\('cf2(?:Indicated|Error|InitialZero|FinalZero|Status|Observation)'/);
+ assert.doesNotThrow(()=>new vm.Script(s));
+});
