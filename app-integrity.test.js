@@ -1114,3 +1114,12 @@ test('Balança CF estática tem perfil próprio, checklist estático e PowerPoin
  assert.match(ppt,/Salve e selecione a outra TAG da CF/);
  assert.match(form,/const visible=different\|\|\(\$\('routineProfile'\)\?\.value==='Balança CF estática'/);
 });
+
+
+test('CF oferece dois formulários no mesmo editor e salva pelo fluxo original',()=>{
+ const s=readFileSync('form-wizard.js','utf8');assert.doesNotThrow(()=>new vm.Script(s));
+ for(const id of ['cfFirstOs','cf2Tag','cf2Os','cf2Checklist','cf2Reference','cf2Indicated','cf2Photos','cfPairSave'])assert.ok(s.includes(id));
+ assert.match(s,/normalizeTag\(firstTag\)===normalizeTag\(tag\)/);
+ assert.match(s,/form\.requestSubmit\(\);\s*if\(activeReportId!==id\|\|records\.length!==count\+1\)return/);
+ assert.match(s,/records\.length===count\+2/);
+});

@@ -592,7 +592,85 @@
   }));
   paintRoutineProgress();
  }
+
+ // Editor duplo CF: a segunda balança possui controles próprios e é salva
+ // pelo mesmo fluxo de submissão e identidade dos demais pontos.
+ const cfProfile='Balança CF estática';
+ const cfFirst=document.createElement('section');cfFirst.id='cfFirstPanel';cfFirst.hidden=true;
+ cfFirst.innerHTML='<h3>Balança CF 1</h3><p class="muted">TAG da primeira balança: <strong id="cfFirstTag">Selecione acima</strong></p><label>OS da balança 1<input id="cfFirstOs" inputmode="numeric" placeholder="Informe a OS da primeira TAG"></label><p id="cfPairHint" class="muted"></p>';
+ $('routineChecklist').before(cfFirst);
+ const cfSecond=document.createElement('section');cfSecond.id='cfSecondPanel';cfSecond.hidden=true;
+ const cfOptions=['Conforme','Não conforme','Não se aplica','Não verificado'];
+ const cfSymbols=['✓','✕','N/A','—'];
+ const cfRoles=['Conjunto de pesagem','Zero indicado','Peso indicado'];
+ cfSecond.innerHTML='<h3>Balança CF 2</h3><p class="muted">Segunda TAG, OS, checklist, medições e evidências independentes.</p><label>TAG da balança 2<input id="cf2Tag" autocomplete="off"></label><label>OS da balança 2<input id="cf2Os" inputmode="numeric"></label><label>Nome da balança<input id="cf2Name" placeholder="Balança 2"></label><label>Indicador / integrador<input id="cf2Model"></label><label>Atividade<select id="cf2Activity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><h4>Checklist da balança 2</h4><div id="cf2Checklist" class="routine-compact-checklist"></div><label>Zero antes<input id="cf2InitialZero" inputmode="decimal"></label><label>Zero após<input id="cf2FinalZero" inputmode="decimal"></label><label>Peso padrão<input id="cf2Reference" inputmode="decimal"></label><label>Peso indicado<input id="cf2Indicated" inputmode="decimal"></label><label>Unidade<select id="cf2Unit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — opcional<input id="cf2Error" inputmode="decimal"></label><label>Limite de aceitação ± %<input id="cf2Limit" inputmode="decimal"></label><p id="cf2Result" class="muted"></p><label>Prioridade<select id="cf2Priority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="cf2Status"><option>Não executado</option><option>Pendente</option><option>Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option>Corrigido</option></select></label><label>Observação<textarea id="cf2Observation" rows="2"></textarea></label><h4>Fotos da balança 2</h4><label>Tipo de evidência<select id="cf2PhotoRole"></select></label><label class="filebtn">Vincular uma ou mais fotos<input id="cf2File" type="file" accept="image/*" multiple hidden></label><div id="cf2Photos" class="thumbs"></div><p class="muted">Confira os dados e salve as duas balanças na mesma vistoria. As horas devem ser lançadas nas respectivas OS.</p><button id="cfPairSave" type="button">Salvar as duas balanças CF</button>';
+ routinePanel.append(cfSecond);
+ for(const role of cfRoles)$('cf2PhotoRole').append(new Option(role,role));
+ for(const [i,item] of routineProfiles[cfProfile].entries()){
+  const field=document.createElement('fieldset');field.className='routine-check';const legend=document.createElement('legend');legend.textContent=item;field.append(legend);
+  for(const [j,v] of cfOptions.entries()){const label=document.createElement('label'),input=document.createElement('input');input.type='radio';input.name='cf2-check-'+i;input.value=v;input.defaultChecked=v==='Não verificado';input.checked=input.defaultChecked;input.setAttribute('aria-label',item+': '+v);label.title=v;label.dataset.routineChoice=v;label.append(input,document.createTextNode(cfSymbols[j]));field.append(label);}
+  $('cf2Checklist').append(field);
+ }
+ let cfPhotos=[],cfPairSaving=false,cfDraftReport=null;
+ const cfRecord=p=>{try{return JSON.parse(p.checklistData||'[]')[0]?.profile===cfProfile}catch{return false}};
+ function cfPaintPhotos(){
+  const host=$('cf2Photos');host.replaceChildren();
+  for(const [i,p] of cfPhotos.entries()){const box=document.createElement('div'),img=document.createElement('img'),cap=document.createElement('small'),remove=document.createElement('button');img.src=p.src;img.alt='Foto '+(i+1)+' da segunda balança';cap.textContent=p.caption;remove.type='button';remove.className='danger';remove.textContent='Remover';remove.onclick=()=>{if(!busy){cfPhotos.splice(i,1);cfPaintPhotos();}};box.append(img,cap,remove);host.append(box);}
+ }
+ function cfPaint(){
+  const active=routine&&profileSelect.value===cfProfile;
+  const saved=records.filter(cfRecord);
+  cfFirst.hidden=!active;cfSecond.hidden=!active||editing!==null||saved.length>0;
+  if(cfDraftReport!==activeReportId){cfDraftReport=activeReportId;cfPhotos=[];cfPaintPhotos();}
+  if(!active)return;
+  cfFirst.querySelector('h3').textContent=cfSecond.hidden?'Balança CF — ponto atual':'Balança CF 1';
+  $('cfFirstTag').textContent=$('tag').value.trim()||'Selecione acima';
+  $('cfFirstOs').value=$('pointWorkOrder').value||$('workOrder').value;
+  $('cfPairHint').textContent=cfSecond.hidden?(saved.length+' ponto(s) CF já registrado(s) nesta vistoria. Cada TAG tem seu próprio checklist e OS.'):'Preencha os campos da primeira balança abaixo. O segundo formulário está ao final.';
+ }
+ $('cfFirstOs').addEventListener('input',()=>{$('pointWorkOrder').value=$('cfFirstOs').value;save();});
+ $('cfFirstOs').addEventListener('change',()=>{$('pointWorkOrder').value=$('cfFirstOs').value;save();});
+ function cfSecondAssessment(){return scaleAssessment($('cf2Reference').value,$('cf2Indicated').value,$('cf2Error').value,$('cf2Limit').value);}
+ cfSecond.addEventListener('input',()=>{const a=cfSecondAssessment();$('cf2Result').textContent=Number.isFinite(a.error)?'Erro: '+a.error.toFixed(6).replace(/\.?0+$/,'').replace('.',',')+' %':a.valid?'Informe as medições.':'Confira os valores informados.';});
+ $('cf2File').onchange=async()=>{
+  const files=Array.from($('cf2File').files||[]),role=$('cf2PhotoRole').value,id=activeReportId;$('cf2File').value='';
+  if(!files.length||busy||cfSecond.hidden)return;
+  if(cfPhotos.length+files.length>8)return notify('Limite de 8 fotos para a segunda balança.');
+  busy++;$('submit').disabled=true;$('cfPairSave').disabled=true;
+  try{const next=[];for(const file of files){const p=await compress(file);if(id!==activeReportId||cfSecond.hidden)throw Error('A vistoria mudou. Selecione as fotos novamente.');p.caption='[Calibração: '+role+']';next.push(p);}cfPhotos.push(...next);cfPaintPhotos();}
+  catch(e){notify(e.message);}finally{busy--;$('submit').disabled=busy>0;$('cfPairSave').disabled=false;}
+ };
+ function cfSnapshot(){
+  const tag=$('cf2Tag').value.trim(),os=$('cf2Os').value.trim(),firstTag=$('tag').value.trim(),firstOs=$('cfFirstOs').value.trim();
+  if(!firstTag||!tag||normalizeTag(firstTag)===normalizeTag(tag))throw Error('Informe duas TAGs diferentes.');
+  if(!firstOs||!os)throw Error('Informe a OS de cada balança.');
+  const a=cfSecondAssessment();if(!a.valid||['cf2InitialZero','cf2FinalZero'].some(id=>$(id).value.trim()&&!Number.isFinite(decimal($(id).value))))throw Error('Confira os dados de aferição da balança 2.');
+  const calibration={name:$('cf2Name').value.trim()||tag,model:$('cf2Model').value.trim(),activity:$('cf2Activity').value,initialZero:$('cf2InitialZero').value.trim(),finalZero:$('cf2FinalZero').value.trim(),zeroBefore:'',zeroAfter:'',spanBefore:'',spanAfter:''};
+  const meta={type:'Rotina',profile:cfProfile,access:'available',priorityChoice:$('cf2Priority').value,statusChoice:$('cf2Status').value,observation:$('cf2Observation').value,reference:$('cf2Reference').value,indicated:$('cf2Indicated').value,unit:$('cf2Unit').value,errorPercent:$('cf2Error').value,limit:$('cf2Limit').value,calibration};
+  const checks=routineProfiles[cfProfile].map((label,i)=>({...meta,label,value:cfSecond.querySelector('input[name="cf2-check-'+i+'"]:checked')?.value||'Não verificado'}));
+  return {tag,os,firstOs,checks,photos:structuredClone(cfPhotos),area:$('area').value.trim()||$('reportArea').value.trim(),equipment:'Balança CF estática'};
+ }
+ $('cfPairSave').onclick=()=>{
+  if(busy||cfPairSaving||cfSecond.hidden||window.VistoriaExplicitEdit?.active?.())return;
+  let second;try{second=cfSnapshot();}catch(e){return notify(e.message);}
+  const id=activeReportId,count=records.length;cfPairSaving=true;
+  try{
+   $('pointWorkOrder').value=second.firstOs;
+   form.requestSubmit();
+   if(activeReportId!==id||records.length!==count+1)return;
+   // O primeiro ponto foi validado e salvo pelo formulário original.
+   $('tag').value=second.tag;$('area').value=second.area;$('equipment').value=second.equipment;$('pointWorkOrder').value=second.os;$('inspectionType').value='Rotina';$('checklistData').value=JSON.stringify(second.checks);
+   switchInspectionMode(true,{restore:true});photos=second.photos;thumbs();updateRoutineFields();showRoutineUI();
+   form.requestSubmit();
+   if(records.length===count+2){cfPhotos=[];cfPaintPhotos();notify('As duas balanças CF foram adicionadas à mesma vistoria.');}
+   else notify('Balança 1 salva. Confira e salve o formulário da balança 2.');
+  }finally{cfPairSaving=false;}
+ };
+ form.addEventListener('submit',event=>{if(!cfPairSaving&&!cfSecond.hidden&&routine&&profileSelect.value===cfProfile){event.preventDefault();event.stopImmediatePropagation();$('cfPairSave').scrollIntoView({block:'center'});notify('Preencha a segunda balança e use Salvar as duas balanças CF.');}},true);
+ style.textContent+='\n#form #cfFirstPanel,#form #cfSecondPanel{display:grid;gap:10px;padding:12px;border:1px solid #d9cce8;border-radius:12px;background:#faf7ff}#form #cfFirstPanel h3,#form #cfSecondPanel h3{margin:0;color:#351463}#form #cfSecondPanel h4{margin:6px 0;color:#351463}#form #cfSecondPanel .filebtn{width:100%;text-align:center}#form #cfSecondPanel .thumbs img{max-width:100%;object-fit:contain}';
+
  function showRoutineUI(){
+  cfPaint();
   refreshRoutineFamilies(groupSelect.value);syncRoutineIdentification();
   form.dataset.inspectionMode=routine?'routine':'corrective';$('problem').required=!routine;
   form.dataset.routineManual=String(routineManual);
@@ -648,7 +726,7 @@
   const changed=normalizeTag($('tag').value)!==normalizeTag(row.tag);if(changed){$('checklistData').value='';routineObservation.value='';resetRoutineExtras();legacyRoutineLabels=null;setRoutineProfile(inferRoutineProfile(row.equipment));}
   weeklyCatalogTag='';$('tag').value=row.tag;$('area').value=row.area||(!changed?$('area').value:'')||$('reportArea').value.trim();$('equipment').value=row.equipment||(!changed?$('equipment').value:'')||'';inheritedArea=row.area?'':$('area').value;routineManual=!$('area').value.trim();fillScaleFromTag();drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
  };
- profileSelect.onchange=()=>{if(checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Trocar o tipo de equipamento e reiniciar as marcações?')){setRoutineProfile(checklistValues()[0]?.profile||'Geral');return;}legacyRoutineLabels=null;$('checklistData').value='';scaleError.value='';reference.value='';indicated.value='';limit.value='';fillScaleDetails();fillScaleFromTag();drawRoutine();updateRoutineFields();save();};
+ profileSelect.onchange=()=>{if(checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Trocar o tipo de equipamento e reiniciar as marcações?')){setRoutineProfile(checklistValues()[0]?.profile||'Geral');return;}legacyRoutineLabels=null;$('checklistData').value='';scaleError.value='';reference.value='';indicated.value='';limit.value='';fillScaleDetails();fillScaleFromTag();drawRoutine();updateRoutineFields();showRoutineUI();save();};
  for(const el of [scaleError,reference,indicated,unit,limit,priorityChoice,statusChoice,...Object.values(scaleFields).map(id=>$(id))])el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>{updateRoutineFields();save()});
  access.onchange=()=>{if(access.value==='blocked'&&checklistValues().some(x=>x.value!=='Não verificado')&&!confirm('Registrar inspeção não realizada e limpar as marcações deste ponto?')){access.value='available';return;}if(access.value==='blocked'){$('checklistData').value='';fillScaleDetails();reference.value='';indicated.value='';scaleError.value='';limit.value='';}drawRoutine();updateRoutineFields();save();};
  $('routineFollowup').onclick=()=>{followupRequested=true;form.requestSubmit();followupRequested=false;};
@@ -1125,7 +1203,7 @@
  const oldBlankReport=blankReport;
  blankReport=function(){const result=oldBlankReport.apply(this,arguments);$('author').value=window.VistoriaGoogleDrive?.currentTechnician?.()||'';$('sector').value=preferredSector();$('company').value='CMOC Brasil — Unidade Nióbio Planta';$('watermark').value='';reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
  const oldReset=reset;
- reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
+ reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);if(!cfPairSaving){cfPhotos=[];cfPaintPhotos();}pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
  fill=function(){const result=oldFill.apply(this,arguments);reportAreaManual=false;pointOsManual=false;inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
  const fillWithView=fill;
