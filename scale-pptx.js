@@ -167,13 +167,13 @@ function refreshRoles(){
   const label=document.createElement('label'),select=document.createElement('select');label.textContent=role+' — '+linked.length+' '+(linked.length===1?'foto vinculada':'fotos vinculadas');select.append(new Option('Adicionar foto existente…',''));
   for(const [i,p] of photos.entries())if(!isRole(p,role))select.append(new Option('Foto '+(i+1)+(p.caption?' — '+p.caption.slice(0,80):''),String(i)));
   select.disabled=select.options.length===1;
-  select.onchange=()=>{if(busy)return;const choice=select.value;if(choice!==''&&photos[Number(choice)]){const p=photos[Number(choice)];p.caption=marker(role)+' '+String(p.caption||'').replace(/^\[Calibração: [^\]]+\]\s*/,'');thumbs();save();}};
+  select.onchange=()=>{if(busy)return;const choice=select.value;if(choice!==''&&photos[Number(choice)]){const p=photos[Number(choice)];p.caption=currentCF()&&window.VistoriaCFPhotoCaption?window.VistoriaCFPhotoCaption.make(role,$('tag').value,window.VistoriaCFPhotoCaption.note(p.caption)):marker(role)+' '+String(p.caption||'').replace(/^\[Calibração: [^\]]+\]\s*/,'');thumbs();save();}};
   label.append(select);host.append(label);
   for(const {p,i} of linked){
    const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:8px;margin:4px 0';
-   const name=document.createElement('span');name.textContent='Foto '+(i+1);name.style.flex='1';
+   const name=document.createElement('span');name.textContent='Foto '+(i+1)+(currentCF()?' · '+String(p.caption||'').replace(/^\[Calibração: [^\]]+\]\s*/,''):'');name.style.flex='1';
    const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Desvincular';remove.setAttribute('aria-label','Desvincular foto '+(i+1)+' de '+role);
-   remove.onclick=()=>{if(busy||!photos.includes(p)||!isRole(p,role))return;p.caption=p.caption.slice(marker(role).length).trim();thumbs();save();};
+   remove.onclick=()=>{if(busy||!photos.includes(p)||!isRole(p,role))return;p.caption=currentCF()&&window.VistoriaCFPhotoCaption?window.VistoriaCFPhotoCaption.note(p.caption):p.caption.slice(marker(role).length).trim();thumbs();save();};
    row.append(name,remove);host.append(row);
   }
   const picker=document.createElement('input');picker.type='file';picker.accept='image/*';picker.multiple=true;picker.hidden=true;
@@ -199,7 +199,7 @@ function refreshRoles(){
     for(const file of files){
      const photo=await compress(file);
      if(!samePoint())throw Error('O ponto mudou. Selecione as fotos novamente.');
-     photo.caption=marker(role);imported.push(photo);
+     photo.caption=currentCF()&&window.VistoriaCFPhotoCaption?window.VistoriaCFPhotoCaption.make(role,context.tag):marker(role);imported.push(photo);
     }
     if(!samePoint())throw Error('O ponto mudou. Selecione as fotos novamente.');
     if(photos.length+imported.length>8)throw Error('Limite de 8 fotos por registro.');
@@ -213,11 +213,12 @@ function refreshRoles(){
  const select=$('scaleSecond'),old=select.value;select.replaceChildren(new Option(currentCF()?'Selecione a outra TAG da CF':'Somente a balança atual',''));
  $('scaleSecondWrap').hidden=!currentCF();
  if(currentCF())for(const [i,p] of records.entries()){if(i===editing)continue;try{const info=pointInfo(p,{workOrder:$('workOrder').value});const first={tag:$('tag').value,name:$('scaleName').value||$('tag').value};if(distinctStaticScale(first,info))select.append(new Option(info.tag+' · '+info.name+' · OS '+info.os,String(i)));}catch{}}
- if([...select.options].some(o=>o.value===old))select.value=old;
+ if(old&&[...select.options].some(o=>o.value===old))select.value=old;else if(currentCF()&&select.options.length===2)select.selectedIndex=1;
 }
 $('scalePhotoJump').onclick=()=>$('form').querySelector('.photo')?.scrollIntoView({behavior:'smooth',block:'start'});
 $('routineProfile').addEventListener('change',()=>{refreshRoles();void refreshTemplateState()});
-const originalThumbs=thumbs;thumbs=function(){const v=originalThumbs.apply(this,arguments);refreshRoles();return v};
+const originalThumbs=thumbs;thumbs=function(){const v=originalThumbs.apply(this,arguments);if(currentCF()&&window.VistoriaCFPhotoCaption){for(const input of $('thumbs').querySelectorAll('[data-caption]')){const p=photos[Number(input.dataset.caption)],role=window.VistoriaCFPhotoCaption.role(p?.caption);if(!role)continue;const label=document.createElement('small');label.textContent='TAG '+($('tag').value.trim()||'a informar')+' — '+role;input.before(label);input.value=window.VistoriaCFPhotoCaption.note(p.caption);input.placeholder='Complemento da legenda (opcional)';input.dataset.cfCaptionRole=role;}}refreshRoles();return v};
+$('thumbs').addEventListener('input',event=>{const input=event.target,role=input.dataset?.cfCaptionRole;if(!role||!currentCF()||!window.VistoriaCFPhotoCaption)return;const p=photos[Number(input.dataset.caption)];if(!p)return;event.stopImmediatePropagation();p.caption=window.VistoriaCFPhotoCaption.make(role,$('tag').value,input.value);save();},true);
 const originalFill=fill;fill=function(){const v=originalFill.apply(this,arguments);refreshRoles();void refreshTemplateState();return v};
 const originalReset=reset;reset=function(){const v=originalReset.apply(this,arguments);$('scaleSecond').value='';refreshRoles();void refreshTemplateState();return v};
 $('scaleName').addEventListener('change',refreshRoles);
