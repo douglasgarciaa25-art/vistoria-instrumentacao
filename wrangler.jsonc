@@ -14,5 +14,6 @@
   "assets": {
     "directory": "./dist-public",
     "html_handling": "none"
-  }
+  },
+  "keep_vars": true
 }
