@@ -191,3 +191,34 @@ test('Scheduled sync does not replay a request with uncertain outcome',async()=>
  assert.equal(response.status,503);
  assert.equal(calls.filter(x=>x[1]==='POST').length,1);
 });
+
+test('Approved pair rejects an outdated Vercel until its exact release is validated',async()=>{
+ const v='a'.repeat(40),r='b'.repeat(40);
+ const settings={...env,PRODUCTION_ENABLED:'true',APPROVED_RELEASES:JSON.stringify({vercel:v,render:r})};
+ setup({...primary,revision:'c'.repeat(40)},{...standby,revision:r});
+ assert.equal(await (await worker.fetch(get('/'),settings)).text(),env.RENDER_ORIGIN);
+ setup({...primary,revision:v},{...standby,revision:r});
+ assert.equal(await (await worker.fetch(get('/'),settings)).text(),env.VERCEL_ORIGIN);
+});
+test('Approved pair prevents failover to an old or unidentified Render',async()=>{
+ const v='a'.repeat(40),r='b'.repeat(40),settings={...env,PRODUCTION_ENABLED:'true',APPROVED_RELEASES:JSON.stringify({vercel:v,render:r})};
+ for(const revision of [undefined,'c'.repeat(40)]){
+  const calls=setup(null,{...standby,revision});
+  assert.equal((await worker.fetch(new Request(canonical+'/api/team',{method:'POST',body:'{}'}),settings)).status,503);
+  assert.equal(calls.filter(([,method])=>method==='POST').length,0);
+ }
+ setup(null,{...standby,revision:r});
+ assert.equal(await (await worker.fetch(get('/'),settings)).text(),env.RENDER_ORIGIN);
+});
+test('Configured release approval fails closed for invalid pins and unknown origins',async()=>{
+ for(const raw of ['','not-json','{}',JSON.stringify({render:'bad'}),JSON.stringify({unknown:'a'.repeat(40)})]){
+  const calls=setup(primary,standby);
+  assert.equal((await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true',APPROVED_RELEASES:raw})).status,503);
+  assert.equal(calls.filter(([url])=>!url.endsWith('/healthz')).length,0);
+ }
+});
+test('Release approval does not reuse an earlier permissive readiness cache',async()=>{
+ setup({...primary,revision:'a'.repeat(40)},{...standby,revision:'b'.repeat(40)});
+ assert.equal((await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true'})).status,200);
+ assert.equal((await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true',APPROVED_RELEASES:JSON.stringify({vercel:'c'.repeat(40),render:'d'.repeat(40)})})).status,503);
+});
