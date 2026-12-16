@@ -666,7 +666,6 @@
    else notify('Balança 1 salva. Confira e salve o formulário da balança 2.');
   }finally{cfPairSaving=false;}
  };
- form.addEventListener('submit',event=>{if(!cfPairSaving&&!cfSecond.hidden&&routine&&profileSelect.value===cfProfile){event.preventDefault();event.stopImmediatePropagation();$('cfPairSave').scrollIntoView({block:'center'});notify('Preencha a segunda balança e use Salvar as duas balanças CF.');}},true);
  style.textContent+='\n#form #cfFirstPanel,#form #cfSecondPanel{display:grid;gap:10px;padding:12px;border:1px solid #d9cce8;border-radius:12px;background:#faf7ff}#form #cfFirstPanel h3,#form #cfSecondPanel h3{margin:0;color:#351463}#form #cfSecondPanel h4{margin:6px 0;color:#351463}#form #cfSecondPanel .filebtn{width:100%;text-align:center}#form #cfSecondPanel .thumbs img{max-width:100%;object-fit:contain}';
 
  function showRoutineUI(){
@@ -1127,6 +1126,7 @@
  next.addEventListener('click',()=>{if(validate(current))setStep(current+1,true)});
  more.addEventListener('click',()=>{expanded[current]=!expanded[current];render()});
  form.addEventListener('submit',event=>{
+  if(routine&&profileSelect.value===cfProfile&&!cfPairSaving&&!cfSecond.hidden){event.preventDefault();event.stopImmediatePropagation();$('cfPairSave').scrollIntoView({block:'center'});notify('Preencha a segunda balança e use Salvar as duas balanças CF.');return;}
   if(routine){
    if(!$('area').value.trim()&&!$('reportArea').value.trim()){event.preventDefault();event.stopImmediatePropagation();reportAreaPicker?.scrollIntoView({block:'center'});reportAreaPicker?.focus();notify('Selecione a área da vistoria.');return;}
    if(!$('tag').value.trim()||!$('area').value.trim()){event.preventDefault();event.stopImmediatePropagation();routineManual=true;showRoutineUI();notify('Selecione um equipamento cadastrado ou informe TAG e área.');return;}
