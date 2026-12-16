@@ -43,7 +43,7 @@
   }
  }
  paintServers();
- async function checkServer(){
+ async function checkServer(retry=false){
   if(checkingServer||navigator.onLine===false||document.visibilityState==='hidden')return;
   checkingServer=true;lastServerCheckAttempt=Date.now();const generation=++serverCheckGeneration,controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),native?15000:65000);
@@ -59,7 +59,7 @@
     if(statuses[native]===true)activeServer=native;
    }
    serverLastCheck=new Date();serverChecked=true;paintServers();
-  }catch{if(generation===serverCheckGeneration){statuses={};activeServer=null;serverChecked=true;}}finally{clearTimeout(timeout);checkingServer=false;paintServers();if(generation!==serverCheckGeneration&&navigator.onLine!==false)void checkServer();}
+  }catch{if(generation===serverCheckGeneration){statuses={};activeServer=null;serverChecked=true;}}finally{clearTimeout(timeout);checkingServer=false;paintServers();if(generation!==serverCheckGeneration&&navigator.onLine!==false)void checkServer();else if(!retry&&!activeServer&&navigator.onLine!==false)setTimeout(()=>{if(generation===serverCheckGeneration&&!activeServer)void checkServer(true);},30000);}
  }
  window.addEventListener('offline',()=>{serverCheckGeneration++;statuses={};activeServer=null;paintServers();});window.addEventListener('online',()=>void checkServer());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastServerCheckAttempt>=30000)void checkServer();});setInterval(()=>void checkServer(),300000);void checkServer();
  const nav=document.createElement('nav');nav.className='app-nav';nav.setAttribute('aria-label','Navegação principal');nav.innerHTML=[['home','Início','home'],['editor','Vistoria','edit'],['review','Relatório','report'],['cloud','Nuvem','cloud']].map(([v,t,i])=>'<button type="button" data-view="'+v+'">'+icon(i)+'<span>'+t+'</span></button>').join('');header.after(nav);
