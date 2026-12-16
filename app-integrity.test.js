@@ -1123,3 +1123,12 @@ test('CF oferece dois formulários no mesmo editor e salva pelo fluxo original',
  assert.match(s,/form\.requestSubmit\(\);\s*if\(activeReportId!==id\|\|records\.length!==count\+1\)return/);
  assert.match(s,/records\.length===count\+2/);
 });
+
+
+test('CF gera legendas por TAG e vínculo preservando complementos',()=>{
+ const s=readFileSync('form-wizard.js','utf8'),p=readFileSync('scale-pptx.js','utf8');
+ const ctx={window:{}};vm.runInNewContext(s.slice(s.indexOf(' const cfCaptionRole='),s.indexOf(' cfSecond.innerHTML=')),ctx);
+ const c=ctx.window.VistoriaCFPhotoCaption;
+ const x=c.make('Zero indicado','CF-02','Após ajuste');assert.equal(x,'[Calibração: Zero indicado] TAG CF-02 — Zero indicado | Após ajuste');assert.equal(c.role(x),'Zero indicado');assert.equal(c.note(x),'Após ajuste');assert.equal(c.note('[Calibração: Peso indicado]'),'');assert.equal(c.note(c.make('Peso indicado','CF-01')),'');assert.equal(c.note('observação antiga'),'observação antiga');
+ assert.ok(s.includes('cf2Camera'));assert.ok(p.includes('dataset.cfCaptionRole=role'));assert.doesNotThrow(()=>new vm.Script(s));assert.doesNotThrow(()=>new vm.Script(p));
+});
