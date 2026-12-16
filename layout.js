@@ -22,10 +22,11 @@
  let serverCloudOverview=null,serverLastCheck=null,lastServerCheckAttempt=0;
  function paintServers(){
   const online=navigator.onLine!==false,confirmed=online&&Object.hasOwn(names,activeServer)&&statuses[activeServer]===true;
-  const pending=online&&!serverChecked&&!confirmed;
-  label.textContent=confirmed?names[activeServer]:pending?'Verificando':'Offline';
+  const unavailable=online&&!confirmed&&(native?statuses[native]===false:['vercel','render'].every(k=>statuses[k]===false));
+  const pending=online&&!confirmed&&!unavailable;
+  label.textContent=confirmed?names[activeServer]:pending?(checkingServer||!serverChecked?'Verificando':'Não confirmado'):online?'Indisponível':'Sem internet';
   dot.style.background=confirmed?'#4ade80':pending?'#b9bac5':'#f87171';
-  serverBadge.title=confirmed?names[activeServer]+' — servidor ativo':pending?'Verificando servidor ativo':online?'Nenhum servidor ativo confirmado':'Sem conexão com a internet';
+  serverBadge.title=confirmed?names[activeServer]+' — servidor ativo':pending?'Disponibilidade ainda não confirmada — nova consulta automática':online?'Servidor indisponível na última consulta':'Sem conexão com a internet';
   serverBadge.setAttribute('aria-label',serverBadge.title);
   if(serverCloudOverview){
    for(const key of ['vercel','render']){
@@ -54,11 +55,11 @@
     for(const key of Object.keys(names))statuses[key]=data.origins[key]===true?true:typeof data.probeStatus?.[key]==='number'?false:undefined;
     if(data.enabled===true&&statuses[data.active]===true)activeServer=data.active;
    }else if(native){
-    statuses[native]=data?response.ok&&data.ok===true&&data.cloud===true&&(native==='vercel'?data.mode==='production':data.mode==='standby-operational'):response.ok?undefined:false;
+    statuses[native]=data&&response.ok?data.ok===true&&data.cloud===true&&(native==='vercel'?data.mode==='production':data.mode==='standby-operational')?true:data.ok===false||data.cloud===false?false:undefined:response.status===402||response.status===503?false:undefined;
     if(statuses[native]===true)activeServer=native;
    }
    serverLastCheck=new Date();serverChecked=true;paintServers();
-  }catch{if(generation===serverCheckGeneration){statuses={};activeServer=null;serverChecked=true;paintServers();}}finally{clearTimeout(timeout);checkingServer=false;if(generation!==serverCheckGeneration&&navigator.onLine!==false)void checkServer();}
+  }catch{if(generation===serverCheckGeneration){statuses={};activeServer=null;serverChecked=true;}}finally{clearTimeout(timeout);checkingServer=false;paintServers();if(generation!==serverCheckGeneration&&navigator.onLine!==false)void checkServer();}
  }
  window.addEventListener('offline',()=>{serverCheckGeneration++;statuses={};activeServer=null;paintServers();});window.addEventListener('online',()=>void checkServer());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastServerCheckAttempt>=30000)void checkServer();});setInterval(()=>void checkServer(),300000);void checkServer();
  const nav=document.createElement('nav');nav.className='app-nav';nav.setAttribute('aria-label','Navegação principal');nav.innerHTML=[['home','Início','home'],['editor','Vistoria','edit'],['review','Relatório','report'],['cloud','Nuvem','cloud']].map(([v,t,i])=>'<button type="button" data-view="'+v+'">'+icon(i)+'<span>'+t+'</span></button>').join('');header.after(nav);
