@@ -1121,7 +1121,7 @@ test('Balança CF estática tem perfil próprio, checklist estático e PowerPoin
 
 test('CF oferece dois formulários no mesmo editor e salva pelo fluxo original',()=>{
  const s=readFileSync('form-wizard.js','utf8');assert.doesNotThrow(()=>new vm.Script(s));
- for(const id of ['cfFirstOs','cf2Checklist','cf2Reference','cf2Indicated','cf2Photos','cfPairSave'])assert.ok(s.includes(id));
+ for(const id of ['cf2Checklist','cf2Reference','cf2Indicated','cf2Photos','cfPairSave'])assert.ok(s.includes(id));
  assert.match(s,/OS única do CF/);assert.match(s,/name:'BL02'/);assert.match(s,/\$\('scaleName'\)\.value='BL01'/);assert.doesNotMatch(s,/cf2Tag|cf2Os/);
  assert.match(s,/form\.requestSubmit\(\);\s*if\(activeReportId!==id\|\|records\.length!==count\+1\)return/);
  assert.match(s,/records\.length===count\+2/);
@@ -1144,13 +1144,14 @@ test('CF reúne fotos por balança, navegação e exportação consolidada diret
 });
 
 
-test('CF herda a OS diretamente do cabeçalho sem segundo campo editável',()=>{
+test('CF herda a OS do cabeçalho sem campo ou exibição duplicada',()=>{
  const s=readFileSync('form-wizard.js','utf8');
- const fields={workOrder:{value:' 10505291 '},pointWorkOrder:{value:'999'},cfFirstOs:{textContent:''}};
- const ctx={$:id=>fields[id],editing:null};
- vm.runInNewContext(s.slice(s.indexOf(' function cfHeaderOs(){'),s.indexOf(" $('workOrder').addEventListener('input',cfRefreshSharedOs);"))+';cfRefreshSharedOs();',ctx);
- assert.equal(fields.cfFirstOs.textContent,'10505291');
- fields.workOrder.value='10505300';ctx.cfRefreshSharedOs();assert.equal(fields.cfFirstOs.textContent,'10505300');
- fields.workOrder.value='';ctx.cfRefreshSharedOs();assert.equal(fields.cfFirstOs.textContent,'Informe acima');
- assert.match(s,/os=cfHeaderOs\(\),firstOs=os/);assert.doesNotMatch(s,/<input id="cfFirstOs"/);
+ const fields={workOrder:{value:' 10505291 '}};
+ const ctx={$:id=>fields[id]};
+ vm.runInNewContext(s.slice(s.indexOf(' function cfHeaderOs(){'),s.indexOf('\n',s.indexOf(' function cfHeaderOs(){'))),ctx);
+ assert.equal(ctx.cfHeaderOs(),'10505291');
+ fields.workOrder.value='10505300';assert.equal(ctx.cfHeaderOs(),'10505300');
+ fields.workOrder.value='';assert.equal(ctx.cfHeaderOs(),'');
+ assert.match(s,/os=cfHeaderOs\(\),firstOs=os/);
+ assert.doesNotMatch(s,/cfFirstOs|cfRefreshSharedOs|cf2Os/);
 });

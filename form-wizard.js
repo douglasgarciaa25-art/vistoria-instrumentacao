@@ -598,7 +598,7 @@
  // pelo mesmo fluxo de submissão e identidade dos demais pontos.
  const cfProfile='Balança CF estática';
  const cfFirst=document.createElement('section');cfFirst.id='cfFirstPanel';cfFirst.hidden=true;
- cfFirst.innerHTML='<h3>Integrador BL01</h3><p class="muted">TAG geral: <strong id="cfFirstTag">Selecione acima</strong></p><p class="muted">OS única do CF: <strong id="cfFirstOs" role="status">Informe acima</strong></p><p id="cfPairHint" class="muted"></p>';
+ cfFirst.innerHTML='<h3>Integrador BL01</h3><p class="muted">TAG geral: <strong id="cfFirstTag">Selecione acima</strong></p><p id="cfPairHint" class="muted"></p>';
  $('routineAccess').closest('label').before(cfFirst);
  const cfSecond=document.createElement('section');cfSecond.id='cfSecondPanel';cfSecond.hidden=true;
  const cfOptions=['Conforme','Não conforme','Não se aplica','Não verificado'];
@@ -659,16 +659,9 @@
   cfFirst.querySelector('h3').textContent='Integrador '+($('scaleName').value||'CF');
   $('cfFirstTag').textContent=$('tag').value.trim()||'Selecione acima';
   cfSecondProgress();
-  cfRefreshSharedOs();
-  $('cfPairHint').textContent=cfSecond.hidden?(saved.length+' ponto(s) CF já registrado(s) nesta vistoria. Cada integrador tem seu próprio checklist.'):'A OS é aproveitada do cabeçalho. Preencha checklist, aferição e fotos; depois avance para BL02.';
+  $('cfPairHint').textContent=cfSecond.hidden?(saved.length+' ponto(s) CF já registrado(s) nesta vistoria. Cada integrador tem seu próprio checklist.'):'Preencha checklist, aferição e fotos; depois avance para BL02.';
  }
  function cfHeaderOs(){return $('workOrder').value.trim();}
- function cfRefreshSharedOs(){
-  const savedPointOs=editing!==null?$('pointWorkOrder').value.trim():'';
-  $('cfFirstOs').textContent=savedPointOs||cfHeaderOs()||'Informe acima';
- }
- $('workOrder').addEventListener('input',cfRefreshSharedOs);
- $('workOrder').addEventListener('change',cfRefreshSharedOs);
  $('tag').addEventListener('change',()=>{for(const p of cfPhotos){const role=cfCaptionRole(p.caption);if(role)p.caption=cfCaption(role,cfSecondPhotoTag(),cfCaptionNote(p.caption));}cfPaintPhotos();});
  function cfSecondAssessment(){return scaleAssessment($('cf2Reference').value,$('cf2Indicated').value,$('cf2Error').value,$('cf2Limit').value);}
  function cfSecondProgress(){const stats=routineVisualStats(routineProfiles[cfProfile].map((label,i)=>({label,value:cfSecond.querySelector('input[name="cf2-check-'+i+'"]:checked')?.value||'Não verificado'})));$('cf2Progress').value=stats.percent;$('cf2ProgressText').textContent=stats.answered+' de '+stats.total+' itens avaliados · '+stats.percent+'%';}
