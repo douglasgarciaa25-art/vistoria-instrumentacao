@@ -86,3 +86,22 @@ test('Servidores ficam em aba recolhida ao final da Nuvem',()=>{
  assert.match(layout,/storage\.append\(cloud,extras,install\);storage\.append\(serverDisclosure\)/);
  assert.doesNotMatch(layout,/serverDisclosure\.open\s*=\s*true/);
 });
+
+test('Franquia distingue limiares preventivos e não usa leituras vencidas ou inválidas',()=>{
+ const start=layout.indexOf(' function hostingQuotaState(');
+ const end=layout.indexOf(' // Never infer official quota',start);
+ assert.ok(start>=0&&end>start);
+ const state=Function(layout.slice(start,end)+';return hostingQuotaState;')();
+ const now=1000000000;
+ const record=(used,extra={})=>({used,limit:100,at:now-1,periodEnd:now+100000,...extra});
+ for(const [used,label] of [[0,'Normal'],[69.99,'Normal'],[70,'Atenção preventiva'],[84.99,'Atenção preventiva'],[85,'Economia intensiva'],[94.99,'Economia intensiva'],[95,'Risco crítico de bloqueio'],[110,'Risco crítico de bloqueio']]){
+  assert.equal(state(record(used),now).label,label);
+ }
+ for(const invalid of [null,record(-1),record(10,{limit:0}),record(10,{at:now+1}),record(10,{at:now-86400000}),record(10,{periodEnd:now}),record(10,{periodEnd:Infinity}),record(Number.MAX_VALUE,{limit:Number.MIN_VALUE})]){
+  assert.equal(state(invalid,now).percent,null);
+ }
+ assert.match(layout,/serverDisclosureSummary\.append\(quotaAlert\)/);
+ assert.match(layout,/quotaAlert\.hidden=!warning/);
+ assert.match(layout,/Date\.now\(\)-lastServerCheckAttempt>=30000/);
+ assert.match(layout,/window\.addEventListener\('online',\(\)=>void checkServer\(\)\)/);
+});
