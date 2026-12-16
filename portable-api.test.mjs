@@ -38,3 +38,13 @@ test('Only the configured gateway and native origin share browser authorization'
  assert.equal(allowedOrigin('https://foreign.example',{...env,VISTORIA_CANONICAL_ORIGIN:'https://foreign.example'}),false);
  assert.equal(allowedOrigin(null,env),false);
 });
+
+test('rotinas comuns funcionam no runtime de contingência sem gravações de teste',async()=>{
+ const {maintenanceSlot,runMaintenance}=await import('./api/weekly-fast-sync.mjs');
+ const now=new Date('2026-12-16T13:01:00Z');
+ assert.equal(maintenanceSlot(now),'reports');
+ assert.equal(maintenanceSlot(new Date('2026-12-16T02:01:00Z')),null);
+ assert.equal(maintenanceSlot(new Date('2026-12-16T11:05:00Z')),'pdf');
+ const out=await runMaintenance({started:1,clock:()=>1,now,db:async()=>{throw Error('unexpected database')},report:async()=>({sent:2})});
+ assert.deepEqual(out,{task:'reports',state:'ok',sent:2});
+});
