@@ -542,7 +542,7 @@
   const button=document.createElement('button');button.type='button';button.className='secondary';button.dataset.routineFilter=value;button.append(document.createElement('strong'),document.createTextNode(label));button.onclick=()=>{routineViewFilter=routineViewFilter===value?'all':value;paintRoutineProgress();};routineProgress.querySelector('.routine-visual-filters').append(button);routineFilterButtons.set(value,button);
  }
  function paintRoutineProgress(){
-  const compact=!profileSelect.value.startsWith('Balança')&&access.value!=='blocked';
+  const compact=access.value!=='blocked';
   routineProgress.hidden=!compact;if(!compact)return;
   const stats=routineVisualStats(routineValues());
   routineProgress.querySelector('[data-routine-percent]').textContent=stats.percent+'%';
@@ -572,7 +572,7 @@
  }
  function drawRoutine(){
   const values=routineValues();$('routineScaleFields').hidden=!profileSelect.value.startsWith('Balança')||access.value==='blocked';$('routineChecklist').hidden=access.value==='blocked';$('scaleConstants').hidden=profileSelect.value==='Balança estática';$('scaleStaticZero').hidden=profileSelect.value!=='Balança estática';
-  const compact=!profileSelect.value.startsWith('Balança');
+  const compact=true;
   routineViewFilter='all';
   $('routineChecklist').classList.toggle('routine-compact-checklist',compact);
   form.dataset.routineCompact=String(compact);
@@ -732,7 +732,7 @@
 #form[data-inspection-mode="routine"]>.quick-save-row #deleteEditingPoint{flex:1 0 100%;min-height:44px;padding:7px 10px;font-size:12px;line-height:1.25;background:transparent;color:#a33e27;border:1px solid transparent;box-shadow:none}
 #form[data-inspection-mode="routine"]>.quick-save-row #deleteEditingPoint:focus-visible{outline:2px solid #a33e27;outline-offset:2px}
 `;
- // Compact routine only; scale forms and their controls retain the original layout.
+ // Checklist compacto para todas as famílias; campos técnicos de calibração permanecem separados.
  style.textContent+=`
 #form .routine-visual-summary{display:grid;gap:6px;background:#f8f5fb;border:1px solid #e2d8eb;border-radius:12px;padding:10px}
 #form .routine-visual-heading{display:flex;justify-content:space-between;gap:10px;align-items:center;color:#351463}

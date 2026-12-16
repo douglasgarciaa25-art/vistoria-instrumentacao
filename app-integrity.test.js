@@ -765,10 +765,12 @@ test('checklist compacto conta os quatro estados sem modificar respostas, inclus
  assert.equal(stats([]).answered,0);
  assert.equal(JSON.stringify(rows),original);
 });
-test('checklist compacto é exclusivo de instrumentos não relacionados a balanças e mantém quatro respostas',()=>{
+test('checklist compacto inclui balanças e mantém quatro respostas',()=>{
  const source=readFileSync('form-wizard.js','utf8');
  assert.doesNotThrow(()=>new vm.Script(source));
- assert.match(source,/const compact=!profileSelect\.value\.startsWith\('Balança'\)/);
+ assert.match(source,/const compact=access\.value!=='blocked'/);
+ assert.match(source,/const compact=true;/);
+ assert.match(source,/routineScaleFields'\)\.hidden=!profileSelect\.value\.startsWith\('Balança'\)/);
  assert.match(source,/routineProgress\.hidden=!compact/);
  assert.match(source,/for\(const v of \['Conforme','Não conforme','Não se aplica','Não verificado'\]\)/);
  assert.match(source,/else label\.append\(input,document\.createTextNode\(v\)\)/);
