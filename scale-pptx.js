@@ -142,6 +142,8 @@ const scaleFields=document.getElementById('routineScaleFields');if(!scaleFields|
 const section=document.createElement('details');section.className='routine-presentation';section.open=true;
 section.innerHTML='<summary><b>Gerar apresentação gerencial (PowerPoint)</b></summary><p class="muted">Modelo CMOC, 7 slides, português e chinês. Preencha os dados acima e vincule as fotos abaixo. O arquivo é gerado no aparelho.</p><p id="scaleTemplateState" class="muted"></p><button type="button" class="secondary" id="scalePhotoJump">Adicionar fotos da câmera, Google Fotos ou galeria</button><div id="scalePhotoRoles"></div><label id="scaleSecondWrap" hidden>Outro integrador do CF<select id="scaleSecond"></select><small class="muted">Preencha e salve as duas balanças CF no formulário duplo; BL01 e BL02 compartilham TAG e OS, com checklist, medições e fotos individuais. Gere o PDF e PowerPoint consolidados. Lance as horas uma única vez.</small></label><button type="button" id="scalePowerPoint">Gerar PowerPoint (.pptx)</button><p id="scalePowerPointState" role="status" class="muted"></p>';
 scaleFields.append(section);
+window.VistoriaCFPhotoLayout=function(pair){const target=pair?$('cf1Evidence'):scaleFields;if(target&&section.parentElement!==target)target.append(section);section.querySelector('summary b').textContent=pair?'Vincular fotos do BL01':'Gerar apresentação gerencial (PowerPoint)';section.open=true;};
+window.VistoriaCFPhotoLayout($('form').dataset.cfPair==='true');
 const currentKind=()=>['Balança estática','Balança CF estática'].includes($('routineProfile').value)?'static':'integrator';
 const currentCF=()=>$('routineProfile').value==='Balança CF estática';
 const templateCache=new Map();
@@ -163,6 +165,7 @@ async function refreshTemplateState(){
 const scaleNameKey=value=>String(value||'').trim().toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');
 function distinctStaticScale(first,second){if(!second.stat||!second.cf||!scaleNameKey(first.tag)||!scaleNameKey(second.tag))return false;const a=scaleNameKey(first.name),b=scaleNameKey(second.name);if(scaleNameKey(first.tag)!==scaleNameKey(second.tag))return true;return ((a==='bl01'&&b==='bl02')||(a==='bl02'&&b==='bl01'))&&!!scaleNameKey(first.os)&&scaleNameKey(first.os)===scaleNameKey(second.os);}
 function refreshRoles(){
+ window.VistoriaCFPhotoLayout($('form').dataset.cfPair==='true');
  const kind=currentKind(),host=$('scalePhotoRoles');host.replaceChildren();
  if(!photos.length){const p=document.createElement('p');p.className='muted';p.textContent='Selecione uma ou mais fotos do Google Fotos / galeria em cada campo ou use as evidências já adicionadas.';host.append(p);}
  for(const role of [...new Set(slots[kind].map(s=>s[1]))]){
@@ -253,6 +256,7 @@ async function exportSavedCF(asPpt){
  const snapshot=structuredClone(data()),button=$(asPpt?'cfExportPpt':'cfExportPdf'),status=$('cfExportState');button.disabled=true;status.textContent='Preparando arquivo…';
  try{if(asPpt){const points=pair.map(({i})=>pointInfo(snapshot.records[i],snapshot.meta));const result=await buildPresentation(await getTemplate('static'),snapshot.meta,points,'static');const url=URL.createObjectURL(result),a=document.createElement('a');a.href=url;a.download=('CF-'+points.map(x=>x.tag).join('-')+'-'+snapshot.meta.date).replace(/[^a-zA-Z0-9À-ÿ._-]/g,'_')+'.pptx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}else{snapshot.records=pair.map(({i})=>snapshot.records[i]);snapshot.exportPointNumbers=pair.map(({i})=>i+1);delete snapshot.pending;snapshot.meta.sourcePdf='';snapshot.meta.sourcePdfName='';await exportReportDocuments([snapshot]);}status.textContent='Confira o arquivo gerado.';}catch(e){status.textContent=e.message;notify(e.message);}finally{button.disabled=false;}
 }
+window.VistoriaCFExport=exportSavedCF;
 $('cfExportPdf').onclick=()=>void exportSavedCF(false);$('cfExportPpt').onclick=()=>void exportSavedCF(true);
 const cfPriorRender=render;render=function(){const v=cfPriorRender.apply(this,arguments);paintCFExports();return v;};paintCFExports();
 
