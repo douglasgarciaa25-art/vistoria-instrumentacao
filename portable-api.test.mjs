@@ -48,3 +48,12 @@ test('rotinas comuns funcionam no runtime de contingência sem gravações de te
  const out=await runMaintenance({started:1,clock:()=>1,now,db:async()=>{throw Error('unexpected database')},report:async()=>({sent:2})});
  assert.deepEqual(out,{task:'reports',state:'ok',sent:2});
 });
+
+test('retenção de lixeira está disponível na contingência sem excluir dados de teste',async()=>{
+ const {maintenanceSlot,runMaintenance}=await import('./api/weekly-fast-sync.mjs');
+ const now=new Date('2026-12-19T06:10:00Z');
+ assert.equal(maintenanceSlot(now),'trash');
+ const db=async()=>{throw Error('no real DB')};
+ const result=await runMaintenance({db,started:1,clock:()=>1,now,trash:async opts=>{assert.equal(opts.db,db);return {expired:0,deleted:0,failed:0}}});
+ assert.deepEqual(result,{task:'trash',state:'ok',expired:0,deleted:0,failed:0});
+});
