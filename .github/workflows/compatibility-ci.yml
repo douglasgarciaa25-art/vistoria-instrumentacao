@@ -1,0 +1,26 @@
+name: Compatibilidade e segurança
+on:
+  push:
+    branches: [feat/equipe-compartilhada, infra/render-contingencia]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit
+      - name: Auditoria detalhada das dependências
+        run: npm audit --omit=dev
+        continue-on-error: true
+      - run: npm test
+      - name: Testes de contingência
+        run: |
+          if [ -f portable-api.test.mjs ]; then node --test portable-api.test.mjs; fi
+          if [ -f cloudflare/worker.test.mjs ]; then node --test cloudflare/worker.test.mjs; fi
