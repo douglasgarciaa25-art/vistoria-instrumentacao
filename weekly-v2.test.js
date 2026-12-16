@@ -818,3 +818,20 @@ test('fila do aparelho conserva a última consulta válida somente para a mesma 
  const recovered=queue.readLocalJobs();reads[5].resolve([]);await recovered;
  assert.equal(queue.unavailable(),false);
 });
+
+// Contingência: o mesmo worker autenticado mantém as rotinas fora da Vercel.
+test('manutenção compartilhada respeita horário e distribui tarefas',async()=>{
+ const {maintenanceSlot,runMaintenance}=await import('./api/weekly-fast-sync.mjs');
+ const at=s=>new Date('2026-12-16T'+s+'Z');
+ assert.equal(maintenanceSlot(at('11:05:00')),'pdf');
+ assert.equal(maintenanceSlot(at('19:35:00')),'leader');
+ assert.equal(maintenanceSlot(at('13:01:00')),'reports');
+ assert.equal(maintenanceSlot(at('13:03:00')),'availability');
+ assert.equal(maintenanceSlot(at('02:01:00')),null);
+ assert.equal(maintenanceSlot(new Date('2026-12-19T13:01:00Z')),null);
+ let calls=0;const opts={db:async()=>{throw Error('unexpected DB');},started:100,clock:()=>100,now:at('13:01:00'),report:async(id,{db,now})=>{calls++;assert.equal(id,null);assert.equal(now.toISOString(),at('13:01:00').toISOString());return {sent:2};}};
+ assert.deepEqual(await runMaintenance(opts),{task:'reports',state:'ok',sent:2});
+ assert.deepEqual(await runMaintenance({...opts,clock:()=>20000}),{task:'reports',state:'budget'});
+ assert.deepEqual(await runMaintenance({...opts,now:at('02:01:00')}),{state:'deferred'});
+ assert.equal(calls,1);
+});
