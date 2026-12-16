@@ -1111,15 +1111,18 @@ test('Balança CF estática tem perfil próprio, checklist estático e PowerPoin
  assert.equal(distinct({tag:'CF-01',name:'Balança 1'},{tag:'CF-02',name:'Balança 2',stat:true,cf:true}),true);
  assert.equal(distinct({tag:'CF-01',name:'Balança 1'},{tag:'cf-01',name:'Balança 2',stat:true,cf:true}),false);
  assert.equal(distinct({tag:'CF-01',name:'Balança 1'},{tag:'OUTRA',name:'Balança 2',stat:true,cf:false}),false);
- assert.match(ppt,/Salve e selecione a outra TAG da CF/);
- assert.match(form,/const visible=different\|\|\(\$\('routineProfile'\)\?\.value==='Balança CF estática'/);
+ assert.match(ppt,/Salve e selecione o outro integrador do CF/);
+ assert.equal(distinct({tag:'CF-01',name:'BL01',os:'123'},{tag:'CF-01',name:'BL02',os:'123',stat:true,cf:true}),true);
+ assert.equal(distinct({tag:'CF-01',name:'BL01',os:'123'},{tag:'CF-01',name:'BL02',os:'456',stat:true,cf:true}),false);
+ assert.equal(distinct({tag:'CF-01',name:'BL01',os:'123'},{tag:'CF-01',name:'BL01',os:'123',stat:true,cf:true}),false);
+ assert.match(form,/const visible=different&&!\(\$\('routineProfile'\)\?\.value==='Balança CF estática'/);
 });
 
 
 test('CF oferece dois formulários no mesmo editor e salva pelo fluxo original',()=>{
  const s=readFileSync('form-wizard.js','utf8');assert.doesNotThrow(()=>new vm.Script(s));
- for(const id of ['cfFirstOs','cf2Tag','cf2Os','cf2Checklist','cf2Reference','cf2Indicated','cf2Photos','cfPairSave'])assert.ok(s.includes(id));
- assert.match(s,/normalizeTag\(firstTag\)===normalizeTag\(tag\)/);
+ for(const id of ['cfFirstOs','cf2Checklist','cf2Reference','cf2Indicated','cf2Photos','cfPairSave'])assert.ok(s.includes(id));
+ assert.match(s,/OS única do CF/);assert.match(s,/name:'BL02'/);assert.match(s,/\$\('scaleName'\)\.value='BL01'/);assert.doesNotMatch(s,/cf2Tag|cf2Os/);
  assert.match(s,/form\.requestSubmit\(\);\s*if\(activeReportId!==id\|\|records\.length!==count\+1\)return/);
  assert.match(s,/records\.length===count\+2/);
 });
@@ -1136,6 +1139,6 @@ test('CF gera legendas por TAG e vínculo preservando complementos',()=>{
 
 test('CF reúne fotos por balança, navegação e exportação consolidada direta',()=>{
  const s=readFileSync('form-wizard.js','utf8'),p=readFileSync('scale-pptx.js','utf8');assert.doesNotThrow(()=>new vm.Script(s));assert.doesNotThrow(()=>new vm.Script(p));
- for(const id of ['cfGo1','cfGo2','cfNext','cfKnownTags','cfPhotoAnchor'])assert.ok(s.includes(id),id);
+ for(const id of ['cfGo1','cfGo2','cfNext','cfPhotoAnchor'])assert.ok(s.includes(id),id);
  for(const id of ['cfExportPdf','cfExportPpt','savedCFPair','showCaptions'])assert.ok(p.includes(id),id);
 });
