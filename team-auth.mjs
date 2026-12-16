@@ -2,7 +2,11 @@ const DB='https://qwfsvyqyxpraulmwkfdb.supabase.co/rest/v1/';
 export async function teamDb(path, options={}){
  const key=process.env.my_super_base_secrety_key133 || process.env.SUPABASE_SECRET_KEY;
  if(!key)throw new Error('Banco da equipe não configurado');
- const res=await fetch(DB+path,{...options,headers:{apikey:key,'Content-Type':'application/json',...options.headers},signal:AbortSignal.timeout(10000)});
+ const headers=new Headers(options.headers||{});
+ headers.set('apikey',key);headers.set('Content-Type','application/json');
+ // Legacy JWT credentials require the bearer role; opaque sb_secret keys use apikey only.
+ if(/^eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(key))headers.set('Authorization','Bearer '+key);else headers.delete('Authorization');
+ const res=await fetch(DB+path,{...options,headers,signal:AbortSignal.timeout(10000)});
  if(!res.ok)throw new Error('Falha no banco da equipe: '+res.status);
  const body=await res.text();return body?JSON.parse(body):null;
 }
