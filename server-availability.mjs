@@ -17,5 +17,5 @@ export default async function handler(req,res){
   if(!pending)pending=verify().then(ok=>{cached={ok,at:Date.now()};return ok;}).finally(()=>{pending=null;});
   await pending;
  }
- return res.status(cached.ok?200:503).json({ok:cached.ok,mode:'production',cloud:cached.ok,publicOrigin:gatewayOrigin()||nativeOrigin(),clientId:process.env.VISTORIA_GOOGLE_CLIENT_ID||null});
+ return res.status(cached.ok?200:503).json({ok:cached.ok,mode:'production',cloud:cached.ok,publicOrigin:gatewayOrigin()||nativeOrigin(),clientId:process.env.VISTORIA_GOOGLE_CLIENT_ID||null,revision:/^[0-9a-f]{40}$/.test(process.env.VERCEL_GIT_COMMIT_SHA||'')?process.env.VERCEL_GIT_COMMIT_SHA:null});
 }
