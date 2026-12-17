@@ -30,3 +30,30 @@ test('autorização pessoal automática funciona no Render, Vercel e gateway ape
   assert.equal(await attempt(),false);assert.equal(calls,1);
  }
 });
+
+test('reconexão tolera a espera do gateway e preserva a conta em falhas transitórias',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const {runInNewContext}=await import('node:vm');
+ const source=readFileSync(new URL('./google-drive-sync.js',import.meta.url),'utf8');
+ const start=source.indexOf('  async function restoreSession(');
+ const end=source.indexOf('  async function ensureGoogleSession(',start);
+ assert.ok(start>=0&&end>start);
+ let timeout=0,forgot=0,consent=false;
+ const button={};
+ const context={appUpdatePriority:false,validToken:()=>false,sessionCheck:null,sessionWanted:()=>true,connecting:false,navigator:{onLine:true},sessionRetryAt:0,sessionGeneration:0,sessionNeedsConsent:false,enabled:false,sessionMessage(){},$:()=>button,sessionIndicator(){},display(){},rememberWeeklySubject(){forgot++},AbortSignal:{timeout(ms){timeout=ms;return undefined}},fetch:async()=>({ok:false,status:503,json:async()=>({})})};
+ const restore=runInNewContext(source.slice(start,end)+'\nrestoreSession',context);
+ assert.equal(await restore(),false);
+ assert.equal(timeout,85000);
+ assert.equal(forgot,0);
+ assert.equal(context.sessionNeedsConsent,false);
+ assert.equal(context.sessionCheck,null);
+ assert.equal(button.textContent,'Google — tentando reconectar');
+ assert.ok(context.sessionRetryAt>Date.now());
+ context.fetch=async()=>({ok:false,status:401,json:async()=>({})});
+ assert.equal(await restore({force:true}),false);
+ assert.equal(context.sessionNeedsConsent,true);
+ assert.equal(forgot,1);
+ assert.equal(button.textContent,'Reconectar Google');
+ const manual=source.slice(source.indexOf('  async function startConnection()'),start);
+ assert.ok(manual.includes('if(sessionWanted()&&!sessionNeedsConsent){await restoreSession({force:true});return;}'));
+});
