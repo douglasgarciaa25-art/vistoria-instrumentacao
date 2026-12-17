@@ -104,3 +104,25 @@ test('atualização automática aguarda abertura, interação e sincronização'
  assert.match(source,/!window\.VistoriaGoogleDrive\.isSyncBusy\(\)/);
  assert.match(source,/nextAutoAttempt=Date\.now\(\)\+60000/);
 });
+
+test('versão offline muda automaticamente quando um arquivo muda, sem incrementar v371',async()=>{
+ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {buildAppWorker}=await import('./app-worker-release.mjs');
+ const root=await mkdtemp(join(tmpdir(),'vistoria-release-'));
+ try{
+  await writeFile(join(root,'sw.js'),"const CACHE='vistoria-shell-v371-test';\nconst FILES=['/','/index.html','/layout.js'];\n");
+  await writeFile(join(root,'index.html'),'HTML');
+  await writeFile(join(root,'layout.js'),'primeira versão');
+  const a=await buildAppWorker(root),b=await buildAppWorker(root);
+  assert.equal(a.revision,b.revision);
+  assert.match(a.worker,new RegExp('-build-'+a.revision));
+  await writeFile(join(root,'layout.js'),'segunda versão');
+  const c=await buildAppWorker(root);
+  assert.notEqual(a.revision,c.revision);
+  assert.notEqual(a.worker,c.worker);
+  await rm(join(root,'layout.js'));
+  await assert.rejects(buildAppWorker(root));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
