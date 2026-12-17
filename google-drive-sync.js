@@ -441,7 +441,9 @@
   async function startConnection() {
     if (running || connecting) return;
     if (validToken()) { enabled=true; await syncTeam(); void sync(); return; }
-    if(sessionCheck){await sessionCheck;if(validToken())return;display('Toque em Conectar Google para autorizar novamente, se necessário.');return;}
+    if(sessionCheck){await sessionCheck;return;}
+    // Transient failures must not force a new OAuth authorization or change the active account.
+    if(sessionWanted()&&!sessionNeedsConsent){await restoreSession({force:true});return;}
     const clientId=$('gdrive-client-id')?.value.trim();
     if (!/^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId||'')) {
       display('Informe um ID do cliente OAuth do Google válido.',true);return;
@@ -487,7 +489,7 @@
     $('gdrive-connect').textContent='Restaurando conexão Google…';
     sessionCheck=(async()=>{
       try{
-        const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(15000)});
+        const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(85000)});
         const result=await response.json().catch(()=>({}));
         if(generation!==sessionGeneration||!sessionWanted())return false;
         if(!response.ok||!result.access_token){
@@ -2460,7 +2462,7 @@
   async function ensurePersistentForSync(){
    if(persistentSessionConfirmed)return true;
    // A temporary error is not a reason to revoke an otherwise valid session.
-   const r=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(15000)});
+   const r=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(85000)});
    if(r.ok){
     const saved=await r.json(),current=await teamRequest();
     if(!saved.subject||saved.subject!==current.member?.google_subject)throw Error('Conta Google da conexão automática diferente da conta atual.');
@@ -3199,7 +3201,6 @@
       if(validToken()){enabled=true;void checkFrontSync();schedule(1000);scheduleTeamSync(1500);return;}
       enabled=false;
       if(sessionWanted()){
-        if(!sessionNeedsConsent)$('gdrive-connect').textContent='Restaurando conexão Google…';
         $('gdrive-disconnect').hidden=false;
         if(!navigator.onLine){
           sessionMessage('Offline. A conta será verificada quando a internet voltar.');
