@@ -35,7 +35,7 @@
     clearTimeout(timeout);channel.port1.close();
     if(sw.controller!==worker)return;
     const version=event.data?.version;
-    if(event.data?.type==='VISTORIA_APP_VERSION'&&/^v[0-9]+$/.test(version))activeVersion=version;
+    if(event.data?.type==='VISTORIA_APP_VERSION'&&/^v[0-9]+$/.test(version)){const revision=event.data?.revision;activeVersion=version+(/^[0-9a-f]{16}$/.test(revision||'')?' · '+revision.slice(0,8):'');}
     paintVersion();
    };
    try{worker.postMessage({type:'GET_VISTORIA_APP_VERSION'},[channel.port2]);}catch{clearTimeout(timeout);channel.port1.close();}
