@@ -214,12 +214,30 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
  }catch(e){const msg=String(e.message||e).slice(0,250);if(/Google Planilhas: (401|403|429|5\d\d)|timeout|aborted|Falha no banco|fetch failed/i.test(msg))throw e;await finish(j,'conflict',msg);stats.conflicts.push({unit:j.unit,os:j.target.os,reason:msg});}}
  return stats;
 }
-export async function runWeeklyFastSync({request=weeklyGoogleRequest,db=teamDb,readOnly=false,deadline=Date.now()+35000,jobId}={}){
- const tools=googleAdapter(request),before=jobId&&!readOnly?{summary:[]}:await refreshInstrumentation(tools,db);
- if(readOnly)return {summary:before.summary,pending:0,synced:0,conflicts:[],readOnly:true};
- const result=await syncDirectInstrumentation(tools,C,db,deadline,jobId);
- if(result.synced>0)await refreshInstrumentation(tools,db);
- return {summary:before.summary,...result};
+// The queue takes priority over the full dashboard refresh when a confirmed
+// source snapshot exists. The writer still validates the live sheet and uses
+// the same shared lease; a successful write is never assumed from the queue.
+export async function runWeeklyFastSync({request=weeklyGoogleRequest,db=teamDb,readOnly=false,deadline=Date.now()+35000,jobId,refresh=refreshInstrumentation,sync=syncDirectInstrumentation}={}){
+ const tools=googleAdapter(request);
+ if(readOnly){const before=await refresh(tools,db);return {summary:before.summary,pending:0,synced:0,conflicts:[],readOnly:true};}
+ if(jobId){
+  const result=await sync(tools,C,db,deadline,jobId);
+  if(result.synced>0)await refresh(tools,db);
+  return {summary:[],...result};
+ }
+ const queued=await db('vistoria_weekly_direct_jobs?state=eq.pending&select=id&order=created_at.asc,id.asc&limit=1');
+ const source=queued?.length?(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload:null;
+ if(queued?.length&&source?.source_id===SOURCE&&Array.isArray(source.groups)&&source.groups.length){
+  const result=await sync(tools,C,db,deadline);
+  const after=await refresh(tools,db);
+  return {summary:after.summary,...result};
+ }
+ // Bootstrap or an empty queue: refresh the source first. A job may arrive
+ // during this refresh, so still check the queue before releasing the lease.
+ const before=await refresh(tools,db);
+ const result=await sync(tools,C,db,deadline);
+ const after=result.synced>0?await refresh(tools,db):before;
+ return {summary:after.summary,...result};
 }
 
 // Immediate save/retry uses exactly the same database lease as the scheduled writer.
