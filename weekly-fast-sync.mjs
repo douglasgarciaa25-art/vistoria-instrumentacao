@@ -132,7 +132,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
  const str=v=>String(v??'').trim();
  const p=(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))[0]?.original_payload;
  if(p?.source_id!==spreadsheet_id)throw Error('Fonte incorreta. Escrita suspensa.');
- const bindings=await db('vistoria_weekly_direct_binding?order=unit.asc'),jobs=await db('vistoria_weekly_direct_jobs?state=eq.pending'+(jobId?'&id=eq.'+encodeURIComponent(jobId):'')+'&order=created_at.asc,id.asc&limit=10');
+ const [bindings,jobs]=await Promise.all([db('vistoria_weekly_direct_binding?order=unit.asc'),db('vistoria_weekly_direct_jobs?state=eq.pending'+(jobId?'&id=eq.'+encodeURIComponent(jobId):'')+'&order=created_at.asc,id.asc&limit=10')]);
  if(!jobs.length)return {pending:0,synced:0,conflicts:[]};
  const meta=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id})).result;
  const specs=registeredAreaSpecs(meta.sheets);
@@ -153,8 +153,8 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   const [id,name]=specs[j.unit]?.[String(j.planned)]||[];const props=meta.sheets.find(s=>s.properties.sheetId===id)?.properties;if(!props||props.title!==name)throw Error('Aba original alterada');
   if(!registeredGroup(p.groups,j.unit))throw Error('Área não cadastrada para escrita');const g=p.groups.find(x=>x.name===name&&!x.read_only),n=g?.techs.indexOf(j.technician);if(n<0||n===undefined)throw Error('Coluna do técnico não encontrada');
   const firstCol=j.planned?6:5,total=firstCol+3*g.techs.length,ix=firstCol+3*n,last=weeklyCol(total);
-  const header=await cells(name,2,last);if(val(header[ix])!==j.technician||val(header[total])!=='Total'||val(header[0])!=='Ordem'||val(header[4])!==(j.planned?'HH Estimado':'HH'))throw Error('Cabeçalho mudou');
-  const live=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A3:'+last+props.gridProperties.rowCount})).result.values;if(!Array.isArray(live))throw Error('Leitura das linhas indisponível');
+  const [header,liveResponse]=await Promise.all([cells(name,2,last),tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A3:'+last+props.gridProperties.rowCount})]);if(val(header[ix])!==j.technician||val(header[total])!=='Total'||val(header[0])!=='Ordem'||val(header[4])!==(j.planned?'HH Estimado':'HH'))throw Error('Cabeçalho mudou');
+  const live=liveResponse.result.values;if(!Array.isArray(live))throw Error('Leitura das linhas indisponível');
   const matches=live.map((r,i)=>({r,row:i+3})).filter(({r})=>C.directRowKey({os:r[0],description:r[1],day:r[2],tag:r[3]})===C.directRowKey(j.target));
   if(matches.length>1)throw Error('OS duplicada/ambígua');
   let row,create=false;
