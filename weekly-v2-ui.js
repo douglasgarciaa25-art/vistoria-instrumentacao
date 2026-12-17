@@ -937,7 +937,7 @@
   const stillVisible=()=>visibleWeekly()&&week()===w&&request===seq;
   try{
    const own=pending.find(j=>j.id===lastSubmittedId);
-   if(own&&now-lastRetry>=30000){lastRetry=now;try{await api('POST',{action:'direct-retry',id:own.id})}catch{}}
+   if(own&&now-lastRetry>=15000){lastRetry=now;try{await api('POST',{action:'direct-retry',id:own.id})}catch{}}
    if(!stillVisible())return;
    const data=await api('GET');if(!stillVisible()||!data.direct)return;
    const changed=cacheUsed||snapshotKey(direct)!==snapshotKey(data.direct);
