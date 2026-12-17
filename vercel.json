@@ -32,7 +32,17 @@
       "src": "api/team-events.mjs",
       "use": "@vercel/node",
       "config": {
-        "maxDuration": 60
+        "maxDuration": 60,
+        "includeFiles": [
+          "*.js",
+          "*.html",
+          "*.css",
+          "*.png",
+          "*.svg",
+          "*.webmanifest",
+          "team-merge.mjs",
+          "team-live.mjs"
+        ]
       }
     },
     {
@@ -196,10 +206,10 @@
     {
       "src": "/sw.js",
       "headers": {
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-store, max-age=0",
         "Service-Worker-Allowed": "/"
       },
-      "continue": true
+      "dest": "/api/team-events.mjs?appWorker=1"
     },
     {
       "src": "/api/team-drive-callback",
