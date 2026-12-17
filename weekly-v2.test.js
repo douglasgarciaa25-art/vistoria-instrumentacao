@@ -849,3 +849,20 @@ test('lixeira automática mantém a rotina de retenção e trava antes da libera
  let status;await handler({method:'POST',headers:{authorization:'Bearer '+'a'.repeat(64)}},{setHeader(){},status(s){status=s;return this},json(){}});
  assert.equal(status,200);assert.deepEqual(calls,['acquire','finish','maintenance']);
 });
+
+test('rotina prioriza HH pendente quando existe referência confirmada',async()=>{
+ const {runWeeklyFastSync}=await import('./weekly-fast-sync.mjs');
+ const order=[];
+ const stats=await runWeeklyFastSync({
+  db:async p=>p.includes('direct_jobs')?[{id:'job'}]:[{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:[{}]}}],
+  refresh:async()=>{order.push('refresh');return {summary:[]};},
+  sync:async()=>{order.push('sync');return {pending:1,synced:1,conflicts:[]};}
+ });
+ assert.deepEqual(order,['sync','refresh']);assert.equal(stats.synced,1);
+});
+test('rotina sem referência inicializa a planilha antes de escrever; leitura não escreve',async()=>{
+ const {runWeeklyFastSync}=await import('./weekly-fast-sync.mjs');
+ const order=[],options={db:async p=>p.includes('direct_jobs')?[{id:'job'}]:[],refresh:async()=>{order.push('refresh');return {summary:[]};},sync:async()=>{order.push('sync');return {pending:0,synced:0,conflicts:[]};}};
+ await runWeeklyFastSync(options);assert.deepEqual(order,['refresh','sync']);
+ order.length=0;await runWeeklyFastSync({...options,readOnly:true});assert.deepEqual(order,['refresh']);
+});
