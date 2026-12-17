@@ -866,3 +866,20 @@ test('rotina sem referência inicializa a planilha antes de escrever; leitura n�
  await runWeeklyFastSync(options);assert.deepEqual(order,['refresh','sync']);
  order.length=0;await runWeeklyFastSync({...options,readOnly:true});assert.deepEqual(order,['refresh']);
 });
+
+test('salvamento rápido confirma somente após gravar na fila e não aguarda a planilha',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
+ const week=currentProgrammingWeek(),group={unit:'BV',planned:true,techs:['Edriel'],items:[{os:'1',description:'Teste',tag:'TAG',day:'SEGUNDA',planned_minutes:480,technicians:[{name:'Edriel',start:'',end:''}]}]};
+ const signature=C.directSignature([group],'BV');let stored=null,writes=0,syncs=0;
+ const db=async(p,o)=>{
+  if(p.includes('select=original_payload'))return [{original_payload:{source_id:'1fjnv6O0PC0zJXHYA3FimZLUfq5fw-_wx-u0tqPilLOk',groups:[group]}}];
+  if(p.startsWith('vistoria_weekly_direct_binding?'))return [{unit:'BV',week,signature}];
+  if(p==='vistoria_weekly_direct_jobs'&&o?.method==='POST'){writes++;stored={...JSON.parse(o.body),state:'pending',created_at:new Date().toISOString()};return [];}
+  if(p.includes('actor=eq.testsubject')&&p.includes('id=eq.'))return stored?[stored]:[];
+  return [];
+ };
+ const handler=makeHandler({auth:async()=>tech,db,hoursSync:async()=>{syncs++;return {state:'synced'};}});
+ const b={action:'direct-log',queue_only:true,week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit:'BV',planned:true,signature,row_key:C.directRowKey(group.items[0]),start:'08:00',end:'16:00',executed:true,technician:'Edriel'};
+ const first=await invoke(handler,'POST',b);assert.equal(first.status,200);assert.equal(first.body.state,'pending');assert.equal(first.body.job.id,b.id);assert.equal(first.body.job.end_min-first.body.job.start_min,480);assert.equal(writes,1);assert.equal(syncs,0);
+ const repeat=await invoke(handler,'POST',b);assert.equal(repeat.body.state,'pending');assert.equal(writes,1);assert.equal(syncs,0);
+});
