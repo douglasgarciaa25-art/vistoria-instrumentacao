@@ -587,10 +587,10 @@ test('remanejamento não confirmado bloqueia salvar, excluir, não executar e ab
  nodes.wdMoveEditor.hidden=true;assert.equal(context.wdDayPending(),false);nodes.wdMoveEditor.hidden=false;assert.equal(context.wdDayPending(),true);
  context.directSelected.day='QUINTA';assert.equal(context.wdRequireConfirmedDay(),true);local=[{state:'pending'}];assert.equal(context.wdRequireConfirmedDay(),false);assert.match(nodes.wdResult.textContent,/alteração local pendente/);local=[];
  context.directNew=true;nodes.wdMoveDay.value='SEXTA';assert.equal(context.wdDayPending(),false);
- assert.match(ui,/function submitDirect\(reset=false\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
- assert.match(ui,/function submitNotExecuted\(\)\{if\(!wdRequireConfirmedDay\(\)\)return/);
+ assert.match(ui,/function submitDirect\(reset=false\)\{if\(!reset&&!wdExecutionChosen\(true\)\)return;if\(!wdRequireConfirmedDay\(\)\)return/);
+ assert.match(ui,/function submitNotExecuted\(\)\{if\(!wdExecutionChosen\(true\)\|\|!\$\('wdNotExecuted'\)\.checked\|\|!wdRequireConfirmedDay\(\)\)return/);
  assert.match(ui,/function weeklyVistoriaDraft\(\)\{if\(wdDayPending\(\)\)return null/);
- assert.match(ui,/wdSave'\)\.disabled=!valid\|\|!fieldsOk\|\|!selected\|\|directBusy\|\|!!waiting\|\|movePending/);
+ assert.match(ui,/wdSave'\)\.disabled=!executionChosen\|\|!valid\|\|!fieldsOk\|\|!selected\|\|directBusy\|\|!!waiting\|\|movePending/);
  assert.match(ui,/C\.directRowKey\(v\)===C\.directRowKey\(\{\.\.\.x,day\}\)/);
  assert.match(ui,/directForm\(matches\[0\],false,technician\)/);
  assert.match(ui,/wdStart'\)\.value=entered\.start/);
