@@ -60,20 +60,22 @@ export function createHandler({db=teamDb,canEdit=weeklyGoogleCanEdit,run=runWeek
  }
  if(req.method!=='POST')return res.status(405).json({error:'Método inválido'});
  const key=String(req.headers?.authorization||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1];if(!key)return res.status(403).json({error:'Não autorizado'});
- let lease;try{lease=await db('rpc/vistoria_weekly_fast_acquire',{method:'POST',body:JSON.stringify({p_token:key})});if(!lease?.lease)return res.status(403).json({error:'Rotina indisponível ou não autorizada'});
+ let lease,leaseReleased=false;try{lease=await db('rpc/vistoria_weekly_fast_acquire',{method:'POST',body:JSON.stringify({p_token:key})});if(!lease?.lease)return res.status(403).json({error:'Rotina indisponível ou não autorizada'});
  const edit=await canEdit();if(!edit)throw Error('Conta central sem permissão de edição');
  const started=Date.now(),maintenanceNow=new Date(started);
  const stats=await run({readOnly:lease.mode!=='active',deadline:started+20000});
  const roster=lease.mode==='active'&&Date.now()-started<25000?await retryRoster(db):{rosterSynced:0,rosterConflicts:[]};
+ // Release the shared sheet writer before unrelated maintenance or notifications.
+ await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:lease.mode==='probe'?'probe_ok':'ok',p_detail:JSON.stringify({synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false,rosterSynced:roster.rosterSynced,rosterConflicts:roster.rosterConflicts.length})})});
+ leaseReleased=true;
  const maintenance=lease.mode==='active'?await maintenanceRun({db,started,now:maintenanceNow}):{state:'probe'};
  if(maintenance.task)console.info('VISTORIA_MAINTENANCE '+JSON.stringify(maintenance));
- await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:lease.mode==='probe'?'probe_ok':'ok',p_detail:JSON.stringify({synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false,rosterSynced:roster.rosterSynced,rosterConflicts:roster.rosterConflicts.length})})});
  if(lease.mode==='active'&&Date.now()-started<40000){try{await drainHoursPush(null,{db});}catch{}}
  if(lease.mode==='active'&&Date.now()-started<33000){try{await drainWeeklyReadyNotices({db,deadline:started+40000});}catch{}}
  if(lease.mode==='active'&&Date.now()-started<30000){try{await drainPendingLaunchNotices({db,deadline:started+40000});}catch{}}
  let archiveState='pending';if(lease.mode==='active'&&Date.now()-started<40000){try{archiveState=(await archiveSync({db,deadline:started+45000})).state;}catch{}}
  return res.status(200).json({archiveState,maintenance,ok:true,synced:stats.synced,conflicts:stats.conflicts?.length||0,readOnly:stats.readOnly||false,rosterSynced:roster.rosterSynced,rosterConflicts:roster.rosterConflicts.length});
- }catch(e){if(lease?.lease){const msg=String(e?.message||'Falha').slice(0,150);try{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:'error',p_detail:msg})})}catch{}}
+ }catch(e){if(lease?.lease&&!leaseReleased){const msg=String(e?.message||'Falha').slice(0,150);try{await db('rpc/vistoria_weekly_fast_finish',{method:'POST',body:JSON.stringify({p_lease:lease.lease,p_status:'error',p_detail:msg})})}catch{}}
  return res.status(503).json({error:'Sincronização não concluída. Confira acesso e status.'});}
  };
 }
