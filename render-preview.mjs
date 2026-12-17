@@ -1,4 +1,5 @@
 import {gatewayOrigin} from './app-origin.mjs';
+import {serveAppWorker} from './app-worker-release.mjs';
 import http from 'node:http';
 import {readFile,stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
@@ -56,7 +57,7 @@ const server=http.createServer(async(req,res)=>{
   const info=await stat(file);
   if(!info.isFile()){res.statusCode=404;return res.end();}
   res.setHeader('Content-Type',mime[path.extname(name)]||'application/octet-stream');
-  if(name==='sw.js'){res.setHeader('Service-Worker-Allowed','/');const sw=await readFile(file,'utf8');const version=operational()?'standby-operational-v2':'standby-preview-v1';return res.end(req.method==='HEAD'?undefined:sw.replace(/const CACHE='([^']+)'/,(_,v)=>"const CACHE='"+v+'-'+version+"'"));}
+  if(name==='sw.js'){return serveAppWorker(req,res,root,operational()?'':'standby-preview-v1');}
   if(name.endsWith('.html')){
    const html=await readFile(file,'utf8');
    const notice=operational()?'':banner;
