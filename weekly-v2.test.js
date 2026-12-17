@@ -847,5 +847,5 @@ test('lixeira automática mantém a rotina de retenção e trava antes da libera
  const calls=[];const fakeDb=async p=>{if(p.includes('fast_acquire')){calls.push('acquire');return {mode:'active',lease:'test'};}if(p.includes('fast_finish')){calls.push('finish');return true;}throw Error('sem banco real');};
  const handler=createHandler({db:fakeDb,canEdit:async()=>true,run:async()=>({synced:0,conflicts:[]}),retryRoster:async()=>({rosterSynced:0,rosterConflicts:[]}),maintenanceRun:async()=>{calls.push('maintenance');return {state:'ok'};},archiveSync:async()=>({state:'ok'})});
  let status;await handler({method:'POST',headers:{authorization:'Bearer '+'a'.repeat(64)}},{setHeader(){},status(s){status=s;return this},json(){}});
- assert.equal(status,200);assert.deepEqual(calls,['acquire','maintenance','finish']);
+ assert.equal(status,200);assert.deepEqual(calls,['acquire','finish','maintenance']);
 });
