@@ -5,7 +5,7 @@ import {readFile,stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {dispatch,readiness} from './portable-api.mjs';
+import {dispatch,hostedRevision,readiness} from './portable-api.mjs';
 import {connectionStatus,checkConnections} from './production-preflight.mjs';
 import {standbyOAuth} from './standby-drive.mjs';
 import {execFileSync} from 'node:child_process';
@@ -41,7 +41,7 @@ const server=http.createServer(async(req,res)=>{
    if(available||operational()){res.statusCode=302;res.setHeader('Location',available?primary+'/':'/');res.setHeader('Referrer-Policy','no-referrer');return res.end();}
    res.statusCode=503;res.setHeader('Content-Type','text/plain; charset=utf-8');return res.end('Hospedagens ainda indisponíveis. Preserve seus registros locais e tente novamente.');
   }
-  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:operational()?'standby-operational':'migration-preview',cloud:operational(),publicOrigin:gatewayOrigin()||process.env.VISTORIA_PUBLIC_ORIGIN||null,clientId:process.env.VISTORIA_GOOGLE_CLIENT_ID||null,apiConfigured:readiness().configured,revision:/^[0-9a-f]{40}$/.test(process.env.RENDER_GIT_COMMIT||'')?process.env.RENDER_GIT_COMMIT:null,connections:connectionStatus()}));}
+  if(url.pathname==='/healthz'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({ok:true,mode:operational()?'standby-operational':'migration-preview',cloud:operational(),publicOrigin:gatewayOrigin()||process.env.VISTORIA_PUBLIC_ORIGIN||null,clientId:process.env.VISTORIA_GOOGLE_CLIENT_ID||null,apiConfigured:readiness().configured,revision:hostedRevision(),connections:connectionStatus()}));}
   if(['/api/standby-drive-start','/api/standby-drive-callback'].includes(url.pathname))return await standbyOAuth(req,res,url);
   if(url.pathname.startsWith('/api/')){if(!operational()){res.statusCode=503;res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({error:'Aguardando confirmação das conexões compartilhadas'}));}return await dispatch(req,res,url);}
   if(!['GET','HEAD'].includes(req.method)){res.statusCode=405;return res.end();}
