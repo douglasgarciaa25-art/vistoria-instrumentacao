@@ -708,6 +708,21 @@ test('fila offline mantém lançamentos isolados por conta e por semana e os ree
  await O.enqueue(subject,w,{...body,id:'cccccccc-cccc-4ccc-cccc-cccccccccccc'},row);
  await O.run(subject,async()=>{throw Object.assign(Error('Os horários anteriores mudaram.'),{status:409});});assert.equal((await O.list(subject))[0].state,'conflict');
  await O.run(subject,()=>assert.fail('conflito não pode ser reenviado sozinho'));
+ // Old releases stored a transient binding failure as a permanent conflict.
+ const retryId='dddddddd-dddd-4ddd-addd-dddddddddddd',row2={...row,os:'102'};
+ await O.enqueue(subject,w,{...body,id:retryId,row_key:C.directRowKey(row2)},row2);
+ const saved=store.get('jobs').get(JSON.stringify([subject,retryId]));
+ store.get('jobs').set(saved.key,{...saved,state:'conflict',detail:'Aguardando atualização da programação vinculada. Nenhum lançamento efetuado.'});
+ let attempts=0;
+ await O.run(subject,async(method,week,b)=>{assert.equal(b.id,retryId);assert.equal(b.start,'07:00');assert.equal(b.end,'08:00');attempts++;throw Object.assign(Error('Há horas aguardando envio da programação anterior. Confira Envios.'),{status:409});});
+ assert.equal((await O.list(subject)).find(j=>j.id===retryId).state,'pending');
+ await O.run(subject,async(method,week,b)=>{assert.equal(b.id,retryId);attempts++;return {state:'pending'};});
+ assert.equal(attempts,2);assert.deepEqual((await O.list(subject)).map(j=>j.state),['conflict']);assert.equal((await O.list(another)).length,1);
+ // A deliberate retry uses the same id and still cannot bypass actual conflict validation.
+ assert.equal(await O.retry('outra-conta','cccccccc-cccc-4ccc-cccc-cccccccccccc'),false);assert.equal(await O.retry(subject,'cccccccc-cccc-4ccc-cccc-cccccccccccc'),true);
+ await O.run(subject,async(method,week,b)=>{assert.equal(b.id,'cccccccc-cccc-4ccc-cccc-cccccccccccc');throw Object.assign(Error('Os horários anteriores mudaram.'),{status:409});});assert.equal((await O.list(subject))[0].state,'conflict');
+ for(const message of ['Programação da área indisponível','Programação indisponível ou equipe em atualização. Horários preservados.','Outro apontamento foi recebido ou a programação mudou. Atualize a lista antes de tentar novamente.','Aguardando atualização da semana na planilha. Nenhum lançamento efetuado.'])assert.equal(O.temporary({status:409,message}),true);
+ for(const message of ['Os horários anteriores mudaram.','Já existem horários nesta coluna. Use Editar horas.','OS ambígua ou alterada na planilha. Atualize a lista.'])assert.equal(O.temporary({status:409,message}),false);
 });
 test('servidor recusa replay de apontamento pertencente a outra conta antes de acessar a planilha',async()=>{
  const handler=makeHandler({auth:async()=>tech,db:async()=>assert.fail('não pode acessar banco ou planilha')});
