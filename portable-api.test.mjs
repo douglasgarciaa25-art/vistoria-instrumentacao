@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readiness,matchRoute,dispatch} from './portable-api.mjs';
+import {hostedRevision,readiness,matchRoute,dispatch} from './portable-api.mjs';
 test('disabled without explicit configuration',()=>{assert.equal(readiness({VISTORIA_API_ENABLED:'true'}).enabled,false);});
 test('requires deliberate activation',()=>{
  const env={VISTORIA_PUBLIC_ORIGIN:'https://example.com',VISTORIA_GOOGLE_CLIENT_ID:'fake',SUPABASE_SECRET_KEY:'fake',VISTORIA_DRIVE_CLIENT_SECRET:'fake',VISTORIA_GOOGLE_ALLOWED_EMAILS:'fake'};
@@ -56,4 +56,11 @@ test('retenção de lixeira está disponível na contingência sem excluir dados
  const db=async()=>{throw Error('no real DB')};
  const result=await runMaintenance({db,started:1,clock:()=>1,now,trash:async opts=>{assert.equal(opts.db,db);return {expired:0,deleted:0,failed:0}}});
  assert.deepEqual(result,{task:'trash',state:'ok',expired:0,deleted:0,failed:0});
+});
+
+
+test('hosted revision accepts a native Railway or Render commit and fails closed otherwise',()=>{
+ const same='a'.repeat(40),other='b'.repeat(40);
+ for(const env of [{RAILWAY_GIT_COMMIT_SHA:same},{RENDER_GIT_COMMIT:same},{RENDER_GIT_COMMIT:same,RAILWAY_GIT_COMMIT_SHA:same}])assert.equal(hostedRevision(env),same);
+ for(const env of [{},{RAILWAY_GIT_COMMIT_SHA:'short'},{RENDER_GIT_COMMIT:same,RAILWAY_GIT_COMMIT_SHA:other},{RENDER_GIT_COMMIT:'bad',RAILWAY_GIT_COMMIT_SHA:same}])assert.equal(hostedRevision(env),null);
 });
