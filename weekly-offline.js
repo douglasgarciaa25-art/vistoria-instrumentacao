@@ -76,7 +76,12 @@ async function run(subject,request){
 }
 async function background(){
  const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(20000)});
- if(!response.ok)return {authenticated:false,pending:0};
+ if(!response.ok){
+  const d=await response.json().catch(()=>({}));
+  const denied=response.status===401&&(['SESSION_MISSING','SESSION_INVALID','SESSION_EXPIRED','GOOGLE_REAUTH_REQUIRED'].includes(d.code)||!d.code&&['Sessão não disponível','Sessão inválida','Renove a autorização Google','Google exige nova autorização'].includes(d.error))||response.status===403&&(d.code==='MEMBER_NOT_APPROVED'||!d.code&&d.error==='Conta não aprovada');
+  if(denied)return {authenticated:false,pending:0};
+  throw Error('Sessão temporariamente indisponível; apontamentos preservados.');
+ }
  const auth=await response.json();if(!validSubject(auth.subject)||!auth.access_token)return {authenticated:false,pending:0};
  const result=await run(auth.subject,async(method,week,body)=>{
   const session=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(20000)});

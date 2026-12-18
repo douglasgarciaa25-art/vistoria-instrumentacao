@@ -542,9 +542,9 @@ test('confirmação de equipamentos aguarda chamada concorrente e não declara s
 
 test('botão de sincronização autoriza sessão persistente e agenda somente envios da conta atual',async()=>{
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
- const block=src.slice(src.indexOf('  async function armBackgroundSync('),src.indexOf('  async function synchronizeEverything('));
+ const block=src.slice(src.indexOf('  function personalSessionRejection('),src.indexOf('  function recoverGoogleAuthorization('))+src.slice(src.indexOf('  async function armBackgroundSync('),src.indexOf('  async function synchronizeEverything('));
  let registered=[],jobs=[],status=200,subject='tech',confirmed=false;
- const context={persistentSessionConfirmed:true,queueMember:{google_subject:'tech'},validToken:()=>true,navigator:{serviceWorker:{getRegistration:async()=>({sync:{register:async t=>registered.push(t)}})}},window:{VistoriaBackground:{list:async()=>jobs}},fetch:async()=>({ok:status===200,status,json:async()=>({subject})}),AbortSignal,teamRequest:async()=>({member:{google_subject:'tech'}}),sessionIndicator:v=>{confirmed=v},enablePersistent:async()=>true,historyBusy:false,busy:false};
+ const context={persistentSessionConfirmed:true,queueMember:{google_subject:'tech'},validToken:()=>true,navigator:{serviceWorker:{getRegistration:async()=>({sync:{register:async t=>registered.push(t)}})}},window:{VistoriaBackground:{list:async()=>jobs}},fetch:async()=>({ok:status===200,status,json:async()=>status===401?{code:'SESSION_MISSING'}:{subject}}),AbortSignal,teamRequest:async()=>({member:{google_subject:'tech'}}),sessionIndicator:v=>{confirmed=v},enablePersistent:async()=>true,historyBusy:false,busy:false};
  vm.createContext(context);vm.runInContext(block,context);
  const member={google_subject:'tech'};
  jobs=[{subject:'other',state:'pending'}];assert.equal(await context.armBackgroundSync(member),true);assert.equal(registered.length,0);
@@ -1076,7 +1076,7 @@ test('equipe recupera resposta HTTP 200 não JSON sem reenviar POST às cegas',a
  const vm=await import('node:vm'),src=file('google-drive-sync.js');
  const block=src.slice(src.indexOf('  async function teamJsonRequest('),src.indexOf('  async function teamRequest('));
  let calls=0,invalid=2;const options={method:'GET'};
- const ctx={accessToken:'token',validToken:()=>true,navigator:{onLine:true},setTimeout:fn=>fn(),fetch:async()=>{calls++;return calls<=invalid?new Response('<html>erro</html>',{status:200}):Response.json({revision:9});}};
+ const ctx={accessToken:'token',recoverGoogleAuthorization(){},validToken:()=>true,navigator:{onLine:true},setTimeout:fn=>fn(),fetch:async()=>{calls++;return calls<=invalid?new Response('<html>erro</html>',{status:200}):Response.json({revision:9});}};
  const run=vm.runInNewContext(block+';teamJsonRequest',ctx);
  assert.equal((await run('/api/team-reports',options)).data.revision,9);assert.equal(calls,3);
  calls=0;invalid=1;await assert.rejects(run('/api/team-reports',{method:'POST'}),e=>e.status===503&&e.uncertain===true);assert.equal(calls,1);

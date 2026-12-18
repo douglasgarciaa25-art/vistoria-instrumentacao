@@ -14,6 +14,8 @@ export async function googleIdentity(req){
  const token=String(req.headers.authorization||'').match(/^Bearer ([A-Za-z0-9._~-]+)$/i)?.[1];
  if(!token)return null;
  const r=await fetch('https://oauth2.googleapis.com/tokeninfo?access_token='+encodeURIComponent(token),{cache:'no-store',signal:AbortSignal.timeout(8000)});
+ // Temporarily unavailable token verification is not proof of an invalid credential.
+ if(r.status===408||r.status===425||r.status===429||r.status>=500)throw Object.assign(Error('Verificação Google temporariamente indisponível'),{status:503});
  if(!r.ok)return null;
  const i=await r.json();
  if(!process.env.VISTORIA_GOOGLE_CLIENT_ID||i.aud!==process.env.VISTORIA_GOOGLE_CLIENT_ID||!(i.email_verified===true||i.email_verified==='true')||!i.sub||!i.email)return null;
