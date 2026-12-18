@@ -239,10 +239,10 @@
   const btn=$('wdOpenVistoria'),status=$('wdVistoriaStatus'),choice=$('wdVistoriaChoice'),select=$('wdVistoriaSelect'),matches=inspectionLookup.matches;
   btn.hidden=$('wdForm').hidden;status.hidden=!offer;choice.hidden=!offer||matches.length<2;
   btn.disabled=weeklyVistoriaOpening||directBusy||!offer||inspectionLookup.state==='loading'||inspectionLookup.state==='idle'||(matches.length>1&&!select.value);
-  btn.textContent=matches.length?'Abrir vistoria existente':inspectionLookup.state==='loading'?'Verificando vistoria da OS…':inspectionLookup.state==='error'?'Verificar vistoria novamente':'+ Nova vistoria vinculada à OS (opcional)';
+  btn.textContent=matches.length?(matches.length===1&&matches[0].draft?'Continuar rascunho da vistoria':'Abrir vistoria existente'):inspectionLookup.state==='loading'?'Verificando vistoria da OS…':inspectionLookup.state==='error'?'Verificar vistoria novamente':'+ Nova vistoria vinculada à OS (opcional)';
   btn.classList.toggle('secondary',!matches.length);
   btn.style.background=matches.length?'#2456a6':'';btn.style.color=matches.length?'#fff':'';
-  status.textContent=matches.length?(matches.length===1?'✓ Vistoria já vinculada à OS'+(matches[0].closed?' · Finalizada':'')+(matches[0].author?' · '+matches[0].author:''):'✓ '+matches.length+' vistorias vinculadas. Selecione a existente.'):inspectionLookup.state==='loading'?'Consultando vistorias existentes…':inspectionLookup.state==='error'?'Não foi possível confirmar a existência. Tente novamente antes de criar.':inspectionLookup.state==='none'?'Nenhuma vistoria vinculada encontrada.':'';
+  status.textContent=matches.length?(matches.length===1?'✓ Vistoria já vinculada à OS'+(matches[0].draft?' · Rascunho':matches[0].closed?' · Finalizada':'')+(matches[0].author?' · '+matches[0].author:''):'✓ '+matches.length+' vistorias vinculadas. Selecione a existente.'):inspectionLookup.state==='loading'?'Consultando vistorias existentes…':inspectionLookup.state==='error'?'Não foi possível confirmar a existência. Tente novamente antes de criar.':inspectionLookup.state==='none'?'Nenhuma vistoria vinculada encontrada.':'';
  }
  async function checkWeeklyInspection(offer){
   const key=inspectionKey(offer),seq=++inspectionLookupSeq;
@@ -251,7 +251,7 @@
    const matches=await lookupWeeklyInspections(offer);
    if(seq!==inspectionLookupSeq||inspectionKey(weeklyVistoriaDraft())!==key)return null;
    inspectionLookup={key,state:matches.length?'found':'none',matches};
-   const select=$('wdVistoriaSelect');select.replaceChildren(...matches.map(m=>new Option([m.number||('Vistoria '+m.id.slice(0,8)),m.author,m.closed?'Finalizada':''].filter(Boolean).join(' · '),m.id)));
+   const select=$('wdVistoriaSelect');select.replaceChildren(...matches.map(m=>new Option([m.number||('Vistoria '+m.id.slice(0,8)),m.author,m.draft?'Rascunho':m.closed?'Finalizada':''].filter(Boolean).join(' · '),m.id)));
    paintWeeklyInspection(weeklyVistoriaDraft());return matches;
   }catch(e){
    if(seq===inspectionLookupSeq&&inspectionKey(weeklyVistoriaDraft())===key){inspectionLookup={key,state:'error',matches:[]};paintWeeklyInspection(weeklyVistoriaDraft());}
@@ -664,15 +664,42 @@
   void (async()=>{try{if(ctx.orders.length)await query(ctx.orders,matches=>{for(const m of matches){const k=rowInspectionKey(m.os);if(!k)continue;if(!remote.has(k))remote.set(k,[]);remote.get(k).push(m);}});if(seq!==wdReportSequence)return;wdReportBatch.state='ready';}catch{if(seq!==wdReportSequence)return;wdReportBatch.state='error';}finally{if(seq===wdReportSequence){wdReportBatch.at=Date.now();wdReportPaint(wdReportContext());}}})();
  }
 
- let rowInspectionBatch={key:'',matches:new Set(),at:0,pending:false},rowInspectionSequence=0;
- function rowInspectionMarkup(os){return '<p class="wd-inspection-linked" data-wd-inspection-os="'+esc(rowInspectionKey(os))+'" hidden>✓ Vistoria vinculada à OS</p>';}
+ let rowInspectionBatch={key:'',matches:new Set(),at:0,pending:false},rowInspectionSequence=0,rowInspectionOpening=false;
+ function rowInspectionMarkup(os){return '<button type="button" class="wd-inspection-linked" data-wd-inspection-os="'+esc(rowInspectionKey(os))+'" hidden>✓ Vistoria vinculada à OS · Abrir</button>';}
  function paintRowInspections(){
   const rows=typeof historyItems!=='undefined'?historyItems:[];
   for(const el of view.querySelectorAll('[data-wd-inspection-os]')){
    const key=el.dataset.wdInspectionOs;
-   const local=key&&typeof weeklyLocalInspectionMatches==='function'&&weeklyLocalInspectionMatches(rows,key).length>0;
-   el.hidden=!(local||rowInspectionBatch.matches.has(key));
+   const matches=key&&typeof weeklyLocalInspectionMatches==='function'?weeklyLocalInspectionMatches(rows,key):[];
+   el.hidden=!(matches.length||rowInspectionBatch.matches.has(key));
+   if(!rowInspectionOpening)el.textContent=matches.length===1&&matches[0].draft?'Continuar rascunho vinculado':'✓ Vistoria vinculada à OS · Abrir';
   }
+ }
+ // Acesso ao mesmo rascunho diretamente pelo cartão, sem abrir ou gravar horas.
+ async function openRowInspection(button){
+  if(rowInspectionOpening||weeklyVistoriaOpening||directBusy||loadingWeek)return;
+  const g=wdGroup(),key=button.dataset.wdInspectionOs,cardKey=button.closest('[data-wd-row-key]')?.dataset.wdRowKey;
+  if(!g||!key||!cardKey)return;
+  if(!$('wdForm').hidden){
+   const offer=weeklyVistoriaDraft();
+   if(inspectionKey(offer)===key){$('wdOpenVistoria').click();return;}
+   notify('Salve ou feche o lançamento aberto antes de acessar outra vistoria.');return;
+  }
+  const source=g.items.find(x=>C.directRowKey(x)===cardKey)||(direct.jobs||[]).find(j=>j.unit===g.unit&&j.planned===g.planned&&j.target&&C.directRowKey(j.target)===cardKey)?.target;
+  if(!source||rowInspectionKey(source.os)!==key)return;
+  const entry={os:String(source.os),tag:String(source.tag||''),week:week(),unit:g.unit,planned:g.planned};
+  rowInspectionOpening=true;button.disabled=true;button.textContent='Abrindo vistoria…';
+  try{
+   const matches=await lookupWeeklyInspections(entry);
+   const current=wdGroup();
+   if(view.hidden||week()!==entry.week||current?.unit!==entry.unit||current?.planned!==entry.planned)return;
+   if(matches.length===1){await openExistingWeeklyVistoria(entry,matches[0]);return;}
+   if(matches.length>1&&wdValid()&&g.items.includes(source)&&wdActiveNames(g).length){
+    directForm(source,false);notify('Selecione a vistoria vinculada que deseja abrir.');return;
+   }
+   notify(matches.length?'Há mais de uma vistoria vinculada. Consulte o histórico e escolha a correta.':'Vistoria vinculada não encontrada. Atualize a lista.');
+  }catch(e){notify('Não foi possível abrir a vistoria: '+e.message);}
+  finally{rowInspectionOpening=false;button.disabled=false;paintRowInspections();}
  }
  function refreshRowInspections(){
   paintRowInspections();
@@ -835,6 +862,7 @@
   }finally{directBusy=false;controls.forEach(el=>el.disabled=false);$('wdTechnician').disabled=false;$('wdCancel').disabled=false;wdTimePreview();}
  }
  function directForm(x,isNew,selected,switching=false){if(directBusy)return;if(!switching)technicianDrafts.clear();if(x&&!isNew)wdRememberHeaderOs(x);directSelected=x;directNew=isNew;directPending=null;const g=wdGroup(),names=wdActiveNames(g);const select=$('wdTechnician');select.replaceChildren(...names.map(n=>new Option(n,n)));select.value=names.includes(selected)?selected:names.includes(g.own_tech)?g.own_tech:names[0]||'';displayedTechnician=select.value;$('wdTechnicianLabel').hidden=false;const slot=x?.technicians?.find(t=>t.name===select.value);const previous_start=C.directTime(slot?.start),previous_end=C.directTime(slot?.end);directEdit=previous_start&&previous_end?{previous_start,previous_end}:null;wdBatchInit();$('wdNewFields').hidden=!isNew;$('wdMoveDayFields').hidden=isNew||!x||g.read_only===true;$('wdMoveDay').value=x?.day||'';$('wdMoveReason').value='';$('wdMoveReasonLabel').hidden=true;$('wdMoveReason').required=false;const locked=!!x&&(x.executed==='SIM'||Number(x.team_total_minutes??x.total_minutes)>0||x.technicians?.some(t=>t.start||t.end||Number(t.minutes)>0));$('wdMoveDay').disabled=locked;$('wdMoveDaySave').disabled=true;wdInitMove(x,locked);$('wdExecutedLabel').hidden=!g.planned;$('wdExecuted').checked=false;$('wdNotExecuted').checked=false;$('wdReason').value='';$('wdFeedback').hidden=true;$('wdSelected').innerHTML=x?'<strong class="wd-os-number">OS '+esc(x.os)+'</strong><div class="wd-os-description">'+esc(x.description)+'</div><p class="wd-os-tag">'+esc([g.unit,x.tag].filter(Boolean).join(' · '))+'</p>'+($('wdMoveDayFields').hidden?'<p class="wd-os-day">Programação atual: <b>'+esc(x.day||'Sem dia')+'</b></p>':'')+'':'<strong>Nova corretiva</strong>';$('wdFormMode').textContent=directEdit?'EDIÇÃO':'NOVO LANÇAMENTO';$('wdPrevious').hidden=!directEdit;$('wdReset').hidden=!directEdit;$('wdPrevious').textContent=directEdit?'Horário atual: '+directEdit.previous_start+' – '+directEdit.previous_end:'';if(isNew)$('wdNewDay').value=C.monday(localToday())===week()?wdTodayName():$('wdDay').value||'SEGUNDA';for(const id of ['wdStart','wdEnd','wdOs','wdTag','wdDesc'])$(id).value='';$('wdForm').querySelector('h3').textContent=directEdit?'Editar horas':isNew?'Criar OS corretiva e lançar horas':'Apontar horas';$('wdSave').textContent=directEdit?'Salvar alteração':isNew?'Criar e lançar horas':'Salvar apontamento';if(directEdit){$('wdStart').value=directEdit.previous_start;$('wdEnd').value=directEdit.previous_end;$('wdStart').oninput();}wdTimePreview();$('wdResult').textContent='';$('wdForm').hidden=false;updateWeeklyVistoriaButton();wdFormFocus(true);$('wdForm').scrollIntoView({behavior:'smooth',block:'start'});}
+ for(const id of ['wdRows','wdCreatingRows'])$(id).addEventListener('click',e=>{const b=e.target.closest('[data-wd-inspection-os]');if(b)void openRowInspection(b);});
  $('wdCreatingRows').addEventListener('click',e=>{if(e.target.closest('[data-wd-view-jobs]'))wdShowTab('jobs');});
  $('wdRows').addEventListener('click',async e=>{const toggle=e.target.closest('[data-wd-difference-toggle]'),save=e.target.closest('[data-wd-difference-save]');if(!toggle&&!save)return;const wrap=(toggle||save).closest('.wd-difference'),form=wrap.querySelector('[data-wd-difference-form]');if(directBusy)return;if(toggle){form.hidden=!form.hidden;toggle.setAttribute('aria-expanded',String(!form.hidden));if(!form.hidden)form.querySelector('textarea').focus();
  else if(offlineRowsDeferred&&!hasOpenDifferenceForm()){
