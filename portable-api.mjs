@@ -1,5 +1,10 @@
 import {allowedOrigin} from './app-origin.mjs';
 import {Buffer} from 'node:buffer';
+export function hostedRevision(env=process.env){
+ const refs=[env.RENDER_GIT_COMMIT,env.RAILWAY_GIT_COMMIT_SHA].filter(value=>value!==undefined&&value!=='');
+ if(!refs.length||refs.some(value=>typeof value!=='string'||!/^[0-9a-f]{40}$/.test(value)||value!==refs[0]))return null;
+ return refs[0];
+}
 const routes = new Map([
  ['/api/technical-library',['./api/team.mjs',{technicalLibrary:'1'}]],
  ['/api/finalized-pdf-index',['./api/team-trash-retention.mjs',{pdfIndex:'1'}]],
