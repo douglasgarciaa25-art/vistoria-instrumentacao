@@ -782,11 +782,17 @@ test('checklist compacto inclui balanças e mantém quatro respostas',()=>{
 
 test('central de relatório agrupa pela área geral e preserva pontos de áreas novas ou sem cadastro',()=>{
  const source=readFileSync('workflow.js','utf8');
- const group=new Function(source.slice(source.indexOf(' function reportAreaGroups('),source.indexOf(' function setReportTab('))+';return reportAreaGroups;')();
- const rows=[{key:'a',r:{area:'Flotação'},doc:{meta:{reportArea:'BV'}}},{key:'b',r:{area:'DW'},doc:{meta:{}}},{key:'c',r:{},doc:{meta:{}}},{key:'d',r:{area:'Nova área'},doc:{meta:{}}}];
+ const history=readFileSync('history.js','utf8'),ctx={localStorage:{getItem:()=>null}};
+ vm.runInNewContext(history.slice(history.indexOf('function vistoriaAreaName('),history.indexOf('function vistoriaReportArea(')),ctx);
+ const group=new Function('vistoriaCanonicalAreaName',source.slice(source.indexOf(' function reportAreaGroups('),source.indexOf(' function setReportTab('))+';return reportAreaGroups;')(ctx.vistoriaCanonicalAreaName);
+ const rows=[{key:'a',r:{area:'Flotação'},doc:{meta:{reportArea:'BV'}}},{key:'b',r:{area:'DW'},doc:{meta:{}}},{key:'c',r:{},doc:{meta:{}}},{key:'d',r:{area:'Nova área'},doc:{meta:{}}},{key:'e',r:{area:'BRIT BVFR'},doc:{meta:{}}},{key:'f',r:{area:'BRIT/BVO'},doc:{meta:{}}},{key:'g',r:{area:'BVFR INST'},doc:{meta:{}}},{key:'h',r:{area:'DW ELÉTRICA'},doc:{meta:{}}}];
  const original=JSON.stringify(rows);
  const groups=new Map(group(rows));
- assert.equal(groups.get('BV')[0].key,'a');assert.equal(groups.get('DW')[0].key,'b');assert.equal(groups.get('Sem área')[0].key,'c');assert.equal(groups.get('Nova área')[0].key,'d');assert.equal(JSON.stringify(rows),original);
+ assert.equal(groups.get('BV INTS')[0].key,'a');assert.equal(groups.get('DW INTS')[0].key,'b');assert.deepEqual(groups.get('BVFR/BVO').map(r=>r.key),['e','f']);assert.equal(groups.get('BVFR INST')[0].key,'g');assert.equal(groups.get('DW ELÉTRICA')[0].key,'h');assert.equal(groups.get('Sem área')[0].key,'c');assert.equal(groups.get('Nova área')[0].key,'d');assert.equal(JSON.stringify(rows),original);
+ const screenshotAreas=[['BRIT BVFR',1],['BRIT/BVO',6],['BV',23],['BV INTS',7],['BVFR INST',4],['BVO',3],['C210',2],['DW',5],['DW ELÉTRICA',1]];
+ const screenshotRows=screenshotAreas.flatMap(([name,n])=>Array.from({length:n},(_,i)=>({key:name+'-'+i,r:{area:name},doc:{meta:{}}})));
+ const consolidated=new Map(group(screenshotRows));
+ assert.deepEqual(Object.fromEntries([...consolidated].map(([name,points])=>[name,points.length])),{'BV INTS':30,'BVFR INST':4,'BVFR/BVO':12,'DW ELÉTRICA':1,'DW INTS':5});assert.equal([...consolidated.values()].flat().length,52);
 });
 test('filtrar situação mantém seleção e exportador original da central de relatórios',()=>{
  const source=readFileSync('workflow.js','utf8');

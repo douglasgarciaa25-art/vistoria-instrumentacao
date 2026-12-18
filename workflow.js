@@ -153,12 +153,18 @@
  }
  function selectableRows(){
   const q=$('reportSearch').value,status=$('reportStatusFilter').value;
-  return scopedRows().filter(({r,doc})=>reportPointMatches({...r,pointWorkOrder:[r.pointWorkOrder,doc.meta?.workOrder,doc.meta?.number].filter(Boolean).join(' ')},q,status));
+  return scopedRows().filter(({r,doc})=>reportPointMatches({...r,area:[r.area,doc.meta?.reportArea,vistoriaCanonicalAreaName(doc.meta?.reportArea||r.area)].filter(Boolean).join(' '),pointWorkOrder:[r.pointWorkOrder,doc.meta?.workOrder,doc.meta?.number].filter(Boolean).join(' ')},q,status));
  }
- function reportAreaGroups(rows){
+ function reportAreaGroups(rows,canonical=vistoriaCanonicalAreaName){
   const grouped=new Map();
-  for(const row of rows){const area=String(row.doc.meta?.reportArea||row.r.area||'').trim()||'Sem área';if(!grouped.has(area))grouped.set(area,[]);grouped.get(area).push(row);}
-  return [...grouped].sort(([a],[b])=>a.localeCompare(b,'pt-BR',{numeric:true}));
+  // Mesmo catálogo e aliases da tela Início: agrupar apenas a visualização, sem regravar OS/pontos.
+  for(const row of rows){
+   const area=canonical(row.doc?.meta?.reportArea)||canonical(row.r?.area)||'Sem área';
+   const key=area.toLocaleLowerCase('pt-BR');
+   if(!grouped.has(key))grouped.set(key,{area,rows:[]});
+   grouped.get(key).rows.push(row);
+  }
+  return [...grouped.values()].map(g=>[g.area,g.rows]).sort(([a],[b])=>a.localeCompare(b,'pt-BR',{numeric:true}));
  }
  function setReportTab(tab){
   if(!reportPanels.has(tab))return;

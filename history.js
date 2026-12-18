@@ -663,7 +663,12 @@ async function createNew(){await guarded(async()=>{await persistCurrent();const 
 function weeklyLocalInspectionMatches(rows,os){
  const norm=v=>String(v??'').trim().normalize('NFC').toLocaleLowerCase('pt-BR'),key=norm(os);
  if(!key)return [];
- return (rows||[]).filter(row=>{const d=row?.document;return !!row?.id&&!!d&&[d.meta?.workOrder,d.pending?.fields?.pointWorkOrder,...(d.records||[]).map(p=>p.pointWorkOrder)].some(v=>norm(v)===key);}).map(row=>({id:row.id,author:row.document.meta?.author||'',number:row.document.meta?.number||'',closed:row.document.records?.length>0&&row.document.records.every(vistoriaPointClosed),remote:!!window.VistoriaTeamTrash?.known(row.id)}));
+ return (rows||[]).filter(row=>{const d=row?.document;return !!row?.id&&!!d&&[d.meta?.workOrder,d.pending?.fields?.pointWorkOrder,...(d.records||[]).map(p=>p.pointWorkOrder)].some(v=>norm(v)===key);}).map(row=>({id:row.id,author:row.document.meta?.author||'',number:row.document.meta?.number||'',draft:weeklyInspectionNeedsEditor(row.document),closed:!weeklyInspectionNeedsEditor(row.document)&&row.document.records?.length>0&&row.document.records.every(vistoriaPointClosed),remote:!!window.VistoriaTeamTrash?.known(row.id)}));
+}
+// A vistoria pode ter pontos já salvos e, ainda assim, um ponto em rascunho.
+function weeklyInspectionNeedsEditor(doc){
+ const p=doc?.pending;
+ return !doc?.records?.length||!!(p&&(p.editing!=null||p.fields?.tag||p.fields?.problem||p.fields?.pointWorkOrder||p.photos?.length));
 }
 async function lookupWeeklyInspections(entry){
  if(!historyReady||!db)throw Error('Histórico local indisponível.');
@@ -675,7 +680,10 @@ async function lookupWeeklyInspections(entry){
  return await window.VistoriaGoogleDrive.weeklyFindInspection(entry.os);
 }
 async function openExistingWeeklyVistoria(entry,match){
- if(match.remote)await window.VistoriaGoogleDrive.weeklyReceiveInspection(match.id);
+ if(!historyReady||!db)throw Error('Histórico local indisponível.');
+ // A vistoria já armazenada deve abrir inclusive sem internet, mesmo sendo compartilhada.
+ const local=await requestResult(db.transaction('reports').objectStore('reports').get(match.id));
+ if(!local&&match.remote)await window.VistoriaGoogleDrive.weeklyReceiveInspection(match.id);
  let opened=false;
  await guarded(async()=>{
   if(activeReportId!==match.id)await persistCurrent();
@@ -684,9 +692,17 @@ async function openExistingWeeklyVistoria(entry,match){
   if(activeReportId!==match.id){reset();activeReportId=row.id;fill(structuredClone(row.document));}
   weeklyVistoriaReturn={reportId:row.id,week:entry.week,unit:entry.unit,planned:entry.planned,os:entry.os,tag:entry.tag,draft:entry.draft||null,existing:true,initialFinalized:!!row.document.meta?.finalizedAt,initialDocument:JSON.stringify(data())};
   updateWeeklyVistoriaReturn();
-  document.dispatchEvent(new CustomEvent('vistoria-review-opened',{detail:{reportId:row.id}}));
-  document.querySelector('button[data-view="review"]')?.click();opened=true;
-  notify('Vistoria existente aberta. Nenhuma cópia foi criada.');
+  const draft=weeklyInspectionNeedsEditor(data());
+  if(draft){
+   // Não chamar openSavedPointEditor: isso pode substituir o ponto pendente pelo primeiro salvo.
+   document.querySelector('button[data-view="editor"]')?.click();
+   window.VistoriaInspectionEntry?.show();
+  }else{
+   document.dispatchEvent(new CustomEvent('vistoria-review-opened',{detail:{reportId:row.id}}));
+   document.querySelector('button[data-view="review"]')?.click();
+  }
+  opened=true;
+  notify(draft?'Rascunho aberto para continuar a edição.':'Vistoria existente aberta. Nenhuma cópia foi criada.');
  });
  return opened;
 }

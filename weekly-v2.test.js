@@ -321,6 +321,20 @@ test('localiza vistoria da OS exata de qualquer técnico, inclusive finalizadas 
  assert.match(src,/context.existing\|\|shared/);
 });
 
+test('OS vinculada abre rascunho no editor sem substituir dados ou consultar nuvem se já salvo',async()=>{
+ const src=readFileSync(new URL('./history.js',import.meta.url),'utf8');
+ const code=src.slice(src.indexOf('function weeklyLocalInspectionMatches('),src.indexOf('// Optional action from the hours form'));
+ const saved={id:'rascunho',document:{meta:{workOrder:'40538277'},records:[{tag:'PONTO-SALVO',pointWorkOrder:'40538277',status:'Pendente'}],pending:{fields:{pointWorkOrder:'40538277',tag:'PONTO-NOVO',problem:'Diagnóstico'},photos:[{src:'foto-original'}],editing:null}}};
+ const finished={id:'pronto',document:{meta:{workOrder:'40538278',finalizedAt:'2026-12-18'},records:[{pointWorkOrder:'40538278',status:'Corrigido'}],pending:{fields:{},photos:[],editing:null}}};
+ const rows=new Map([[saved.id,saved],[finished.id,finished]]),events=[];let activeDoc={meta:{},records:[]},received=0,persisted=0;
+ const ctx={historyReady:true,db:{transaction:()=>({objectStore:()=>({get:id=>rows.get(id),getAll:()=>[...rows.values()]})})},requestResult:async x=>x,activeReportId:'old',weeklyVistoriaReturn:null,persistCurrent:async()=>{persisted++;},guarded:async f=>f(),reset(){},fill:d=>{activeDoc=d;},data:()=>activeDoc,structuredClone,vistoriaPointClosed:p=>p.status==='Corrigido',updateWeeklyVistoriaReturn(){},notify(){},CustomEvent:class{constructor(type,o){this.type=type;this.detail=o.detail;}},document:{querySelector:s=>({click:()=>events.push(s)}),dispatchEvent:e=>events.push(e.type)},window:{VistoriaTeamTrash:{known:()=>true},VistoriaGoogleDrive:{weeklyReceiveInspection:async()=>{received++;}},VistoriaInspectionEntry:{show:()=>events.push('form')}}};
+ vm.runInNewContext(code,ctx);
+ const match=ctx.weeklyLocalInspectionMatches([saved],'40538277')[0];assert.equal(match.draft,true);assert.equal(match.closed,false);assert.equal(await ctx.openExistingWeeklyVistoria({os:'40538277',week:w,unit:'BV',planned:true},match),true);
+ assert.equal(received,0);assert.equal(persisted,1);assert.equal(ctx.activeReportId,saved.id);assert.equal(ctx.weeklyVistoriaReturn.reportId,saved.id);assert.equal(activeDoc.pending.fields.tag,'PONTO-NOVO');assert.equal(activeDoc.pending.photos[0].src,'foto-original');assert.equal(activeDoc.records[0].tag,'PONTO-SALVO');assert.deepEqual(events,['button[data-view="editor"]','form']);
+ events.length=0;assert.equal(await ctx.openExistingWeeklyVistoria({os:'40538278',week:w,unit:'BV',planned:true},{id:finished.id,remote:true}),true);assert.deepEqual(events,['vistoria-review-opened','button[data-view="review"]']);assert.equal(received,0);
+ const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Continuar rascunho vinculado/);assert.match(ui,/await openExistingWeeklyVistoria\(entry,matches\[0\]\)/);
+});
+
 test('cartão da OS exibe vistoria vinculada local ou da equipe sem confundir número parcial',()=>{
  const src=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
  const fn=src.slice(src.indexOf(' const rowInspectionKey='),src.indexOf(' function refreshRowInspections('));
