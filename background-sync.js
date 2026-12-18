@@ -141,7 +141,7 @@
  async function run(expectedSubject=null,foregroundSession=null,onlyId=null){
   const jobs=(await list()).filter(j=>j.state==='pending'&&(!onlyId||j.id===onlyId));
   if(!jobs.length)return {authenticated:false,pending:0};
-  const session=async()=>{if(foregroundSession)return await foregroundSession();const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(20000):undefined});return response.ok?await response.json():null;};
+  const session=async()=>{if(foregroundSession)return await foregroundSession();const response=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(20000):undefined});if(response.ok)return await response.json();if(response.status===401||response.status===403){const d=await response.json().catch(()=>({}));if(response.status===401&&(['SESSION_MISSING','SESSION_INVALID','SESSION_EXPIRED','GOOGLE_REAUTH_REQUIRED'].includes(d.code)||!d.code&&['Sessão não disponível','Sessão inválida','Renove a autorização Google','Google exige nova autorização'].includes(d.error))||response.status===403&&(d.code==='MEMBER_NOT_APPROVED'||!d.code&&d.error==='Conta não aprovada'))return null;}throw Error('Sessão temporariamente indisponível');};
   const auth=await session();if(!auth)return;
   if(!auth.subject||!auth.access_token||(expectedSubject!==null&&auth.subject!==expectedSubject))return;
   for(const job of prioritizeJobs(jobs.filter(j=>j.subject===auth.subject))){
@@ -184,7 +184,7 @@
      await checkpoint(job,lease,{stage:'consultando partes'});
      const staged=await request({...base,action:'upload-status'});
      if(!staged.ok){
-      if([400,403,404,409].includes(staged.status)){await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);continue;}
+      if([400,404,409].includes(staged.status)){await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);continue;}
       throw Error('Consulta de partes: HTTP '+staged.status);
      }
      const size=750000,total=Math.ceil(bytes.length/size);
@@ -216,7 +216,7 @@
      if(!Number.isSafeInteger(result.revision)||result.revision<=job.revision)throw Error('Recibo da revisão inválido');
      if(result.content_sha256!==undefined&&result.content_sha256!==job.hash)throw Error('Integridade do recibo não confirmada');
      await change(job,{document:null,state:'sent',newRevision:result.revision,finishedAt:new Date().toISOString(),lease:null,leaseUntil:0},lease);
-    }else if([400,403,404,409].includes(response.status))
+    }else if([400,404,409].includes(response.status))
      await change(job,{state:'conflict',lease:null,leaseUntil:0},lease);
     else throw Error('Confirmação de envio: HTTP '+response.status);
    }catch(error){

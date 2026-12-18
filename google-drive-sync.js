@@ -131,7 +131,8 @@
     if (!navigator.onLine) throw Error('Sem internet: os registros continuam salvos no aparelho.');
     if (!validToken()) {
       enabled = false;
-      throw Error('Autorização Google expirada. Toque em "Conectar Google Drive" novamente.');
+      if(sessionWanted()&&!sessionNeedsConsent){void restoreSession();throw Error('Conexão Google em renovação automática. Registros locais preservados.');}
+      throw Error('Autorização Google necessária. Toque em "Conectar Google Drive".');
     }
   }
   async function request(url, opts = {}) {
@@ -140,14 +141,14 @@
     headers.set('Authorization', 'Bearer ' + accessToken);
     const response = await fetch(url, {...opts, headers, cache:'no-store',signal:opts.signal||AbortSignal.timeout(60000)});
     if (response.status === 401) {
-      if(headers.get('Authorization')==='Bearer '+accessToken){accessToken='';enabled=false;void restoreSession();}
+      recoverGoogleAuthorization(headers.get('Authorization')?.slice(7),401);
       throw Error('Sessão Google em renovação. Os registros permanecem salvos; tente sincronizar novamente.');
     }
     if (!response.ok) {
       const msg = await response.text();
       let detail = msg;
       try { detail = JSON.parse(msg)?.error?.message || msg; } catch (_) {}
-      throw Error(`Drive ${response.status}: ${String(detail).slice(0,240)}`);
+      throw Object.assign(Error(`Drive ${response.status}: ${String(detail).slice(0,240)}`),{status:response.status});
     }
     return response;
   }
@@ -479,6 +480,23 @@
       authClient.requestAccessToken({prompt:localStorage.getItem(CONNECTED_KEY)==='1'?'':'consent'});
     }catch(e){connecting=false;logError(e)}
   }
+  // Só o endpoint de sessão, com um motivo explícito, pode exigir nova autorização.
+  function personalSessionRejection(status,result){
+    const reason=String(result?.code||'');
+    const error=String(result?.error||'');
+    if(status===401){
+      if(['SESSION_MISSING','SESSION_INVALID','SESSION_EXPIRED','GOOGLE_REAUTH_REQUIRED'].includes(reason))return 'login';
+      if(!reason&&['Sessão não disponível','Sessão inválida','Renove a autorização Google','Google exige nova autorização'].includes(error))return 'login';
+    }
+    if(status===403&&(reason==='MEMBER_NOT_APPROVED'||!reason&&error==='Conta não aprovada'))return 'blocked';
+    return '';
+  }
+  function recoverGoogleAuthorization(token,status,message){
+    if(token!==accessToken||!sessionWanted()||sessionNeedsConsent)return;
+    if(status!==401&&!(status===403&&/^(?:Entre com sua conta Google aprovada|Conta Google aprovada necessária|Conta não aprovada|Acesso não aprovado|Acesso à equipe não aprovado)\.?$/i.test(String(message||''))))return;
+    accessToken='';expiresAt=0;enabled=false;
+    void restoreSession();
+  }
   async function restoreSession({force=false}={}){
     if(appUpdatePriority)return false;
     if(validToken())return true;
@@ -493,10 +511,13 @@
         const result=await response.json().catch(()=>({}));
         if(generation!==sessionGeneration||!sessionWanted())return false;
         if(!response.ok||!result.access_token){
-          enabled=false;sessionNeedsConsent=response.status===401||response.status===403;if(sessionNeedsConsent)rememberWeeklySubject('');sessionRetryAt=Date.now()+(sessionNeedsConsent?300000:30000);sessionIndicator(false);
+          const rejection=personalSessionRejection(response.status,result);
+          enabled=false;sessionNeedsConsent=Boolean(rejection);
+          sessionRetryAt=Date.now()+(sessionNeedsConsent?300000:30000);
+          if(sessionNeedsConsent){rememberWeeklySubject('');sessionIndicator(false);}
           if(sessionNeedsConsent){
             $('gdrive-connect').textContent='Reconectar Google';
-            sessionMessage(response.status===403?'Conta não aprovada. Confira o acesso com o administrador.':'Autorize “Manter conectado” uma vez para renovar a sessão.');
+            sessionMessage(rejection==='blocked'?'Conta não aprovada. Confira o acesso com o administrador.':'Autorize “Manter conectado” uma vez para renovar a sessão.');
             display('Google precisa de autorização. Vistorias locais preservadas.',true);
           }else{
             $('gdrive-connect').textContent='Google — tentando reconectar';
@@ -595,6 +616,7 @@
         if(!data||typeof data!=='object'||Array.isArray(data)){
           throw Object.assign(Error('Resposta da equipe inválida; nova tentativa automática.'),{status:response.ok?503:response.status,uncertain:true});
         }
+        if(!response.ok)recoverGoogleAuthorization(token,response.status,data.error);
         return {response,data};
       }catch(e){
         if(attempt===attempts-1||[401,403,404,409].includes(e?.status))throw e;
@@ -1419,7 +1441,14 @@
     const conflictFields=[],failures=[],deferredDetails=[],conflictRecords=[];
     const recordConflict=(id,doc,reason)=>conflictRecords.push({id,label:conflictReportLabel(id,doc),reason:String(reason||'Revisão não confirmada').slice(0,600)});
     const defer=(id,reason)=>{const detail=id+': '+reason;if(deferredDetails.includes(detail))return;teamDeferred++;deferredDetails.push(detail);syncRecordFailures.set(id,reason);};
-    const failed=(id,e)=>{teamDeferred++;failures.push(id+': '+(e?.message||storageFailure(e)));if(typeof syncRecordFailures!=='undefined')syncRecordFailures.set(id,e?.message||storageFailure(e));};
+    let temporaryFailures=0;
+    const failed=(id,e)=>{
+      if(e?.syncPause)throw e;
+      teamDeferred++;failures.push(id+': '+(e?.message||storageFailure(e)));if(typeof syncRecordFailures!=='undefined')syncRecordFailures.set(id,e?.message||storageFailure(e));
+      // Não repetir dezenas de downloads quando a rede ou o serviço inteiro falha.
+      const temporary=[402,408,425,429,502,503,504].includes(e?.status)||['AbortError','TimeoutError'].includes(e?.name)||/Failed to fetch|NetworkError|Load failed/i.test(e?.message||'');
+      if(accessToken!==runToken||!validToken()||navigator.onLine===false||temporary&&++temporaryFailures>=2)throw Object.assign(Error('Conexão instável; vistorias preservadas para nova tentativa automática.'),{syncPause:true});
+    };
     const trashFailed=(id,e)=>{trashFailures++;trashPending++;trashDetails.push(id+': '+(e?.message||'Falha na lixeira'));failed(id,e);};
     if(typeof syncRecordFailures!=='undefined')syncRecordFailures.clear();
     try{
@@ -1753,7 +1782,7 @@
       if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(outcome,runToken);
       if(typeof scheduleEditorRecovery==='function')scheduleEditorRecovery(outcome,runToken);
       return outcome;
-    }catch(e){setResult('Equipe: sincronização pendente — '+(e.message||await syncFailureDetail(e)));if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(null,runToken);}
+    }catch(e){setResult('Equipe: sincronização pendente — '+(e.message||await syncFailureDetail(e)));if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(null,runToken);if(e?.syncPause)return {paused:true};}
     finally{teamRunning=false;}
   }
   window.addEventListener('online',()=>{if(validToken())void syncTeam();else void restoreSession();});
@@ -2117,14 +2146,14 @@
    if(!$('cloud-connection-state'))return;
    const online=navigator.onLine!==false,connected=validToken(),working=fullSyncRunning||frontPermissionBusy;
    const result=cloudOverviewState({online,connected,working,confirmed,alert,stages:frontStages});
-   const connection=$('cloud-connection-state');if(connection){connection.dataset.state=result.connection;connection.textContent=!online?'Sem internet':connected?'Conectado':connecting||sessionCheck?'Reconectando…':'Desconectado';}
+   const connection=$('cloud-connection-state');if(connection){connection.dataset.state=result.connection;connection.textContent=!online?'Sem internet':connected?'Conectado':connecting||sessionCheck||sessionWanted()&&!sessionNeedsConsent?'Reconectando…':'Desconectado';}
    const connect=$('gdrive-connect');if(connect)connect.hidden=connected;
    paintPersistentConnection();
    const button=$('gdrive-now');if(button){button.disabled=working;button.textContent=working?'Sincronizando…':'Sincronizar agora';}
    const last=$('cloud-last-sync'),stamp=connected&&queueMember?lastFrontConfirmation():0;
    if(last)last.textContent=stamp?(confirmed?'Última sincronização completa: ':'Última confirmação anterior: ')+new Date(stamp).toLocaleString('pt-BR'):'Sem confirmação completa nesta conta.';
    const bar=$('cloud-overview-progress');if(bar){bar.value=connected&&online?result.percent:0;}
-   const label=$('cloud-overview-stage');if(label){label.dataset.state=result.sync;label.textContent=!online?'Aguardando internet':!connected?'Aguardando conexão':working?frontProgressText(result.current,result.percent,frontStageAt):confirmed?'Todos os serviços confirmados':alert?'Sincronização com pendências · '+result.count+'/'+result.total+' confirmados':frontWaitReason?frontWaitReason+' · '+result.count+'/'+result.total+' confirmados':result.count+' de '+result.total+' serviços confirmados';}
+   const label=$('cloud-overview-stage');if(label){label.dataset.state=result.sync;label.textContent=!online?'Aguardando internet':!connected?(sessionWanted()&&!sessionNeedsConsent?'Aguardando reconexão automática':'Aguardando conexão'):working?frontProgressText(result.current,result.percent,frontStageAt):confirmed?'Todos os serviços confirmados':alert?'Sincronização com pendências · '+result.count+'/'+result.total+' confirmados':frontWaitReason?frontWaitReason+' · '+result.count+'/'+result.total+' confirmados':result.count+' de '+result.total+' serviços confirmados';}
    if(!connected){const metric=$('cloud-team-count');if(metric){metric.textContent='—';metric.dataset.state='unknown';}}
    const device=$('cloud-device-state');if(device){device.dataset.state=result.sync;device.textContent=({confirmed:'Confirmado',pending:'Com pendências',running:'Verificando',waiting:'A confirmar',offline:'Sem internet'}[result.sync]||'A confirmar');}
    const attention=$('cloud-attention');if(attention){attention.hidden=!alert||!online||!connected;const reason=$('cloud-attention-reason');if(reason)reason.textContent=fullSyncDetail||'Pendência confirmada. Consulte os detalhes da sincronização.';}
@@ -2463,17 +2492,19 @@
    if(persistentSessionConfirmed)return true;
    // A temporary error is not a reason to revoke an otherwise valid session.
    const r=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(85000)});
+   const saved=await r.json().catch(()=>({}));
    if(r.ok){
-    const saved=await r.json(),current=await teamRequest();
+    const current=await teamRequest();
     if(!saved.subject||saved.subject!==current.member?.google_subject)throw Error('Conta Google da conexão automática diferente da conta atual.');
     sessionIndicator(true);return true;
    }
-   if(r.status===401){
+   const rejection=personalSessionRejection(r.status,saved);
+   if(rejection==='login'){
     if(typeof historyBusy!=='undefined'&&historyBusy||typeof busy!=='undefined'&&busy)throw Error('Conclua a operação antes de autorizar a conexão automática.');
     if(await enablePersistent())return false;
     throw Error('Não foi possível ativar a conexão automática. Autorize o Google novamente.');
    }
-   throw Error(r.status===403?'Confira a autorização da conta na equipe.':'Conexão automática temporariamente indisponível.');
+   throw Error(rejection==='blocked'?'Confira a autorização da conta na equipe.':'Conexão automática temporariamente indisponível.');
   }
   async function synchronizeEverything(interactive=false){
    if(appUpdatePriority||manualReportPriority)return;
@@ -2499,7 +2530,7 @@
     if(appUpdatePriority||manualReportPriority){frontWaitReason=manualReportPriority?'Envio individual priorizado':'Atualização em andamento';return;}
     fullSyncDetail='';frontTeamOutcome=null;if(!retryTeamOnly){frontOtherConfirmation=null;resetFrontStages();frontStageAt=Date.now();}
     if(retryTeamOnly){
-     markFrontStage(1,'running');markFrontStage(6,'running');const team=await syncTeam();if(manualReportPriority)return;markTeamStages(team);
+     markFrontStage(1,'running');markFrontStage(6,'running');const team=await syncTeam();if(manualReportPriority)return;if(team?.paused)throw Error('Vistorias: conexão instável; nova tentativa automática.');markTeamStages(team);
      if(token!==accessToken||previousOther.epoch!==fullSyncEpoch||!validToken())return;
      if(editorOnlyPending(team)){fullSyncState='pending';fullSyncDetail='Vistoria aguardando salvamento ou conferência local.';frontFailureGate.reset();return;}
      if(!frontTeamOK(team)||!frontTrashOK(team))throw Error(frontTeamDescription(team));
@@ -2518,7 +2549,7 @@
     const weeklyOk=weekly.available===true&&weekly.pending===0&&weekly.conflicts===0;markFrontStage(5,weeklyOk?'ok':'pending');
     if(token!==accessToken||!validToken())return;
     if(appUpdatePriority||manualReportPriority)return;
-    markFrontStage(1,'running');markFrontStage(6,'running');let team=await syncTeam();if(manualReportPriority)return;markTeamStages(team);
+    markFrontStage(1,'running');markFrontStage(6,'running');let team=await syncTeam();if(manualReportPriority)return;if(team?.paused)throw Error('Vistorias: conexão instável; nova tentativa automática.');markTeamStages(team);
     const firstTeamLocal=frontTeamOK(team)&&frontTrashOK(team)?await digest(await reports()):null;
     if(appUpdatePriority||manualReportPriority)return;
     if(!await waitIdle())return;
@@ -2536,6 +2567,7 @@
     if(!await waitIdle()||token!==accessToken||!validToken())return;
     // Uma confirmação recente e sem alterações locais não precisa repetir a lixeira inteira.
     if(firstTeamLocal===null||firstTeamLocal!==await digest(await reports())||epoch!==fullSyncEpoch){markFrontStage(1,'running');markFrontStage(6,'running');frontTeamOutcome=null;team=await syncTeam();}
+    if(team?.paused)throw Error('Vistorias: conexão instável; nova tentativa automática.');
     if(frontTeamOutcome?.token===token)team=frontTeamOutcome.team;
     const teamOk=frontTeamOK(team)&&frontTrashOK(team);markTeamStages(team);
     if(appUpdatePriority||manualReportPriority||token!==accessToken||!validToken())return;
@@ -3286,7 +3318,7 @@
     const r=await fetch('/api/weekly-v2?week='+encodeURIComponent(week),{method,cache:'no-store',signal:AbortSignal.timeout(120000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,week})}:{})});
     const d=await r.json().catch(()=>({error:'Serviço de apontamento indisponível.'}));
     if(token!==accessToken||generation!==sessionGeneration)throw Object.assign(Error('Conta alterada. Atualize a semana.'),{status:403});
-    if(!r.ok||d.error){if(r.status===401||r.status===403&&/conta Google aprovada|conta do apontamento local/i.test(String(d.error||'')))rememberWeeklySubject('');throw Object.assign(Error(d.error||'Falha no apontamento.'),{status:r.status});}
+    if(!r.ok||d.error){recoverGoogleAuthorization(token,r.status,d.error);throw Object.assign(Error(d.error||'Falha no apontamento.'),{status:r.status});}
     if(method==='GET'&&d.member?.subject){rememberWeeklySubject(d.member.subject);try{await window.VistoriaWeeklyOffline?.saveSnapshot(d.member.subject,week,d);}catch{/* A falha do cache nunca impede o fluxo online. */}}
     return d;
   }
