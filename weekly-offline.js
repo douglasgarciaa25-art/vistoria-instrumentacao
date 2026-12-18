@@ -29,18 +29,26 @@ async function enqueue(subject,week,body,target,{inFlight=false}={}){
 }
 async function change(job,lease,patch){const changed=await tx(JOBS,'readwrite',(s,done)=>{const q=s.get(job.key);q.onsuccess=()=>{const old=q.result;if(!old||old.lease!==lease){done(false);return;}if(patch===null)s.delete(job.key);else s.put({...old,...patch});done(true);};});notify();return changed;}
 async function foregroundResult(job,{accepted=false,keep=false,detail=''}={}){return change(job,job.lease,accepted||!keep?null:{lease:null,leaseUntil:0,state:'pending',detail});}
-async function claim(job){const lease=crypto.randomUUID();return tx(JOBS,'readwrite',(s,done)=>{const q=s.get(job.key);q.onsuccess=()=>{const old=q.result;if(!old||old.state!=='pending'||old.leaseUntil>Date.now()){done(null);return;}const next={...old,lease,leaseUntil:Date.now()+300000};s.put(next);done(next);};});}
+async function claim(job){const lease=crypto.randomUUID();return tx(JOBS,'readwrite',(s,done)=>{const q=s.get(job.key);q.onsuccess=()=>{const old=q.result;if(!old||!retryable(old)||old.leaseUntil>Date.now()){done(null);return;}const next={...old,state:'pending',lease,leaseUntil:Date.now()+300000};s.put(next);done(next);};});}
 async function discard(subject,id){const changed=await tx(JOBS,'readwrite',(s,done)=>{const q=s.get(key(subject,id));q.onsuccess=()=>{if(q.result?.state==='conflict'&&!(q.result.leaseUntil>Date.now())){s.delete(q.result.key);done(true);}else done(false);};});notify();return changed;}
-function temporary(error){return !error?.status||error.status>=500||[408,425,429].includes(error.status)||/sincroniza[cç][aã]o em andamento|envios em andamento|equipe em atualiza[cç][aã]o|há envios ou altera[cç][oõ]es de equipe em aberto/i.test(String(error.message));}
+// A binding/roster refresh and an unavailable upstream are not conflicting edits.
+function recoverableDetail(message){return /^(?:Aguardando atualiza[cç][aã]o da (?:programa[cç][aã]o|semana)|Programa[cç][aã]o atualizada\.|Programa[cç][aã]o da área indisponível|Programa[cç][aã]o indisponível ou equipe em atualiza[cç][aã]o|Programa[cç][aã]o alterada\. Aguarde a confirma[cç][aã]o da nova semana|Há horas aguardando envio da programa[cç][aã]o anterior|Existem apontamentos aguardando sincroniza[cç][aã]o|Outro apontamento foi recebido ou a programa[cç][aã]o mudou|Esta OS já possui um apontamento aguardando sincroniza[cç][aã]o|Serviço de apontamento indisponível|Sessão indisponível|Conta alterada|Conta do apontamento local diferente)/i.test(String(message||''))||/sincroniza[cç][aã]o em andamento|envios em andamento|equipe em atualiza[cç][aã]o|há envios ou altera[cç][oõ]es de equipe em aberto/i.test(String(message||''));}
+async function retry(subject,id){
+ if(!validSubject(subject)||!validId(id))return false;
+ const changed=await tx(JOBS,'readwrite',(s,done)=>{const q=s.get(key(subject,id));q.onsuccess=()=>{const j=q.result;if(j?.state!=='conflict'||j.body?.action!=='direct-log'||j.leaseUntil>Date.now()){done(false);return;}s.put({...j,state:'pending',lease:null,leaseUntil:0});done(true);};});
+ notify();if(changed)void register();return changed;
+}
+function temporary(error){return !error?.status||error.status>=500||[402,408,425,429].includes(error.status)||recoverableDetail(error.message);}
+function retryable(job){return job.state==='pending'||job.state==='conflict'&&recoverableDetail(job.detail);}
 function errorFor(status,message){return Object.assign(Error(message||'Não foi possível confirmar o envio.'),{status});}
 function accepted(result){return ['synced','pending','conflict'].includes(result?.state);}
-function reportPending(j){return {id:j.id,unit:j.body.unit,week:j.week,planned:j.planned,technician:j.body.technician||'',target:j.target,state:j.state,detail:j.detail||'',action:j.body.action,reason:j.body.reason,day:j.body.day,start:j.body.start,end:j.body.end,reset:j.body.reset};}
+function reportPending(j){return {id:j.id,unit:j.body.unit,week:j.week,planned:j.planned,technician:j.body.technician||'',target:j.target,state:retryable(j)?'pending':j.state,detail:j.detail||'',action:j.body.action,reason:j.body.reason,day:j.body.day,start:j.body.start,end:j.body.end,reset:j.body.reset};}
 let running=false;
 async function run(subject,request){
  if(running||!validSubject(subject)||root.navigator?.onLine===false)return {pending:0};
  running=true;let count=0,announced=false;
- try{const rows=await list(subject);if(!rows.some(j=>j.state==='pending'&&!(j.leaseUntil>Date.now())))return {pending:rows.filter(j=>j.state==='pending').length,processed:0};announced=true;notify();for(const row of rows){
-  if(row.state!=='pending')continue;const job=await claim(row);if(!job)continue;
+ try{const rows=await list(subject);if(!rows.some(j=>retryable(j)&&!(j.leaseUntil>Date.now())))return {pending:rows.filter(retryable).length,processed:0};announced=true;notify();for(const row of rows){
+  if(!retryable(row))continue;const job=await claim(row);if(!job)continue;
   try{
    const b={...job.body,offline_subject:subject,offline_recorded_at:job.createdAt};
    let result;
@@ -63,7 +71,7 @@ async function run(subject,request){
    if(retry)break;
   }
  }
- const pending=(await list(subject)).filter(j=>j.state==='pending').length;return {pending,processed:count};
+ const pending=(await list(subject)).filter(retryable).length;return {pending,processed:count};
  }finally{running=false;if(announced)notify();}
 }
 async function background(){
@@ -79,5 +87,5 @@ async function background(){
  });
  return {...result,authenticated:true};
 }
-root.VistoriaWeeklyOffline={saveSnapshot,snapshot,list,enqueue,foregroundResult,discard,run,background,temporary,accepted,reportPending,sameTarget,isRunning:()=>running,register};
+root.VistoriaWeeklyOffline={saveSnapshot,snapshot,list,enqueue,foregroundResult,discard,retry,run,background,temporary,accepted,reportPending,sameTarget,isRunning:()=>running,register};
 })(globalThis);
