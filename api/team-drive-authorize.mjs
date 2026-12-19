@@ -20,6 +20,7 @@ export default async function handler(req,res){
  if(req.query?.weekly==='1'){const result=await weeklyFileAccess(member);return res.status(result.code).json(result.body);}
  const personal=req.query?.personal==='1';
  if(!member||(!personal&&member.role!=='admin'))return res.status(403).json({error:'Somente administrador'});
+ if(!personal&&process.env.VISTORIA_PUBLIC_ORIGIN==='https://vistoria-tecnica-contingencia.onrender.com')return res.status(200).json({url:process.env.VISTORIA_PUBLIC_ORIGIN+'/api/standby-drive-start'});
  const secret=process.env.vistoria_drive_client_secret||process.env.VISTORIA_DRIVE_CLIENT_SECRET;
  const client=process.env.VISTORIA_GOOGLE_CLIENT_ID;
  if(!secret||!client)return res.status(503).json({error:'OAuth não configurado'});

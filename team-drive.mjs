@@ -1,6 +1,7 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
 import {teamDb} from './team-auth.mjs';
 import {canonicalReport} from './team-merge.mjs';
+import {standbyCredential} from './standby-drive.mjs';
 export const reportContentHash=document=>createHash('sha256').update(canonicalReport(document),'utf8').digest('hex');
 async function config(){const rows=await teamDb('vistoria_drive_config?id=eq.1&select=folder_id,credential');return rows[0];}
 const API='https://www.googleapis.com/drive/v3/files';
@@ -9,7 +10,7 @@ async function token(){
  if(cached&&cached.expires>Date.now()+60000)return cached.value;
  const {VISTORIA_GOOGLE_CLIENT_ID:client_id,VISTORIA_DRIVE_REFRESH_TOKEN:envRefresh}=process.env;
  const client_secret=process.env.vistoria_drive_client_secret||process.env.VISTORIA_DRIVE_CLIENT_SECRET;
- let refresh_token=envRefresh;
+ let refresh_token=envRefresh||await standbyCredential();
  if(!refresh_token&&client_secret){
  const c=await config();
  if(c){const [iv,tag,data]=c.credential.split('.').map(x=>Buffer.from(x,'base64url'));const d=createDecipheriv('aes-256-gcm',createHash('sha256').update(client_secret).digest(),iv);d.setAuthTag(tag);refresh_token=Buffer.concat([d.update(data),d.final()]).toString('utf8');}
