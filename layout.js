@@ -14,6 +14,10 @@
  serverBadge.style.cssText='display:inline-flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;font-weight:600;line-height:1.2;color:inherit;white-space:nowrap;border:0;padding:0';
  const names={vercel:'Vercel',render:'Render',railway:'Railway'};
  const native={'vistoria-instrumentacao.vercel.app':'vercel','vistoria-tecnica-contingencia.onrender.com':'render','vistoria-tecnica-production.up.railway.app':'railway'}[location.hostname];
+ const officialUrl='https://vistoria-instrumentacao.douglasgarciaa25.workers.dev/';
+ const legacyNotice=document.createElement('div');legacyNotice.hidden=true;legacyNotice.className='card';legacyNotice.style.cssText='margin:8px;padding:10px;border:1px solid #e0b658';
+ legacyNotice.append(document.createTextNode('Esta instalação usa um endereço direto do servidor. Não apague os dados deste aplicativo. Se houver registros locais pendentes, mantenha-os neste aparelho até confirmar a sincronização. '));
+ const officialLink=document.createElement('a');officialLink.href=officialUrl;officialLink.target='_blank';officialLink.rel='noopener noreferrer';officialLink.textContent='Abrir endereço oficial';legacyNotice.append(officialLink);header.after(legacyNotice);
  const dot=document.createElement('i'),label=document.createElement('b');
  dot.setAttribute('aria-hidden','true');dot.style.cssText='display:block;width:7px;height:7px;border-radius:50%;flex:none';label.style.cssText='display:inline;font:inherit;color:inherit';
  serverBadge.append(dot,label);
@@ -22,23 +26,24 @@
  let serverCloudOverview=null,serverLastCheck=null,lastServerCheckAttempt=0;
  function paintServers(){
   const online=navigator.onLine!==false,confirmed=online&&Object.hasOwn(names,activeServer)&&statuses[activeServer]===true;
-  const unavailable=online&&!confirmed&&(native?statuses[native]===false:['vercel','render'].every(k=>statuses[k]===false));
+  const unavailable=online&&!confirmed&&(native?statuses[native]===false:Object.keys(names).every(k=>statuses[k]===false));
   const pending=online&&!confirmed&&!unavailable;
   label.textContent=confirmed?names[activeServer]:pending?(checkingServer||!serverChecked?'Verificando':'Não confirmado'):online?'Indisponível':'Sem internet';
   dot.style.background=confirmed?'#4ade80':pending?'#b9bac5':'#f87171';
   serverBadge.title=confirmed?names[activeServer]+' — servidor ativo':pending?'Disponibilidade ainda não confirmada — nova consulta automática':online?'Servidor indisponível na última consulta':'Sem conexão com a internet';
   serverBadge.setAttribute('aria-label',serverBadge.title);
+  if(typeof legacyNotice!=='undefined')legacyNotice.hidden=!native||!unavailable;
   if(serverCloudOverview){
-   for(const key of ['vercel','render']){
+   for(const key of Object.keys(names)){
     const node=serverCloudOverview.querySelector('[data-server="'+key+'"]'),state=statuses[key],active=confirmed&&activeServer===key;
     node.querySelector('.server-state').textContent=active?'● Em uso':state===true?'● Disponível':state===false?'● Indisponível':'● Não confirmado';
     node.querySelector('.server-state').style.color=state===true?'#187448':state===false?'#a33143':'#69707d';
    }
-   const both=statuses.vercel===true&&statuses.render===true;
-   const available=['vercel','render'].some(k=>statuses[k]===true);
-   serverCloudOverview.querySelector('.server-summary').textContent=!online?'Sem internet no aparelho':both?'Ambos disponíveis para redundância':available?'1 de 2 servidores disponíveis':'Disponibilidade ainda não confirmada';
+   const total=Object.keys(names).length,available=Object.keys(names).filter(k=>statuses[k]===true).length;
+   const both=available===total;
+   serverCloudOverview.querySelector('.server-summary').textContent=!online?'Sem internet no aparelho':available?available+' de '+total+' servidores disponíveis':'Disponibilidade ainda não confirmada';
    const compact=serverCloudOverview.parentElement?.querySelector('.server-compact-state');
-   if(compact){compact.textContent=!online?'Sem internet':both?'2 de 2 online':available?'1 de 2 online':'Não confirmado';compact.dataset.state=both?'ready':available?'limited':'unknown';}
+   if(compact){compact.textContent=!online?'Sem internet':available?available+' de '+total+' online':'Não confirmado';compact.dataset.state=both?'ready':available?'limited':'unknown';}
    serverCloudOverview.querySelector('.server-checked').textContent=serverLastCheck?'Última consulta: '+serverLastCheck.toLocaleTimeString('pt-BR'):'Aguardando consulta de disponibilidade';
   }
  }
@@ -115,7 +120,7 @@
  const storage=document.createElement('div');storage.id='view-cloud';storage.className='app-view';storage.innerHTML='<div class="view-heading"><div><p class="eyebrow">GOOGLE DRIVE</p><h2>Nuvem</h2></div></div>';
  cloud.id='googleCloudHost';
  meta.id='identification';home.append(history);editor.append(meta,$('form'));report.append(review);const extras=document.createElement('details');extras.className='card cloud-extras';const extrasTitle=document.createElement('summary');extrasTitle.textContent='Backup';extras.append(extrasTitle,backup);serverCloudOverview=document.createElement('section');serverCloudOverview.className='card';serverCloudOverview.id='serverCloudOverview';
- serverCloudOverview.innerHTML='<h3 style="margin:0 0 6px">Servidores e franquia gratuita</h3><p class="server-summary" style="font-weight:600;margin:6px 0"></p><p class="server-checked muted" style="font-size:12px;margin:6px 0 12px"></p><div style="display:grid;gap:10px"><div data-server="vercel" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Vercel · Principal</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Franquia Hobby: uso não confirmado</p><small>4 horas de CPU ativa e 1 milhão de invocações incluídas, entre outros limites.</small><p style="margin:8px 0 0"><a href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer">Consultar utilização oficial (%)</a></p></div><div data-server="render" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Render · Contingência</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Franquia Free: uso não confirmado</p><small>750 horas de instância por mês, compartilhadas no workspace; há também limites de tráfego e compilação.</small><p style="margin:8px 0 0"><a href="https://dashboard.render.com/" target="_blank" rel="noopener noreferrer">Consultar utilização oficial (%)</a></p></div></div><p class="muted" style="font-size:12px;margin:12px 0 0">A disponibilidade é consultada pelo mesmo diagnóstico do cabeçalho. Ela não confirma a igualdade de todos os registros; acompanhe a sincronização na nuvem abaixo. Percentuais só podem ser exibidos com dados oficiais da franquia.</p>';
+ serverCloudOverview.innerHTML='<h3 style="margin:0 0 6px">Servidores e franquia gratuita</h3><p class="server-summary" style="font-weight:600;margin:6px 0"></p><p class="server-checked muted" style="font-size:12px;margin:6px 0 12px"></p><div style="display:grid;gap:10px"><div data-server="vercel" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Vercel · Principal</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Franquia Hobby: uso não confirmado</p><small>4 horas de CPU ativa e 1 milhão de invocações incluídas, entre outros limites.</small><p style="margin:8px 0 0"><a href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer">Consultar utilização oficial (%)</a></p></div><div data-server="render" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Render · Contingência</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Franquia Free: uso não confirmado</p><small>750 horas de instância por mês, compartilhadas no workspace; há também limites de tráfego e compilação.</small><p style="margin:8px 0 0"><a href="https://dashboard.render.com/" target="_blank" rel="noopener noreferrer">Consultar utilização oficial (%)</a></p></div><div data-server="railway" style="border:1px solid #ddd9e5;border-radius:12px;padding:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>Railway · Terceira contingência</strong><strong class="server-state"></strong></div><p style="margin:8px 0 4px">Consumo: uso não confirmado</p><p style="margin:8px 0 0"><a href="https://railway.com/" target="_blank" rel="noopener noreferrer">Consultar utilização oficial</a></p></div></div><p class="muted" style="font-size:12px;margin:12px 0 0">A disponibilidade é consultada pelo mesmo diagnóstico do cabeçalho. Ela não confirma a igualdade de todos os registros; acompanhe a sincronização na nuvem abaixo. Percentuais só podem ser exibidos com dados oficiais da franquia.</p>';
  // Use only recent, explicitly recorded official dashboard readings.
  function hostingQuotaState(record,now){
   if(!record||!Number.isFinite(record.used)||record.used<0||!Number.isFinite(record.limit)||record.limit<=0||!Number.isFinite(record.at)||record.at>now||now-record.at>=86400000||!Number.isFinite(record.periodEnd)||record.periodEnd<=now)return {percent:null,label:record?'Leitura vencida ou inválida; atualizar':'Não informado',color:'#69707d'};

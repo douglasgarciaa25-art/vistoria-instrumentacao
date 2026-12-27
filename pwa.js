@@ -121,7 +121,8 @@
    }
   }
   reg.addEventListener('updatefound',watch);watch();if(navigator.onLine!==false)void checkVersion();
-  if(typeof setInterval==='function')setInterval(autoApply,2000);
+  if(typeof setInterval==='function'){setInterval(autoApply,2000);setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine!==false)void checkVersion();},300000);}
+  addEventListener('online',()=>void checkVersion());
   // Detecta atualizações instaladas enquanto o usuário estava em outro aplicativo.
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){markInteraction();watch();if(navigator.onLine!==false)void checkVersion();}});
  }).catch(()=>{state.textContent='Modo offline indisponível. O aplicativo funciona com internet.'});

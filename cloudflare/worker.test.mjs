@@ -222,3 +222,17 @@ test('Release approval does not reuse an earlier permissive readiness cache',asy
  assert.equal((await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true'})).status,200);
  assert.equal((await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true',APPROVED_RELEASES:JSON.stringify({vercel:'c'.repeat(40),render:'d'.repeat(40)})})).status,503);
 });
+
+
+test('Rolling release permits only the two explicitly approved revisions on Railway',async()=>{
+ const old='a'.repeat(40),next='b'.repeat(40),railway='https://vistoria-tecnica-production.up.railway.app';
+ const settings={...env,PRODUCTION_ENABLED:'true',RAILWAY_ORIGIN:railway,APPROVED_RELEASES:JSON.stringify({railway:[old,next]})};
+ for(const revision of [old,next,'c'.repeat(40),null]){
+  clearReadinessCache();globalThis.fetch=async(url)=>{const u=new URL(url);if(u.pathname==='/healthz')return Response.json({...standby,mode:u.origin===env.VERCEL_ORIGIN?'production':'standby-operational',revision});return new Response(u.hostname);};
+  const response=await worker.fetch(get('/'),settings);assert.equal(response.status,[old,next].includes(revision)?200:503);if(response.ok)assert.equal(await response.text(),new URL(railway).hostname);
+ }
+});
+test('Invalid rolling approvals fail closed',async()=>{
+ const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
+ for(const pins of [[],[a,a],[a,b,c],[a,'bad']]){setup(primary,standby);const r=await worker.fetch(get('/'),{...env,PRODUCTION_ENABLED:'true',APPROVED_RELEASES:JSON.stringify({vercel:pins})});assert.equal(r.status,503);}
+});

@@ -14,7 +14,12 @@ function releaseApproval(env){
  if(raw===undefined||raw===null)return {required:false,valid:true,pins:{}};
  try{
   const pins=JSON.parse(raw);
-  if(!pins||typeof pins!=='object'||Array.isArray(pins)||Object.keys(pins).length===0||Object.entries(pins).some(([key,value])=>!Object.hasOwn(hosts,key)||typeof value!=='string'||!/^[0-9a-f]{40}$/.test(value)))throw Error('invalid release pins');
+  if(!pins||typeof pins!=='object'||Array.isArray(pins)||Object.keys(pins).length===0)throw Error('invalid release pins');
+  for(const [key,value] of Object.entries(pins)){
+   const revisions=Array.isArray(value)?value:[value];
+   if(!Object.hasOwn(hosts,key)||revisions.length===0||revisions.length>2||new Set(revisions).size!==revisions.length||revisions.some(revision=>typeof revision!=='string'||!/^[0-9a-f]{40}$/.test(revision)))throw Error('invalid release pins');
+   pins[key]=revisions;
+  }
   return {required:true,valid:true,pins};
  }catch{return {required:true,valid:false,pins:{}};}
 }
@@ -31,7 +36,7 @@ async function probe({provider,origin},proxy,approval){
    ? data.mode==='production'
    : data.mode==='standby-operational' && ['complete','database','drive','weekly'].every(key=>data.connections?.[key]===true);
   const authReady=proxy ? data.publicOrigin===publicOrigin && data.clientId===clientId : provider!=='railway' || data.publicOrigin===origin;
-  const releaseReady=!approval.required||(approval.valid&&Object.hasOwn(approval.pins,provider)&&data.revision===approval.pins[provider]);
+  const releaseReady=!approval.required||(approval.valid&&Object.hasOwn(approval.pins,provider)&&approval.pins[provider].includes(data.revision));
   return {ready:data.ok===true && data.cloud===true && modeReady && authReady && releaseReady,status:response.status,releaseReady};
  }catch(error){
   const reason=['TimeoutError','AbortError','SyntaxError','TypeError'].includes(error.name)?error.name:'fetch-error';
