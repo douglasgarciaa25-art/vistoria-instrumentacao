@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const source=readFileSync(new URL('./layout.js',import.meta.url),'utf8');
+const paintSource=source.slice(source.indexOf(' function paintServers(){'),source.indexOf('\n paintServers();'));
+const setup=(native=null)=>{const context={native,navigator:{onLine:true},names:{vercel:'Vercel',render:'Render',railway:'Railway'},statuses:{vercel:false,render:false,railway:true},activeServer:'railway',serverChecked:true,checkingServer:false,serverCloudOverview:null,label:{},dot:{style:{}},serverBadge:{setAttribute(){}},legacyNotice:{hidden:true}};const paint=vm.runInNewContext(paintSource+'\npaintServers',context);return {context,paint};};
+test('Railway ativo é reconhecido com Vercel e Render indisponíveis',()=>{const {context,paint}=setup();paint();assert.equal(context.label.textContent,'Railway');assert.equal(context.dot.style.background,'#4ade80');});
+test('Railway não confirmado não significa todos indisponíveis',()=>{const {context,paint}=setup();context.activeServer=null;delete context.statuses.railway;paint();assert.equal(context.label.textContent,'Não confirmado');context.statuses.railway=false;paint();assert.equal(context.label.textContent,'Indisponível');});
+test('instalação direta indisponível mostra orientação sem redirecionar',()=>{const {context,paint}=setup('vercel');context.activeServer=null;paint();assert.equal(context.legacyNotice.hidden,false);assert.equal(context.label.textContent,'Indisponível');context.statuses.vercel=true;context.activeServer='vercel';paint();assert.equal(context.legacyNotice.hidden,true);});
+test('consulta periódica sem recarregar edições',()=>{const pwa=readFileSync(new URL('./pwa.js',import.meta.url),'utf8');assert.match(pwa,/setInterval\(\(\)=>\{if\(document\.visibilityState==='visible'&&navigator\.onLine!==false\)void checkVersion\(\);\},300000\)/);assert.match(pwa,/addEventListener\('online',\(\)=>void checkVersion\(\)\)/);assert.match(pwa,/home\?\.hidden===false/);assert.ok(source.includes('https://vistoria-instrumentacao.douglasgarciaa25.workers.dev/'));});
