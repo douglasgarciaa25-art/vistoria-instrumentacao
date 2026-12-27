@@ -1,4 +1,4 @@
-const CACHE='vistoria-shell-v377-diagnostico-pwa';
+const CACHE='vistoria-shell-v378-biblioteca-economica';
 importScripts('/background-sync.js','/weekly-v2-core.js','/weekly-offline.js');
 const FILES=['/technical-library.js','/photo-import-worker.js','/work-hours.js','/weekly-v2-core.js','/weekly-offline.js','/weekly-v2-ui.js','/background-sync.js','/point-identity.js','/point-trash.js','/management-tools.js','/voice-dictation.js','/trash-actions.js','/export-current.js','/point-actions.js','/pdf-import.js','/analysis-progress.js','/descritivo-core.js','/descritivo-guiado.js','/edit-saved.js','/workflow.js','/field-tools.js','/photo-markup.js','/photo-order.js','/enhancements.js','/layout.css','/cloud-dashboard.css','/layout.js','/google-drive-sync.js','/team-merge.mjs','/team-live.mjs','/','/index.html','/history.js','/form-wizard.js','/scale-template-static.js','/scale-template-integrator.js','/scale-pptx.js','/pdf-export.js','/improvements.js','/pwa.js','/pdf-lib.min.js','/manifest.webmanifest','/vistoria-icon-192.png','/vistoria-icon-512.png','/vistoria-logo.svg','/vistoria-notification-icon.png','/vistoria-notification-icon-v2.png','/vistoria-notification-badge-v2.png'];
 const PDF_ASSET_CACHE='vistoria-pdf-preview-5.4.624';
@@ -135,56 +135,5 @@ function admActivityOutside(date,start,end){
 
 self.addEventListener('sync',event=>{if(event.tag==='vistoria-weekly-offline')event.waitUntil((async()=>{const result=await self.VistoriaWeeklyOffline.background();for(const client of await self.clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage({type:'VISTORIA_WEEKLY_OFFLINE_CHANGED'});if(result.authenticated&&result.pending>0)throw Error('Apontamentos preservados para nova tentativa.');})());});
 
-/* Biblioteca privada: continuar downloads por lotes pequenos quando o navegador
-   conceder tempo de Background Sync. Não guardar tokens OAuth em disco. */
-const LIB_BG_KEY='vistoria-library-worker-state-v1',LIB_BG_TTL=7*86400000;
-function libBgOpen(){return new Promise((resolve,reject)=>{const q=indexedDB.open('vistoria-library-offline-v1',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('entries'))q.result.createObjectStore('entries');};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});}
-async function libBgRead(key){const db=await libBgOpen();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('entries','readonly'),q=tx.objectStore('entries').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});}finally{db.close();}}
-function libBgSame(a,b){return !!a&&!!b&&typeof a.subject==='string'&&!!a.subject&&typeof a.generation==='string'&&!!a.generation&&a.subject===b.subject&&a.generation===b.generation&&a.expires>Date.now();}
-async function libBgWrite(state,key,value,remove=false){const db=await libBgOpen();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('entries','readwrite'),s=tx.objectStore('entries'),q=s.get(LIB_BG_KEY);let ok=false;q.onsuccess=()=>{if(!libBgSame(q.result,state))return;ok=true;if(remove)s.delete(key);else s.put(value,key);};tx.oncomplete=()=>resolve(ok);tx.onerror=tx.onabort=()=>reject(tx.error||Error('Armazenamento indisponível'));});}finally{db.close();}}
-const libBgKey=(subject,id)=>JSON.stringify([subject,id]);
-const libBgRevision=f=>[f.sha256||'',f.modifiedTime||'',f.size||'',f.name].join('|');
-function libBgValid(v,f){return !!v&&v.rev===libBgRevision(f)&&v.blob instanceof Blob&&v.blob.size>0&&(!f.size||v.blob.size===Number(f.size))&&v.expires>Date.now();}
-async function libBgSession(state){
- if(!libBgSame(await libBgRead(LIB_BG_KEY),state))return null;
- const r=await fetch('/api/personal-session',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(15000)});
- const d=await r.json().catch(()=>({}));
- const denied=r.status===401&&(['SESSION_MISSING','SESSION_INVALID','SESSION_EXPIRED','GOOGLE_REAUTH_REQUIRED'].includes(d.code)||!d.code&&['Sessão não disponível','Sessão inválida','Renove a autorização Google','Google exige nova autorização'].includes(d.error))||r.status===403&&(d.code==='MEMBER_NOT_APPROVED'||!d.code&&d.error==='Conta não aprovada');
- if(denied){await libBgWrite(state,LIB_BG_KEY,null,true);return null;}
- if(!r.ok||!d.access_token||!d.subject)throw Error('Sessão temporariamente indisponível');
- if(d.subject!==state.subject){await libBgWrite(state,LIB_BG_KEY,null,true);return null;}
- return libBgSame(await libBgRead(LIB_BG_KEY),state)?d:null;
-}
-async function libBgRequest(state,query=''){
- const auth=await libBgSession(state);if(!auth)return null;
- const r=await fetch('/api/technical-library'+query,{cache:'no-store',headers:{Authorization:'Bearer '+auth.access_token},signal:AbortSignal.timeout(45000)});
- if(!r.ok)throw Error('Biblioteca temporariamente indisponível; fila preservada.');
- return r;
-}
-async function libBgWindows(){return (await self.clients.matchAll({type:'window',includeUncontrolled:true})).length>0;}
-async function libBgRun(){
- const state=await libBgRead(LIB_BG_KEY);if(!libBgSame(state,state)||self.navigator?.connection?.saveData)return;
- if(await libBgWindows())throw Error('Aplicativo aberto: fila em primeiro plano');
- const pending=await self.VistoriaBackground?.list?.();if(pending?.some(x=>x.subject===state.subject&&x.state==='pending'))throw Error('Prioridade para envio das vistorias');
- const response=await libBgRequest(state);if(!response)return;
- const d=await response.json();if(!Array.isArray(d.files)||d.teamVerified===false)throw Error('Catálogo não confirmado');
- const docs=d.files.filter(f=>f.source==='shared'&&typeof f.id==='string'&&/^[A-Za-z0-9_-]{10,200}$/.test(f.id)&&typeof f.name==='string');
- if(!await libBgWrite(state,libBgKey(state.subject,'catalog'),{docs,expires:Date.now()+LIB_BG_TTL}))return;
- let count=0;const started=Date.now();
- for(const f of docs){
-  if(!libBgSame(await libBgRead(LIB_BG_KEY),state))return;
-  if(self.navigator?.connection?.saveData)return;
-  const k=libBgKey(state.subject,f.id),cached=await libBgRead(k);if(libBgValid(cached,f))continue;
-  if(count>=2||Date.now()-started>35000||await libBgWindows())throw Error('Manuais pendentes: continuar quando o navegador permitir');
-  const size=Number(f.size),base='?id='+encodeURIComponent(f.id);let blob;
-  const partKey=offset=>libBgKey(state.subject,'partial:'+f.id+':'+offset);
-  if(Number.isSafeInteger(size)&&size>1048576){const parts=[];for(let offset=0;offset<size;offset+=1048576){if(!libBgSame(await libBgRead(LIB_BG_KEY),state))return;const end=Math.min(size-1,offset+1048575),length=end-offset+1,pk=partKey(offset),saved=await libBgRead(pk);let part=saved?.rev===libBgRevision(f)&&saved.expires>Date.now()&&saved.blob instanceof Blob&&saved.blob.size===length?saved.blob:null;if(!part){if(Date.now()-started>35000||await libBgWindows())throw Error('Download parcial preservado');const r=await libBgRequest(state,base+'&offset='+offset+'&limit=1048576');if(!r)return;if(r.status!==206||r.headers.get('content-range')!=='bytes '+offset+'-'+end+'/'+size)throw Error('Parte não confirmada');part=await r.blob();if(part.size!==length)throw Error('Parte incompleta');if(!await libBgWrite(state,pk,{rev:libBgRevision(f),blob:part,expires:Date.now()+LIB_BG_TTL}))return;}parts.push(part);}blob=new Blob(parts,{type:f.mimeType});}else{const r=await libBgRequest(state,base);if(!r)return;blob=await r.blob();}
-  if(!blob.size||(f.size&&blob.size!==Number(f.size))||(f.mimeType==='application/pdf'&&await blob.slice(0,5).text()!=='%PDF-'))throw Error('Arquivo incompleto');
-  if(/^[a-f0-9]{64}$/i.test(f.sha256||'')){const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join('');if(digest!==f.sha256.toLowerCase()){for(let offset=0;offset<size;offset+=1048576)await libBgWrite(state,partKey(offset),null,true);throw Error('Integridade do arquivo não confirmada');}}
-  if(!await libBgSession(state))return;
-  if(!await libBgWrite(state,k,{rev:libBgRevision(f),blob,expires:Date.now()+LIB_BG_TTL}))return;
-  if(Number.isSafeInteger(size)&&size>1048576)for(let offset=0;offset<size;offset+=1048576)await libBgWrite(state,partKey(offset),null,true);
-  count++;
- }
-}
-self.addEventListener('sync',event=>{if(event.tag==='vistoria-library-offline')event.waitUntil(libBgRun());});
+/* Biblioteca: downloads sob demanda; eventos legados não iniciam transferência. */
+self.addEventListener('sync',event=>{if(event.tag==='vistoria-library-offline')event.waitUntil(Promise.resolve());});
