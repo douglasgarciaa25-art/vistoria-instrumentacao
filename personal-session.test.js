@@ -82,19 +82,14 @@ test('verificação Google diferencia token inválido de indisponibilidade e man
  }finally{globalThis.fetch=original;if(old===undefined)delete process.env.VISTORIA_GOOGLE_CLIENT_ID;else process.env.VISTORIA_GOOGLE_CLIENT_ID=old;}
 });
 
-test('fila de biblioteca permanece intacta durante 401/403 genéricos, falhas de rede e resposta incompleta',async()=>{
+test('fila legada da biblioteca não busca sessão nem altera arquivos offline',async()=>{
  const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
  const source=readFileSync(new URL('./sw.js',import.meta.url),'utf8');
- const state={subject:'tech',generation:'g',expires:Date.now()+100000};
- let cleared=0,status=401,data={};
- const context={LIB_BG_KEY:'state',libBgSame:()=>true,libBgRead:async()=>state,libBgWrite:async()=>{cleared++},AbortSignal,fetch:async()=>Response.json(data,{status})};
- const run=runInNewContext(source.slice(source.indexOf('async function libBgSession('),source.indexOf('async function libBgWindows('))+';({libBgSession,libBgRequest})',context);
- for(const code of [401,403,429,503,200]){status=code;await assert.rejects(run.libBgSession(state),/temporariamente/);assert.equal(cleared,0);}
- status=403;data={code:'MEMBER_NOT_APPROVED'};assert.equal(await run.libBgSession(state),null);assert.equal(cleared,1);
- status=200;data={subject:'other',access_token:'fake'};assert.equal(await run.libBgSession(state),null);assert.equal(cleared,2);
- status=200;data={subject:'tech',access_token:'fake'};assert.equal((await run.libBgSession(state)).subject,'tech');
- context.fetch=async(url)=>String(url).includes('personal-session')?Response.json(data):Response.json({error:'indisponível'},{status:403});
- await assert.rejects(run.libBgRequest(state),/fila preservada/);assert.equal(cleared,2);
+ let syncHandler,network=0,storage=0;
+ const context={self:{addEventListener:(name,fn)=>{if(name==='sync')syncHandler=fn;}},fetch:()=>{network++;throw Error('Rede inesperada')},indexedDB:{open:()=>{storage++;throw Error('Acesso indevido ao offline')}}};
+ runInNewContext(source.slice(source.indexOf('/* Biblioteca: downloads sob demanda')),context);
+ let work;syncHandler({tag:'vistoria-library-offline',waitUntil:p=>{work=p;}});await work;
+ assert.equal(network,0);assert.equal(storage,0);
 });
 test('uma falha de autenticação em apontamento não elimina o técnico offline nem repete a mutação',async()=>{
  const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
