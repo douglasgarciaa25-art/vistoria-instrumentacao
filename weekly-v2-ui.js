@@ -111,7 +111,7 @@
   const job=await O.enqueue(subject,w,b,row,{inFlight:online});
   if(!online){await readLocalJobs();return {state:'local-pending',localId:job.id};}
   try{
-   const result=await window.VistoriaGoogleDrive.weeklyRequest('POST',w,{...(cacheUsed?b:body),id:b.id,offline_subject:subject});
+   const result=await window.VistoriaGoogleDrive.weeklyRequest('POST',w,{...(cacheUsed?b:body),id:b.id,offline_subject:subject,...(cacheUsed?{offline_recorded_at:job.createdAt}:{})});
    if(!O.accepted(result)||b.action!=='direct-log'&&result.state!=='synced')throw Object.assign(Error('Envio não confirmado.'),{status:503});
    await O.foregroundResult(job,{accepted:true});await readLocalJobs();return result;
   }catch(e){
