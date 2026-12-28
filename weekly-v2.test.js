@@ -912,3 +912,47 @@ test('salvamento rápido confirma somente após gravar na fila e não aguarda a 
  const first=await invoke(handler,'POST',b);assert.equal(first.status,200);assert.equal(first.body.state,'pending');assert.equal(first.body.job.id,b.id);assert.equal(first.body.job.end_min-first.body.job.start_min,480);assert.equal(writes,1);assert.equal(syncs,0);
  const repeat=await invoke(handler,'POST',b);assert.equal(repeat.body.state,'pending');assert.equal(writes,1);assert.equal(syncs,0);
 });
+
+test('replay offline prevalece nos horários da mesma OS sem apagar os outros lançamentos',async()=>{
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
+ const week=currentProgrammingWeek(),unit='BV',stamp=new Date().toISOString(),name='Roger';
+ const row={os:'101',description:'Atividade',tag:'TAG',day:'QUINTA',planned_minutes:60,technicians:[{name,start:'08:00',end:'10:00'},{name:'Douglas',start:'08:00',end:'09:00'}]};
+ const other={os:'102',description:'Outra',tag:'TAG',day:'QUINTA',planned_minutes:60,technicians:[{name,start:'12:00',end:'14:00'}]};
+ const group={unit,planned:true,techs:[name,'Douglas'],items:[row,other]},signature=C.directSignature([group],unit),jobs=[];
+ const db=async(p,o)=>{if(p.includes('select=original_payload'))return [{original_payload:{source_id:rosterSheetId,groups:[group]}}];if(p.startsWith('vistoria_weekly_direct_binding?'))return [{unit,week,signature}];if(p==='vistoria_weekly_direct_jobs'&&o?.method==='POST'){jobs.push(JSON.parse(o.body));return [];}return [];};
+ const handler=makeHandler({auth:async()=>tech,db,hoursSync:async()=>({state:'synced'})});
+ const base={action:'direct-log',week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit,planned:true,signature,row_key:C.directRowKey(row),start:'09:00',end:'11:00',technician:name,executed:true};
+ const replay={...base,offline_subject:tech.google_subject,offline_recorded_at:stamp};
+ assert.equal((await invoke(handler,'POST',base)).status,409);
+ assert.equal((await invoke(handler,'POST',replay)).status,200);
+ assert.equal(jobs[0].target.offline_priority,true);assert.equal(jobs[0].target.offline_previous_start,'08:00');assert.equal(jobs[0].target.offline_previous_end,'10:00');assert.equal(jobs[0].start_min,540);
+ assert.equal((await invoke(handler,'POST',{...replay,edit:true,previous_start:'07:00',previous_end:'08:00'})).status,200);
+ assert.equal((await invoke(handler,'POST',{...replay,start:'11:00',end:'13:00'})).status,409);
+ assert.equal((await invoke(handler,'POST',{...replay,offline_subject:'outra-conta'})).status,403);
+ assert.equal((await invoke(handler,'POST',{...replay,offline_recorded_at:'2020-01-01'})).status,409);
+ assert.equal((await invoke(handler,'POST',{...replay,reset:true,previous_start:'07:00',previous_end:'08:00'})).status,409);
+ assert.equal(jobs.length,2);assert.equal(row.technicians[1].end,'09:00');
+ const fresh={current_week:week,signatures:{BV:signature},groups:[group]};
+ assert.equal(C.rebaseDirectSubmission({...replay,signature:'old'},fresh,week,name).signature,signature);
+ assert.throws(()=>C.rebaseDirectSubmission(base,fresh,week,name));
+ assert.throws(()=>C.rebaseDirectSubmission({...replay,row_key:'missing'},fresh,week,name));
+});
+
+test('gravador offline substitui apenas as duas células de horário e preserva fórmulas',async()=>{
+ const {registeredAreaSpecs,registeredGroup}=await import('./weekly-area-registry.mjs');
+ const source=readFileSync('weekly-fast-sync.mjs','utf8');
+ const sync=vm.runInNewContext(source.slice(source.indexOf('async function syncDirectInstrumentation('),source.indexOf('// The queue takes priority'))+'\nsyncDirectInstrumentation',{registeredAreaSpecs,registeredGroup,weeklyCol:i=>String.fromCharCode(65+i),weeklyLayout:()=>({techs:['Roger','Douglas']}),markerAhead:()=>false});
+ const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
+ const week=currentProgrammingWeek(),name='Programadas BV INTS',unit='BV';
+ const row=['101','Atividade','QUINTA','TAG','1','SIM','08:00','10:00','02:00','08:00','09:00','01:00','03:00'];
+ const header=['Ordem','','','','HH Estimado','','Roger','','','Douglas','','','Total'];
+ const target={os:row[0],description:row[1],day:row[2],tag:row[3],offline_priority:true,work_schedule:{offline_replay:true}};
+ const group={unit,name,planned:true,techs:['Roger','Douglas'],items:[{...target,planned_minutes:60}]};
+ const signature=C.directSignature([group],unit),job={id:'j1',unit,week,signature,planned:true,technician:'Roger',target,start_min:540,end_min:660,executed:true};
+ const cell=(v,i)=>({formattedValue:v,userEnteredValue:[8,11,12].includes(i)?{formulaValue:'=HH'}:{stringValue:v},...([8,11,12].includes(i)?{effectiveValue:{numberValue:({8:2,11:1,12:3})[i]/24}}:{})});
+ let writes=0,final=[];
+ const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:[{properties:{sheetId:0,title:name,gridProperties:{rowCount:3}}}]}}),mcp__Google_Drive__get_spreadsheet_cells:async({ranges})=>({result:{sheets:[{properties:{title:name},data:[{rowData:[{values:ranges[0].includes('!A2:')?header.map((v,i)=>cell(v,i)):row.map(cell)}]}]}]}}),mcp__Google_Drive__get_spreadsheet_range:async({range})=>({result:{values:range.startsWith('A2:')?[header,row]:[row]}}),mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes++;assert.equal(requests.length,1);const u=requests[0].updateCells;assert.equal(u.range.startColumnIndex,6);assert.equal(u.range.endColumnIndex,8);row[6]='09:00';row[7]='11:00';}};
+ const db=async(path,opts)=>{if(opts?.method==='PATCH'){final.push(JSON.parse(opts.body));return [job];}if(path.includes('sheet_reference'))return [{original_payload:{source_id:rosterSheetId,groups:[group]}}];if(path.includes('direct_binding'))return [{unit,week,signature}];return [job];};
+ const result=await sync(tools,C,db,Date.now()+5000,'j1');assert.equal(result.synced,1,JSON.stringify(result));assert.equal(writes,1);assert.equal(row[9],'08:00');assert.equal(row[10],'09:00');assert.match(final[0].detail,/Prioridade offline.*08:00.*10:00/);
+ job.target.offline_priority=false;job.start_min=600;job.end_min=720;const denied=await sync(tools,C,db,Date.now()+5000,'j1');assert.equal(denied.synced,0);assert.equal(writes,1);
+});
