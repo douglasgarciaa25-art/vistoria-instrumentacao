@@ -7,7 +7,7 @@
  const section=document.createElement('details');
  section.className='card guided-description';
  section.innerHTML='<summary>Descritivo técnico guiado <span class="guide-count" id="guidedCount">0/6</span></summary>'
-  +'<p class="muted">Monte seu relato por etapas, somente com fatos informados. Hipóteses ficam separadas dos resultados confirmados.</p>'
+  +'<p class="muted">Monte seu relato por etapas, somente com fatos informados. Hipóteses separadas dos resultados confirmados; composição no aparelho, sem enviar informações para a IA.</p>'
   +'<p id="guidedProgress" class="muted" role="status" aria-live="polite">0 de 6 etapas preenchidas</p>'
   +'<progress id="guidedBar" value="0" max="6" aria-label="Progresso do descritivo"></progress>'
   +'<div id="guidedSteps" class="guided-steps" role="group" aria-label="Etapas do descritivo"></div>'
@@ -71,17 +71,17 @@
  function clearGuide(){
   for(const field of Object.values(fieldInputs))field.value='';
   preview.value='';
-  updatePreview();showStep(0);
+  progress.textContent=`0 de ${api.PARTS.length} etapas preenchidas`;
+  section.querySelector('#guidedCount').textContent='0/'+api.PARTS.length;section.querySelector('#guidedBar').value=0;stepButtons.forEach(button=>button.classList.remove('guide-step-done'));showStep(0);
   lastApplied=null;
   undoButton.hidden=true;
   status.textContent='';
  }
  for(const field of Object.values(fieldInputs))field.addEventListener('input',updatePreview);
  section.querySelector('#guidedNext').addEventListener('click',()=>{
-  const ordered=[...api.PARTS.slice(currentStep+1),...api.PARTS.slice(0,currentStep+1)];
-  const pending=ordered.find(part=>!fieldInputs[part.key].value.trim());
+  const pending=api.PARTS.find(part=>!fieldInputs[part.key].value.trim());
   if(!pending){status.textContent='Todas as perguntas estão preenchidas. Confira a prévia antes de acrescentar.';preview.closest('details').open=true;preview.focus();return;}
-  showStep(api.PARTS.indexOf(pending),true);
+  showStep(api.PARTS.indexOf(pending));fieldInputs[pending.key].focus();
   status.textContent='Próxima pergunta pendente: '+pending.label+'.';
  });
  section.querySelector('#guidedPrev').addEventListener('click',()=>showStep(currentStep-1,true));
@@ -89,7 +89,7 @@
   const text=preview.value.trim();
   if(!text){
    status.textContent='Preencha pelo menos uma etapa do descritivo.';
-   showStep(0,true);
+   showStep(0);fieldInputs[api.PARTS[0].key]?.focus();
    return;
   }
   const field=document.getElementById(target.value);
