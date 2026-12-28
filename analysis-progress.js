@@ -43,7 +43,7 @@
   notify('Andamento acrescentado ao rascunho. Salve o ponto para atualizar o relatório.');
  };
  section.addEventListener('toggle',()=>{if(section.open)paint()});
- $('analysisHistory').addEventListener('input',()=>{paint();save()});
+ $('analysisHistory').addEventListener('input',()=>{paint();$('analysisSaveStatus').textContent=$('analysisDraft').value.trim()?'Etapa ainda não registrada.':'';save()});
  const oldReset=reset;reset=function(){const result=oldReset.apply(this,arguments);$('analysisSaveStatus').textContent='';paint();return result};
  const oldFill=fill;fill=function(){const result=oldFill.apply(this,arguments);$('analysisSaveStatus').textContent='';paint();return result};
  // A edição de um ponto já salvo também pode preencher os campos diretamente.
