@@ -70,3 +70,37 @@ test('successful catalog refresh after upload tolerates missing optional text no
  assert.equal(window.VistoriaLibrary.state().offlineMode,false);
  assert.match(nodes.get('#libStatus').textContent,/Catálogo recebido/);
 });
+
+test('cached catalog does not block online PDF preview or download; offline and permissions remain enforced',async()=>{
+ const pdf=new Blob(['%PDF-1.7 test manual'],{type:'application/pdf'});
+ const manual={id:'manual-n1500-j',name:'NOVUS N1500 V23X_J.pdf',source:'shared',mimeType:'application/pdf',size:pdf.size,storage:'import'};
+ const pending={...manual,id:'pending-manual',source:'pending'};
+ let subject='user-a',requests=0,previews=0,downloads=0;
+ const navigator={onLine:true};
+ const cache=new Map([[JSON.stringify([subject,'catalog']),{expires:Date.now()+1000000,docs:[manual]}]]);
+ const window={VistoriaGoogleDrive:{weeklyOfflineSubject:()=>subject},VistoriaLibraryRequest:async(...args)=>{if(!args.length)throw Error('catalog temporarily unavailable');requests++;assert.equal(args[2],'?id='+manual.id);return {blob:async()=>pdf};}};
+ class Element {
+  constructor(){this.children=[];this.dataset={};this.style={};this.classList={add(){}};this.hidden=false;}
+  setAttribute(){} append(...children){this.children.push(...children);} replaceChildren(...children){this.children=children;}
+  querySelectorAll(){return [];} querySelector(){return null;} closest(){return null;} get options(){return this.children;}
+  click(){downloads++;} remove(){}
+ }
+ const nodes=new Map([...source.matchAll(/id="(lib[^"]+)"/g)].map(m=>['#'+m[1],new Element()]));
+ const root={hidden:false,querySelector:s=>nodes.get(s)||null,querySelectorAll:()=>[]};
+ const document={createElement:()=>new Element(),createElementNS:()=>new Element(),body:new Element()};
+ const instrumented=source
+ .replace("const localGet=k=>localOp('readonly',s=>s.get(k));","const localGet=async k=>cache.get(k);")
+ .replace("const localPut=(k,v)=>localOp('readwrite',s=>s.put(v,k));","const localPut=async(k,v)=>cache.set(k,v);")
+ .replace('window.VistoriaLibrary={mount,refresh,checkSync};','window.VistoriaLibrary={refresh,canOpenFile,openFile,setHost(x){host=x;},state:()=>({offlineMode,viewMode}),paint};');
+ vm.runInNewContext(instrumented,{window,document,navigator,cache,Blob,Date,clearTimeout(){},setTimeout(){},console,URL:{createObjectURL:()=> 'blob:manual',revokeObjectURL(){}},previewGeneratedPdf:async(b,n,options)=>{assert.equal(b.size,pdf.size);assert.equal(n,manual.name);assert.equal(options.library,true);previews++;}});
+ const lib=window.VistoriaLibrary;lib.setHost(root);await lib.refresh(true);
+ assert.equal(lib.state().offlineMode,true);assert.equal(lib.state().viewMode,'all');
+ function findText(node,label){if(node.textContent===label)return node;for(const child of node.children||[]){const found=findText(child,label);if(found)return found;}}
+ const preview=findText(nodes.get('#libList'),'Visualizar PDF');const download=findText(nodes.get('#libList'),'Baixar PDF');
+ assert.ok(preview);assert.equal(preview.disabled,false);assert.equal(download.disabled,false);
+ assert.equal(lib.canOpenFile(pending),false);
+ navigator.onLine=false;assert.equal(lib.canOpenFile(manual),false);
+ navigator.onLine=true;await preview.onclick();assert.equal(previews,1);assert.equal(requests,1);
+ navigator.onLine=false;assert.equal(lib.canOpenFile(manual),true);await download.onclick();assert.equal(downloads,1);assert.equal(requests,1);
+ subject='user-b';assert.equal(lib.canOpenFile(manual),false);await lib.openFile(manual,preview,true);assert.equal(previews,1);
+});
