@@ -39,3 +39,34 @@ test('legacy worker event resolves without downloads and no bulk automatic trigg
  let handled;vm.runInNewContext(body,{self:{addEventListener:(type,fn)=>{assert.equal(type,'sync');handled=fn;}},fetch:()=>{throw Error('unexpected network');}});
  let wait;handled({tag:'vistoria-library-offline',waitUntil:p=>{wait=p;}});await wait;
 });
+
+test('successful catalog refresh after upload tolerates missing optional text nodes and stays online',async()=>{
+ class Element {
+  constructor(){this.children=[];this.dataset={};this.style={};this.classList={add(){}};this.hidden=false;}
+  setAttribute(){} append(...children){this.children.push(...children);} replaceChildren(...children){this.children=children;}
+  querySelectorAll(){return [];} get options(){return this.children;}
+ }
+ const ids=[...source.matchAll(/id="(lib[^"]+)"/g)].map(m=>m[1]);
+ const nodes=new Map(ids.map(id=>['#'+id,new Element()]));
+ nodes.delete('#libOfflineCount');nodes.delete('#libResults');
+ const root={hidden:false,querySelector:s=>nodes.get(s)||null,querySelectorAll:()=>[]};
+ let catalog=docs;
+ const window={VistoriaGoogleDrive:{weeklyOfflineSubject:()=>'user-a'},VistoriaLibraryRequest:async()=>({json:async()=>({files:catalog,teamVerified:true})})};
+ const document={createElement:()=>new Element(),createElementNS:()=>new Element()};
+ vm.runInNewContext(source.replace('window.VistoriaLibrary={mount,refresh,checkSync};','window.VistoriaLibrary={refresh,setHost(x){host=x;},state:()=>({loaded,offlineMode,count:files.length})};'),{window,document,navigator:{onLine:true},Blob,Date,clearTimeout(){},setTimeout(){},console});
+ window.VistoriaLibrary.setHost(root);
+ await window.VistoriaLibrary.refresh(true);
+ assert.equal(window.VistoriaLibrary.state().count,42);
+ catalog=[...docs,{id:'new-manual',source:'shared',name:'Novo manual.pdf',size:100}];
+ await window.VistoriaLibrary.refresh(true);
+ assert.equal(window.VistoriaLibrary.state().count,43);
+ assert.equal(window.VistoriaLibrary.state().offlineMode,false);
+ assert.equal(nodes.get('#libCount').textContent,'43');
+ assert.match(nodes.get('#libOfflineHeadline').textContent,/43 manuais offline/);
+ // A different missing UI node must not invalidate an already received cloud catalog.
+ nodes.delete('#libBrandFilter');
+ await window.VistoriaLibrary.refresh(true);
+ assert.equal(window.VistoriaLibrary.state().loaded,true);
+ assert.equal(window.VistoriaLibrary.state().offlineMode,false);
+ assert.match(nodes.get('#libStatus').textContent,/Catálogo recebido/);
+});
