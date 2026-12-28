@@ -525,7 +525,7 @@ function scheduleDraftCleanup(){
  if(draftCleanupTimer!==null)return;
  draftCleanupTimer=setTimeout(()=>{draftCleanupTimer=null;void expireLocalDrafts();},0);
 }
-window.VistoriaScheduleDraftCleanup=scheduleDraftCleanup;
+if(typeof window!=='undefined')window.VistoriaScheduleDraftCleanup=scheduleDraftCleanup;
 async function expireLocalDrafts({startup=false}={}){
  if(draftCleanupRunning||!db||(!startup&&!historyReady)||!window.VistoriaTeamTrash||!window.VistoriaBackground?.list)return 0;
  if((!startup&&(historyBusy||busy||saveTimer))||vistoriaDraftSyncBusy()){
