@@ -22,7 +22,7 @@
  const fields=section.querySelector('#guidedFields');
  const fieldInputs={},stepButtons=[],stepLabels=[];
  const steps=section.querySelector('#guidedSteps');
- let currentStep=0;
+ let currentStep=0,conditionManual=false;
  const hints={
   condition:'Qual condição foi observada? Informe equipamento, TAG e sintomas, se conhecidos.',
   checks:'Quais testes ou inspeções foram realmente realizados?',
@@ -42,7 +42,7 @@
   field.setAttribute('aria-label',part.label);
   field.dataset.guidePart=part.key;
   label.append(field);panel.append(label);
-  if(part.key==='condition'){const use=document.createElement('button');use.type='button';use.className='secondary guide-use-condition';use.textContent='Usar condição encontrada';use.onclick=()=>{const source=document.getElementById('problem')?.value.trim();if(!source){status.textContent='Preencha a condição encontrada primeiro.';return}if(field.value.trim()&&field.value.trim()!==source&&!confirm('Substituir apenas a resposta desta etapa pela condição encontrada?'))return;field.value=source;updatePreview();field.focus()};panel.append(use);}
+  if(part.key==='condition'){const use=document.createElement('button');use.type='button';use.className='secondary guide-use-condition';use.textContent='Usar condição encontrada';use.onclick=()=>{const source=document.getElementById('problem')?.value.trim();if(!source){status.textContent='Preencha a condição encontrada primeiro.';return}if(field.value.trim()&&field.value.trim()!==source&&!confirm('Substituir apenas a resposta desta etapa pela condição encontrada?'))return;field.value=source;conditionManual=false;updatePreview();field.focus()};panel.append(use);}
   fields.append(panel);
   fieldInputs[part.key]=field;
  }
@@ -68,7 +68,15 @@
   stepButtons.forEach((button,i)=>button.classList.toggle('guide-step-done',!!values[api.PARTS[i].key].trim()));
   status.textContent=preview.value?'Prévia atualizada. Confira os fatos antes de acrescentar.':'';
  }
+ function seedCondition(){
+  if(!section.open||conditionManual)return;const source=document.getElementById('problem')?.value.trim()||'';
+  if(fieldInputs.condition.value!==source){fieldInputs.condition.value=source;updatePreview()}
+ }
+ section.addEventListener('toggle',()=>{if(section.open)seedCondition()});
+ document.getElementById('problem')?.addEventListener('input',seedCondition);
+ fieldInputs.condition.addEventListener('input',()=>{conditionManual=true});
  function clearGuide(){
+  conditionManual=false;
   for(const field of Object.values(fieldInputs))field.value='';
   preview.value='';
   progress.textContent=`0 de ${api.PARTS.length} etapas preenchidas`;
@@ -95,6 +103,8 @@
   const field=document.getElementById(target.value);
   if(!field){status.textContent='O campo de destino não está disponível.';return}
   const previous=field.value;
+  const initialOnly=!conditionManual&&fieldInputs.condition.value.trim()===(document.getElementById('problem')?.value.trim()||'')&&api.PARTS.slice(1).every(part=>!fieldInputs[part.key].value.trim());
+  if(initialOnly&&(target.value==='analysisHistory'||target.value==='problem')){status.textContent='A condição inicial já está registrada. Informe uma nova etapa ou resultado para evitar duplicação.';showStep(1,true);return;}
   if(target.value==='analysisHistory'){
    const analysis=window.VistoriaAnalysisProgress;
    if(!analysis){status.textContent='Andamento indisponível.';return}
@@ -109,6 +119,7 @@
    return;
   }
   const updated=previous.trimEnd()?(previous.trimEnd()+'\n\n'+text):text;
+  if(target.value==='problem')conditionManual=true;
   field.value=updated;
   field.dispatchEvent(new Event('input',{bubbles:true}));
   lastApplied={id:target.value,previous,updated,context:context()};
@@ -132,16 +143,50 @@
  });
  section.querySelector('#guidedClear').addEventListener('click',()=>{
   if(Object.values(fieldInputs).some(field=>field.value.trim())&&!confirm('Limpar apenas os campos do guia? Os relatos já acrescentados não serão apagados.'))return;
-  clearGuide();
+  clearGuide();conditionManual=true;
  });
  // Evita transportar um rascunho do guia ao abrir outra vistoria ou outro ponto.
  const oldReset=reset;
  reset=function(){clearGuide();return oldReset.apply(this,arguments)};
  const oldFill=fill;
- fill=function(){clearGuide();return oldFill.apply(this,arguments)};
+ fill=function(){clearGuide();const result=oldFill.apply(this,arguments);seedCondition();return result};
  // A troca direta de ponto não passa necessariamente por reset/fill.
  let beforeEdit=null;
  document.getElementById('entries').addEventListener('click',e=>{if(e.target.closest('[data-edit]'))beforeEdit=context()},true);
- document.getElementById('entries').addEventListener('click',e=>{if(e.target.closest('[data-edit]')){const before=beforeEdit;queueMicrotask(()=>{if(before&&!sameContext(before,context()))clearGuide()})}});
+ document.getElementById('entries').addEventListener('click',e=>{if(e.target.closest('[data-edit]')){const before=beforeEdit;queueMicrotask(()=>{if(before&&!sameContext(before,context())){clearGuide();seedCondition()}})}});
+ document.getElementById('savedPointPicker')?.addEventListener('vistoria-saved-point-opened',()=>{clearGuide();seedCondition()});
  showStep(0);updateTarget();updatePreview();
+ // Sugestões locais e opcionais: não entram no relatório sem confirmação.
+ const suggestionPanels=[];
+ for(const [id,label] of [['impact','Sugerir impacto potencial'],['action','Sugerir ação recomendada']]){
+  const field=document.getElementById(id);if(!field)continue;
+  const panel=document.createElement('details');panel.className='technical-suggestion';
+  const summary=document.createElement('summary');summary.textContent=label;
+  const note=document.createElement('p');note.className='suggestion-note';note.textContent='Sugestão para revisão — não é diagnóstico confirmado.';
+  const previewText=document.createElement('p');previewText.className='technical-suggestion-text';
+  const apply=document.createElement('button');apply.type='button';apply.className='secondary';apply.textContent='Usar sugestão';
+  const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.className='muted';
+  panel.append(summary,note,previewText,apply,feedback);field.closest('label').after(panel);
+  let snapshot=null;
+  function refresh(){
+   const problem=document.getElementById('problem')?.value.trim()||'';
+   const text=api.suggest(problem)[id];snapshot={problem,text,context:context()};
+   previewText.textContent=text||'Preencha a condição encontrada para gerar uma sugestão.';
+   apply.disabled=!text;apply.textContent=field.value.trim()?'Acrescentar sugestão':'Usar sugestão';feedback.textContent='';
+  }
+  panel.addEventListener('toggle',()=>{if(panel.open)refresh()});
+  document.getElementById('problem')?.addEventListener('input',()=>{if(panel.open)refresh();else snapshot=null});
+  field.addEventListener('input',()=>{if(panel.open)apply.textContent=field.value.trim()?'Acrescentar sugestão':'Usar sugestão'});
+  apply.onclick=()=>{
+   if(!snapshot?.text||!sameContext(snapshot.context,context())||snapshot.problem!==(document.getElementById('problem')?.value.trim()||'')){refresh();feedback.textContent='A condição mudou. Confira a nova sugestão.';return;}
+   if(field.value.includes(snapshot.text)){feedback.textContent='Sugestão já incluída.';return}
+   field.value=field.value.trimEnd()?(field.value.trimEnd()+'\n\n'+snapshot.text):snapshot.text;
+   field.dispatchEvent(new Event('input',{bubbles:true}));
+   feedback.textContent='Sugestão incluída. Confira e edite antes de salvar.';
+  };
+  suggestionPanels.push(()=>{snapshot=null;panel.open=false;feedback.textContent='';});
+ }
+ const priorReset=reset;reset=function(){for(const clear of suggestionPanels)clear();return priorReset.apply(this,arguments)};
+ const priorFill=fill;fill=function(){for(const clear of suggestionPanels)clear();return priorFill.apply(this,arguments)};
+ document.getElementById('entries').addEventListener('click',e=>{if(e.target.closest('[data-edit],[data-duplicate-item]'))for(const clear of suggestionPanels)clear()});
 })();
