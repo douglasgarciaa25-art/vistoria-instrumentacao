@@ -204,7 +204,9 @@ if(period.week&&!period.ready){try{const saved=(await db('vistoria_weekly_manage
      if(b.signature!==signature)return reply(409,{error:'Programação atualizada. Atualize a lista e tente novamente.'});
      const g=direct.groups.find(x=>x.unit===unit&&x.planned===b.planned);if(!g||g.read_only)return reply(403,{error:'Área disponível apenas para consulta.'});const name=C.chooseDirectTechnician(C.directTechnician(tech,g?.techs||[]),g?.techs||[],b.technician,Boolean(g&&!g.read_only));
      if(!name||name.startsWith('[INATIVO] '))return reply(403,{error:'Selecione um técnico ativo da área.'});
-     let target;const resetting=b.reset===true,editing=b.edit===true||resetting;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
+     let target;const resetting=b.reset===true;const submittedAt=new Date(),localStamp=typeof b.offline_recorded_at==='string'?Date.parse(b.offline_recorded_at):NaN;
+     const offlinePriority=!resetting&&b.offline_subject===member.google_subject&&Number.isFinite(localStamp)&&localStamp<=submittedAt.getTime()+300000&&localStamp>=submittedAt.getTime()-30*86400000;
+     let editing=b.edit===true||resetting;const matched=g.items.filter(x=>C.directRowKey(x)===b.row_key);
      if(b.new_corrective===true&&!b.planned&&!editing){
       const os=clean(b.os,40),description=clean(b.description),tag=clean(b.tag,100),day=clean(b.day,20);
       if(!/^[A-Za-z0-9.-]{1,40}$/.test(os)||!description||!tag||!C.directDay(week,day))return reply(400,{error:'Informe OS, descrição, TAG e dia da corretiva'});
@@ -215,7 +217,13 @@ if(period.week&&!period.ready){try{const saved=(await db('vistoria_weekly_manage
       const x=matched[0],slot=x.technicians.find(t=>t.name===name);
       if(!slot)return reply(409,{error:'Coluna indisponível.'});
       target={os:x.os,description:x.description,tag:x.tag,day:x.day,row:x.row};
-      if(editing){
+      if(offlinePriority){
+       // The replay belongs to the same authenticated account, row and technician.
+       // Only replace their own hours; the writer revalidates the live sheet.
+       const oldStart=C.directTime(slot.start),oldEnd=C.directTime(slot.end);
+       target.offline_priority=true;target.offline_previous_start=oldStart||null;target.offline_previous_end=oldEnd||null;
+       editing=true;
+      }else if(editing){
        const oldStart=C.directTime(slot.start),oldEnd=C.directTime(slot.end);
        if(!oldStart||!oldEnd||oldStart!==b.previous_start||oldEnd!==b.previous_end)return reply(409,{error:'Os horários anteriores mudaram ou são inválidos. Atualize antes de editar.'});
        target.previous_start=oldStart;target.previous_end=oldEnd;target.edit=true;if(resetting)target.reset=true;
@@ -224,7 +232,7 @@ if(period.week&&!period.ready){try{const saved=(await db('vistoria_weekly_manage
      }
      const date=C.directDay(week,target.day);if(!date)return reply(400,{error:'Dia da atividade inválido'});
      let d;try{d=C.duration(resetting?target.previous_start:b.start,resetting?target.previous_end:b.end,0);}catch(e){return reply(400,{error:e.message})}
-     const submittedAt=new Date(),localStamp=typeof b.offline_recorded_at==='string'?Date.parse(b.offline_recorded_at):NaN;target.work_schedule={recorded_at:submittedAt.toISOString(),...(Number.isFinite(localStamp)&&localStamp<=submittedAt.getTime()+300000&&localStamp>=submittedAt.getTime()-30*86400000?{client_recorded_at_unverified:new Date(localStamp).toISOString(),offline_replay:true}:{}),activity_date:date,outside_recording_window:!admInHours(submittedAt),outside_activity_window:admActivityOutside(date,d.start_min,d.end_min),note:clean(b.work_schedule_note,1000)};
+     target.work_schedule={recorded_at:submittedAt.toISOString(),...(Number.isFinite(localStamp)&&localStamp<=submittedAt.getTime()+300000&&localStamp>=submittedAt.getTime()-30*86400000?{client_recorded_at_unverified:new Date(localStamp).toISOString(),offline_replay:true}:{}),activity_date:date,outside_recording_window:!admInHours(submittedAt),outside_activity_window:admActivityOutside(date,d.start_min,d.end_min),note:clean(b.work_schedule_note,1000)};
      // Check hours already recorded in this unit, including across midnight. BV/DW may be duplicate views.
      const base=Date.parse(date+'T00:00:00Z')/60000, a=base+d.start_min,z=base+d.end_min;
      const ranges=[];for(const group of direct.groups.filter(x=>x.unit===unit))for(const item of group.items){if(editing&&group.planned===b.planned&&C.directRowKey(item)===C.directRowKey(target))continue;const t=item.technicians.find(v=>name===v.name),date0=C.directDay(week,item.day);if(!t?.start||!t?.end||!date0)continue;try{const span=C.duration(C.directTime(t.start),C.directTime(t.end),0),epoch=Date.parse(date0+'T00:00:00Z')/60000;ranges.push([epoch+span.start_min,epoch+span.end_min,date0,span.minutes,item.os]);}catch{}}
