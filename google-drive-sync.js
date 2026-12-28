@@ -2715,7 +2715,7 @@
     }
     btn.onclick=()=>void load();panel.addEventListener('toggle',()=>{if(panel.open)void load();});return panel;
   }
-  let areaPanelOpen=false,areaCreating=false;
+  let areaPanelOpen=false,areaCreating=false,areaRosterBusy=false;
   function cloudAreaWeek(){const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));const d=new Date(p.year+'-'+p.month+'-'+p.day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return d.toISOString().slice(0,10);}
   function attachCloudAreaAdmin(box,member,generation){
     if(member?.status!=='approved'||member.role!=='admin')return;
@@ -2731,23 +2731,130 @@
     const current=()=>generation===teamViewGeneration&&panel.isConnected;
     let loading=false,loaded=false,archiving=false;
     async function removeArea(unit,button){
-      if(!current()||archiving||areaCreating||loading)return;
+      if(!current()||archiving||areaCreating||areaRosterBusy||loading)return;
       if(navigator.onLine===false){listStatus.textContent='Conecte à internet para excluir a área.';return;}
       if(!window.confirm('Excluir '+unit+' da lista de apontamento? As duas abas serão arquivadas e ocultadas na planilha. Horas, históricos e vistorias serão preservados.'))return;
-      archiving=true;button.disabled=true;save.disabled=true;refresh.disabled=true;listStatus.textContent='Arquivando '+unit+'…';
+      archiving=true;lockAreaControls(true);listStatus.textContent='Arquivando '+unit+'…';
       try{
         const result=await weeklyRequest('POST',cloudAreaWeek(),{action:'area-archive',unit,confirm:unit});
         if(!result.ok||!result.archived)throw Error('Exclusão da lista não confirmada.');
         if(!current())return;
         await loadAreas();listStatus.textContent=unit+' removida do apontamento. Abas e registros preservados.';
       }catch(e){if(current()){await loadAreas();listStatus.textContent=e.message||'Não foi possível excluir a área. Confira a lista.';}}
-      finally{archiving=false;if(current()){button.disabled=false;save.disabled=false;refresh.disabled=false;}}
+      finally{archiving=false;if(current())lockAreaControls(false);}
     }
-    async function loadAreas(){if(loading||!current())return;loading=true;refresh.disabled=true;listStatus.textContent='Consultando áreas…';try{const data=await weeklyRequest('GET',cloudAreaWeek());if(!current())return;if(data.member?.admin!==true||!Array.isArray(data.direct?.groups))throw Error('Áreas indisponíveis.');const groups=data.direct.groups,units=[...new Set(groups.map(g=>g.unit).filter(Boolean))];list.replaceChildren();for(const unit of units){const pair=groups.filter(g=>g.unit===unit),planned=pair.find(g=>g.planned),corrective=pair.find(g=>!g.planned);const row=make('div');row.className='cloud-area-row';const names=[...new Set(pair.flatMap(g=>g.active_techs||g.techs||[]).filter(n=>n&&!n.startsWith('[INATIVO] ')))];const detail=make('small',names.length+' técnico(s) · '+(planned&&corrective&&!pair.some(g=>g.read_only)?'Programadas e Corretivas':'Somente consulta'));row.append(make('strong',vistoriaCanonicalAreaName(unit)),detail);if(!['BV','DW'].includes(unit)&&planned&&corrective&&!pair.some(g=>g.read_only)){const remove=make('button','Excluir área');remove.type='button';remove.className='secondary';remove.style.cssText='color:#a32424;border:1px solid #d9a4a4;margin-top:6px';remove.onclick=()=>void removeArea(unit,remove);row.append(remove);}else if(['BV','DW'].includes(unit)){const protectedLabel=make('small','Área original protegida');row.append(protectedLabel);}list.append(row);}listStatus.textContent=units.length?units.length+' área(s) encontrada(s).':'Nenhuma área encontrada.';loaded=true;}catch(e){if(current())listStatus.textContent=e.message||'Não foi possível consultar as áreas.';}finally{loading=false;if(current())refresh.disabled=false;}}
-    refresh.onclick=()=>void loadAreas();
+    const rosterOpen=new Set(), historyOpen=new Set(), rosterRequests=new Map();
+    const rosterOperations={add:'Adicionar técnico',replace:'Substituir técnico',remove:'Excluir técnico',rename:'Editar nome do técnico','remove-empty':'Retirar técnico sem horas'};
+    const activeNames=g=>(g?.techs||[]).filter(n=>typeof n==='string'&&n&&!n.startsWith('[INATIVO] '));
+    const areaBusy=()=>loading||archiving||areaCreating||areaRosterBusy;
+    function lockAreaControls(busy){
+      save.disabled=busy;refresh.disabled=busy;
+      list.querySelectorAll('fieldset,button').forEach(el=>{el.disabled=busy||el.dataset.unavailable==='true';});
+    }
+    function createRosterPanel(unit,pair,direct,canEdit){
+      const scope=make('details');scope.className='cloud-area-roster';scope.open=rosterOpen.has(unit);
+      scope.append(make('summary','Gerenciar técnicos'));
+      scope.addEventListener('toggle',()=>{if(scope.open)rosterOpen.add(unit);else rosterOpen.delete(unit);});
+      const names=[...new Set(pair.flatMap(activeNames))],retired=[...new Set(pair.flatMap(g=>(g.techs||[]).filter(n=>typeof n==='string'&&n.startsWith('[INATIVO] '))))];
+      const roster=make('ul');roster.className='cloud-area-names';
+      for(const n of names){
+        const only=pair.filter(g=>activeNames(g).includes(n));
+        const suffix=only.length===1?' · '+(only[0].planned?'Programadas':'Corretivas'):'';
+        roster.append(make('li',n+suffix));
+      }
+      scope.append(make('strong','Equipe atual'),roster);
+      if(!names.length)scope.append(make('small','Nenhum técnico ativo confirmado.'));
+      if(retired.length){const old=make('details');old.append(make('summary','Técnicos arquivados ('+retired.length+')'),make('p',retired.map(n=>n.slice(10)).join(' · ')));scope.append(old);}
+      const pending=(direct.rosterBusy||[]).includes(unit);
+      const status=make('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+      const fieldset=make('fieldset');fieldset.className='cloud-area-fields';
+      const opLabel=make('label','Operação'),op=make('select');
+      for(const [v,l] of Object.entries(rosterOperations)){const item=make('option',l);item.value=v;op.append(item);}
+      opLabel.append(op);
+      const oldLabel=make('label','Técnico atual'),old=make('select');oldLabel.append(old);
+      for(const n of names){const item=make('option',n);item.value=n;old.append(item);}
+      const newLabel=make('label','Nome do técnico'),fresh=make('input');fresh.type='text';fresh.maxLength=80;fresh.autocomplete='off';newLabel.append(fresh);
+      const submit=make('button','Sincronizar alteração com a planilha');submit.type='button';
+      fieldset.append(opLabel,oldLabel,newLabel,submit);
+      const fields=()=>{oldLabel.hidden=op.value==='add';newLabel.hidden=['remove','remove-empty'].includes(op.value);old.disabled=oldLabel.hidden;fresh.disabled=newLabel.hidden;};
+      op.onchange=fields;fields();
+      if(!canEdit||pending){fieldset.dataset.unavailable='true';fieldset.disabled=true;status.textContent=pending?'Equipe em sincronização. Atualize a lista para acompanhar.':'Programadas e Corretivas não estão confirmadas para edição. Atualize a lista.';}
+      const jobs=(direct.rosterJobs||[]).filter(j=>j.unit===unit);
+      const history=make('details');history.open=historyOpen.has(unit);history.addEventListener('toggle',()=>{if(history.open)historyOpen.add(unit);else historyOpen.delete(unit);});
+      history.append(make('summary','Histórico de alterações ('+jobs.length+')'));
+      if(!jobs.length)history.append(make('small','Nenhuma alteração registrada.'));
+      for(const j of jobs){
+        const entry=make('div');entry.className='cloud-area-history';
+        const label=rosterOperations[j.operation]||'Alteração de equipe';
+        entry.append(make('strong',label+' · '+[j.old_name,j.new_name].filter(Boolean).join(' → ')));
+        const state=({pending:'Aguardando sincronização',synced:'Sincronizado',conflict:'Conflito — revisar'})[j.state]||j.state;
+        const date=j.finished_at||j.created_at;
+        const formatted=date&&Number.isFinite(Date.parse(date))?new Date(date).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'';
+        entry.append(make('small',[state,formatted,j.detail].filter(Boolean).join(' · ')));history.append(entry);
+      }
+      scope.append(fieldset,status,history);
+      submit.onclick=async()=>{
+        if(!current()||areaBusy()||!canEdit||pending)return;
+        if(navigator.onLine===false){status.textContent='Conecte-se à internet para alterar a equipe.';return;}
+        const operation=op.value,old_name=operation==='add'?'':old.value,new_name=['remove','remove-empty'].includes(operation)?'':fresh.value.trim();
+        if(operation!=='add'&&!old_name||!['remove','remove-empty'].includes(operation)&&(!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,79}$/u.test(new_name)||/^(total|dias)$/i.test(new_name))){status.textContent='Selecione o técnico e informe um nome válido.';return;}
+        // Pick a live source tab containing the selected technician; pairedRosterTargets validates both.
+        const g=operation==='add'?pair.find(x=>x.planned):pair.find(x=>activeNames(x).includes(old_name));
+        if(!g){status.textContent='Equipe alterada. Atualize a lista.';return;}
+        const key=n=>n.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+        if(new_name&&pair.some(x=>(x.techs||[]).some(n=>!(operation==='rename'&&key(n)===key(old_name))&&key(n.replace(/^\[INATIVO\] /,''))===key(new_name)))){status.textContent='Nome já existe na equipe ou no histórico.';return;}
+        if(operation==='rename'&&new_name===old_name){status.textContent='Informe um nome diferente.';return;}
+        if(['remove','remove-empty'].includes(operation)&&pair.some(x=>activeNames(x).includes(old_name)&&activeNames(x).length<=1)){status.textContent='Mantenha pelo menos um técnico ativo em cada aba.';return;}
+        const confirmText=operation==='remove'?'As horas do técnico serão retiradas dos totais da semana, com auditoria preservada. OS sem outro apontamento poderão voltar para NÃO.':operation==='remove-empty'?'A retirada será recusada se houver horas registradas.':operation==='rename'?'O nome atual será corrigido nas duas abas, mantendo as horas.':'As horas anteriores serão preservadas.';
+        if(!window.confirm(rosterOperations[operation]+' '+[old_name,new_name].filter(Boolean).join(' → ')+' em Programadas e Corretivas de '+vistoriaCanonicalAreaName(unit)+'? '+confirmText))return;
+        const body={action:'roster-change',unit,planned:g.planned,operation,old_name,new_name,expected_techs:g.techs};
+        const week=cloudAreaWeek(),fingerprint=JSON.stringify([member.google_subject,week,body]);
+        if(!rosterRequests.has(fingerprint))rosterRequests.set(fingerprint,crypto.randomUUID());
+        body.id=rosterRequests.get(fingerprint);
+        areaRosterBusy=true;lockAreaControls(true);status.textContent='Enviando alteração…';
+        try{
+          const r=await weeklyRequest('POST',week,body);
+          if(!r.ok)throw Error('Alteração não confirmada.');
+          rosterRequests.delete(fingerprint);
+          if(!current())return;
+          rosterOpen.add(unit);historyOpen.add(unit);
+          await loadAreas();
+          listStatus.textContent=r.state==='synced'?'Equipe sincronizada com Programadas e Corretivas.':r.state==='conflict'?'Alteração recusada. Confira o motivo no histórico da área.':'Alteração registrada. Aguarde a confirmação da planilha e atualize a lista.';
+        }catch(e){if(current()){status.textContent=e.message||'Não foi possível confirmar. Atualize e confira o histórico antes de tentar novamente.';if(e.status===409){await loadAreas();listStatus.textContent=e.message;}}}
+        finally{areaRosterBusy=false;if(current())lockAreaControls(false);}
+      };
+      return scope;
+    }
+    async function loadAreas(){
+      if(loading||!current())return;
+      loading=true;lockAreaControls(true);listStatus.textContent='Consultando áreas…';
+      try{
+        const data=await weeklyRequest('GET',cloudAreaWeek());
+        if(!current())return;
+        if(data.member?.admin!==true||!Array.isArray(data.direct?.groups))throw Error('Áreas indisponíveis.');
+        const direct=data.direct,live=Array.isArray(direct.area_rosters),groups=live?direct.area_rosters:direct.groups,units=[...new Set(groups.map(g=>g.unit).filter(Boolean))];
+        list.replaceChildren();
+        for(const unit of units){
+          const pair=groups.filter(g=>g.unit===unit),planned=pair.find(g=>g.planned),corrective=pair.find(g=>!g.planned);
+          const row=make('div');row.className='cloud-area-row';
+          const names=[...new Set(pair.flatMap(activeNames))],editable=live&&!!planned&&!!corrective&&!pair.some(g=>g.read_only);
+          row.append(make('strong',vistoriaCanonicalAreaName(unit)),make('small',names.length+' técnico(s) · '+(editable?'Programadas e Corretivas':'Somente consulta')));
+          row.append(createRosterPanel(unit,pair,direct,editable));
+          if(!['BV','DW'].includes(unit)&&editable){
+            const remove=make('button','Excluir área');remove.type='button';remove.className='secondary';remove.style.cssText='color:#a32424;border:1px solid #d9a4a4;margin-top:6px';
+            if((direct.rosterBusy||[]).includes(unit)){remove.dataset.unavailable='true';remove.disabled=true;}
+            remove.onclick=()=>void removeArea(unit,remove);row.append(remove);
+          }else if(['BV','DW'].includes(unit)){row.append(make('small','Área original protegida contra exclusão'));}
+          list.append(row);
+        }
+        listStatus.textContent=units.length?units.length+' área(s) encontrada(s).':'Nenhuma área encontrada.';loaded=true;
+      }catch(e){if(current()){list.replaceChildren();loaded=false;listStatus.textContent=e.message||'Não foi possível consultar as áreas.';}}
+      finally{loading=false;if(current())lockAreaControls(archiving||areaCreating||areaRosterBusy);}
+    }
+    refresh.onclick=()=>{if(!areaBusy())void loadAreas();};
     panel.addEventListener('toggle',()=>{if(!current())return;areaPanelOpen=panel.open;if(panel.open&&!loaded)void loadAreas();});
-    form.onsubmit=async e=>{e.preventDefault();if(!current()||areaCreating||archiving)return;if(navigator.onLine===false){resultStatus.textContent='Conecte à internet para cadastrar a área.';return;}const areaName=name.value.trim(),technicians=tech.value.split(/\n/).map(x=>x.trim()).filter(Boolean);if(!areaName||technicians.length<1||technicians.length>10){resultStatus.textContent='Informe o nome e de 1 a 10 técnicos.';return;}if(!window.confirm('Criar duas novas abas vazias para '+areaName+'?'))return;areaCreating=true;save.disabled=true;name.disabled=true;tech.disabled=true;resultStatus.textContent='Criando área…';try{const result=await weeklyRequest('POST',cloudAreaWeek(),{action:'area-create',name:areaName,technicians});if(!result.ok)throw Error('Criação não confirmada.');if(!current())return;name.value='';tech.value='';resultStatus.textContent=result.refreshed&&!result.read_only&&result.shared!==false?'Área criada e vinculada à semana.': 'Abas criadas. Atualize a lista e confira o vínculo antes de lançar horas.';await loadAreas();}catch(e){if(current())resultStatus.textContent=e.message||'Não foi possível cadastrar a área. Confira a lista antes de tentar novamente.';}finally{areaCreating=false;if(current()){save.disabled=false;name.disabled=false;tech.disabled=false;}}};
-    if(!document.getElementById('cloud-area-css')){const style=make('style');style.id='cloud-area-css';style.textContent='#gdrive-panel .cloud-area-body{display:grid;gap:10px;padding:12px;min-width:0}#gdrive-panel .cloud-area-list{display:grid;gap:6px}#gdrive-panel .cloud-area-row{display:grid;gap:3px;padding:10px;border:1px solid #ddd7e7;border-radius:10px;overflow-wrap:anywhere}#gdrive-panel .cloud-area-row small{font-size:12px;opacity:.8}#gdrive-panel .cloud-area-body form{display:grid;gap:10px;min-width:0}#gdrive-panel .cloud-area-body label{display:grid;gap:5px;min-width:0;margin:0!important;font-size:13px}#gdrive-panel .cloud-area-body input,#gdrive-panel .cloud-area-body textarea{width:100%;min-width:0;max-width:100%;box-sizing:border-box;margin:0!important;padding:10px 12px;font:inherit}#gdrive-panel .cloud-area-body button{min-height:44px;width:100%}#gdrive-panel .cloud-area-body [role=status]{font-size:12px;overflow-wrap:anywhere;margin:0}#gdrive-panel .cloud-area-body [role=status]:empty{display:none}';document.head.append(style);}
+    form.onsubmit=async e=>{e.preventDefault();if(!current()||areaCreating||archiving||areaRosterBusy||loading)return;if(navigator.onLine===false){resultStatus.textContent='Conecte à internet para cadastrar a área.';return;}const areaName=name.value.trim(),technicians=tech.value.split(/\n/).map(x=>x.trim()).filter(Boolean);if(!areaName||technicians.length<1||technicians.length>10){resultStatus.textContent='Informe o nome e de 1 a 10 técnicos.';return;}if(!window.confirm('Criar duas novas abas vazias para '+areaName+'?'))return;areaCreating=true;lockAreaControls(true);name.disabled=true;tech.disabled=true;resultStatus.textContent='Criando área…';try{const result=await weeklyRequest('POST',cloudAreaWeek(),{action:'area-create',name:areaName,technicians});if(!result.ok)throw Error('Criação não confirmada.');if(!current())return;name.value='';tech.value='';resultStatus.textContent=result.refreshed&&!result.read_only&&result.shared!==false?'Área criada e vinculada à semana.': 'Abas criadas. Atualize a lista e confira o vínculo antes de lançar horas.';await loadAreas();}catch(e){if(current())resultStatus.textContent=e.message||'Não foi possível cadastrar a área. Confira a lista antes de tentar novamente.';}finally{areaCreating=false;if(current()){lockAreaControls(false);name.disabled=false;tech.disabled=false;}}};
+    if(!document.getElementById('cloud-area-css')){const style=make('style');style.id='cloud-area-css';style.textContent='#gdrive-panel .cloud-area-body{display:grid;gap:10px;padding:12px;min-width:0}#gdrive-panel .cloud-area-list{display:grid;gap:6px}#gdrive-panel .cloud-area-row{display:grid;gap:3px;padding:10px;border:1px solid #ddd7e7;border-radius:10px;overflow-wrap:anywhere}#gdrive-panel .cloud-area-row small{font-size:12px;opacity:.8}#gdrive-panel .cloud-area-body form{display:grid;gap:10px;min-width:0}#gdrive-panel .cloud-area-body label{display:grid;gap:5px;min-width:0;margin:0!important;font-size:13px}#gdrive-panel .cloud-area-body input,#gdrive-panel .cloud-area-body textarea{width:100%;min-width:0;max-width:100%;box-sizing:border-box;margin:0!important;padding:10px 12px;font:inherit}#gdrive-panel .cloud-area-body button{min-height:44px;width:100%}#gdrive-panel .cloud-area-body [role=status]{font-size:12px;overflow-wrap:anywhere;margin:0}#gdrive-panel .cloud-area-body [role=status]:empty{display:none}#gdrive-panel .cloud-area-roster{margin-top:6px;padding:8px;border:1px solid #ddd7e7;border-radius:8px}#gdrive-panel .cloud-area-roster summary{cursor:pointer;font-weight:700;padding:8px 2px}#gdrive-panel .cloud-area-names{padding-left:18px;margin:6px 0 10px}#gdrive-panel .cloud-area-fields{display:grid;gap:10px;border:0;padding:0;min-width:0;margin:8px 0}#gdrive-panel .cloud-area-fields label[hidden]{display:none!important}#gdrive-panel .cloud-area-fields select{width:100%;box-sizing:border-box;padding:10px;font:inherit;min-width:0}#gdrive-panel .cloud-area-history{display:grid;gap:4px;padding:8px 0;border-bottom:1px solid #ddd7e7}';document.head.append(style);}
     if(panel.open)void loadAreas();
   }
   let teamViewGeneration=0,adminPanelOpen=false;
