@@ -662,3 +662,15 @@ body>header .connection span{display:inline;border:0;padding:0;margin:0;color:in
 
 #form .guided-step-panel[hidden]{display:none!important}
 #form .guided-step-panel .guide-use-condition{margin-top:4px!important}
+
+/* Assistência local sem duplicar campos ou esconder informações preenchidas. */
+#form .quick-extras-toggle{min-height:44px!important;font-size:13px!important;line-height:1.3!important;padding:8px 12px!important;margin:0 0 8px!important;width:100%;border-radius:10px;}
+#form[data-fill-mode="quick"] [data-quick-extra-hidden="true"],#form .quick-extras-toggle[hidden]{display:none!important}
+#form .tag-history-hint{grid-column:1/-1;font-size:12px!important;line-height:1.4;background:#edf4ee;color:#42614b;padding:7px 9px;border-radius:8px;margin:0!important}
+#form .technical-suggestion{grid-column:1/-1;background:#f7f3fb;border:1px solid #e2d9ec;border-radius:10px;padding:6px 10px;margin:0 0 4px;min-width:0}
+#form .technical-suggestion>summary{font-size:13px!important;font-weight:650;color:#543871;min-height:44px;align-content:center;cursor:pointer}
+#form .technical-suggestion .suggestion-note{font-size:12px!important;color:#725a32;margin:4px 0}
+#form .technical-suggestion-text{font-size:13px!important;line-height:1.4;margin:5px 0;overflow-wrap:anywhere}
+#form .technical-suggestion button{min-height:44px!important;font-size:13px!important;padding:7px 10px!important;margin:4px 0!important}
+
+#form .classification-hint{background:#f3edf9;border-radius:7px;padding:6px 8px;font-size:12px!important;line-height:1.35}

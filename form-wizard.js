@@ -58,6 +58,7 @@
   box.innerHTML='<label>Grandeza / família<select id="correctiveGroup"></select></label><label>Tipo de instrumento / equipamento<select id="correctiveProfile"></select></label><p class="muted">Selecione o tipo ou use a descrição manual para informar modelo e detalhes específicos.</p>';
   label.before(box);group.set(box,{step:0,optional:false});group.set(label,{step:0,optional:false});
   const family=box.querySelector('#correctiveGroup'),profile=box.querySelector('#correctiveProfile');
+  const classificationHint=document.createElement('p');classificationHint.className='muted classification-hint';classificationHint.hidden=true;box.append(classificationHint);
   let familySignature='';
   function refreshFamilies(keep=''){const rows=sectorGroups();const extra=routineGroups.find(row=>row[0]===keep);const visible=extra&&!rows.includes(extra)?[...rows,extra]:rows;const signature=JSON.stringify(visible.map(row=>row[0]));if(signature!==familySignature){familySignature=signature;family.replaceChildren(new Option('Selecionar família',''),...visible.map(row=>new Option(row[0],row[0])));}family.value=keep;}
   refreshFamilies();
@@ -73,6 +74,7 @@
   profile.addEventListener('change',()=>{
    if(profile.value===manual){label.dataset.manual='true';equipment.focus();return;}
    if(!profile.value)return;
+   if(equipment.value.trim()&&equipment.value.trim()!==profile.value&&!confirm('Substituir a descrição atual do equipamento pelo tipo selecionado?')){correctiveEquipmentLast=null;sync();return;}
    equipment.value=profile.value;correctiveEquipmentLast=$('sector').value+'|'+equipment.value.trim();label.dataset.manual='false';
    equipment.dispatchEvent(new Event('input',{bubbles:true}));
   });
@@ -87,6 +89,7 @@
    refreshFamilies(suggested?.[0]||'');
    options(row?value:value?manual:'');
    label.dataset.manual=String(Boolean(value&&!row));
+   classificationHint.hidden=!value||!!row||!inferred||inferred==='Geral';classificationHint.textContent=classificationHint.hidden?'':'Tipo sugerido pelo equipamento: '+inferred+'. Confira antes de selecionar.';
   }
   equipment.addEventListener('input',()=>{if(!routine&&label.dataset.manual==='true'){correctiveEquipmentLast=$('sector').value+'|'+equipment.value.trim();profile.value=manual;}});
   form.querySelector('.tag-fill')?.addEventListener('click',()=>sync());
@@ -128,17 +131,35 @@
   }
   async function load(){if(loading)return;loading=true;draw();try{rows=(await window.exportEquipmentCatalog?.()||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));loaded=true;}catch{loaded=false;}finally{loading=false;draw();}}
   function search(){if(routine||selecting)return;open=true;limit=30;draw();if(!loaded)void load();}
+  // A TAG digitada pode não ter cadastro atualizado; use apenas histórico exato e campos vazios do novo ponto.
+  const historyHint=document.createElement('p');historyHint.className='muted tag-history-hint';historyHint.setAttribute('role','status');historyHint.hidden=true;
+  panel.after(historyHint);group.set(historyHint,{step:0,optional:false});
+  const readHistory=()=>window.VistoriaDescritivo?.historicalEquipment(typeof historyItems==='undefined'?[]:historyItems,tag.value,typeof activeReportId==='undefined'?null:activeReportId,editing);
+  tag.addEventListener('input',()=>{historyHint.hidden=true;});
+  tag.addEventListener('change',()=>{
+   if(routine||editing!==null||!tag.value.trim())return;
+   const past=readHistory();if(!past)return;
+   const equipment=$('equipment');
+   if(!equipment.value.trim()){
+    equipment.value=past.equipment;correctiveEquipmentLast=null;correctiveEquipmentUI?.sync();
+    equipment.dispatchEvent(new Event('input',{bubbles:true}));save();
+    historyHint.textContent='Equipamento recuperado do histórico'+(past.date?' ('+past.date.split('-').reverse().join('/')+')':'')+'. Confira identificação e família.';historyHint.hidden=false;
+   }else if(equipment.value.trim()===past.equipment){
+    historyHint.textContent='Identificação compatível com histórico. Confira a família sugerida.';historyHint.hidden=false;
+   }
+  });
+  form.addEventListener('reset',()=>{historyHint.hidden=true;});
   tag.addEventListener('focus',search);tag.addEventListener('click',()=>{if(!open)search();});tag.addEventListener('input',search);
   tag.addEventListener('keydown',event=>{if(!routine&&event.key==='Escape')close();});
   tag.addEventListener('focusout',event=>{if(!panel.contains(event.relatedTarget))close();});
   document.addEventListener('pointerdown',event=>{if(event.target!==tag&&!panel.contains(event.target))close();});
   document.addEventListener('equipment-saved',()=>{loaded=false;if(open)void load();});
-  correctiveTagUI={panel,label,qr,close,isOpen:()=>open};
+  correctiveTagUI={panel,label,qr,historyHint,close,isOpen:()=>open};
  }
  function showCorrectiveEquipment(){
   if(!correctiveEquipmentUI)return;
   correctiveEquipmentUI.box.hidden=routine;
-  if(correctiveTagUI){correctiveTagUI.panel.hidden=routine||!correctiveTagUI.isOpen();if(routine)correctiveTagUI.close();else {const {label,panel,qr}=correctiveTagUI;if(qr&&label.nextElementSibling!==qr)label.after(qr);const anchor=qr||label;if(anchor.nextElementSibling!==panel)anchor.after(panel);}}
+  if(correctiveTagUI){correctiveTagUI.panel.hidden=routine||!correctiveTagUI.isOpen();if(routine){correctiveTagUI.close();correctiveTagUI.historyHint.hidden=true;}else {const {label,panel,qr}=correctiveTagUI;if(qr&&label.nextElementSibling!==qr)label.after(qr);const anchor=qr||label;if(anchor.nextElementSibling!==panel)anchor.after(panel);}}
   if(routine)correctiveEquipmentLast=null;
   else {const {box,label,sync}=correctiveEquipmentUI;if(box.nextSibling!==label)label.before(box);sync();}
  }
@@ -203,6 +224,15 @@
  modeBar.setAttribute('aria-label','Modo de preenchimento');
  modeBar.innerHTML='<button type="button" class="secondary" id="wizardQuickMode" aria-label="Preenchimento rápido">Rápido</button><button type="button" class="secondary" id="wizardGuidedMode" aria-label="Preenchimento guiado">Guiado</button>';
  wizard.before(modeBar);
+ const quickExtras=document.createElement('button');quickExtras.type='button';quickExtras.className='secondary quick-extras-toggle';quickExtras.setAttribute('aria-expanded','false');quickExtras.textContent='Mostrar campos complementares';modeBar.after(quickExtras);
+ let quickExtrasOpen=false;
+ function paintQuickExtras(enabled){
+  quickExtras.hidden=!enabled;quickExtras.setAttribute('aria-expanded',String(quickExtrasOpen));quickExtras.textContent=quickExtrasOpen?'Recolher campos complementares':'Mostrar campos complementares';
+  for(const id of ['pointWorkOrder','owner','deadline']){
+   const field=document.getElementById(id),holder=field?.closest('label');if(holder)holder.dataset.quickExtraHidden=String(enabled&&!quickExtrasOpen&&!field.value.trim()&&!holder.contains(document.activeElement));
+  }
+ }
+ quickExtras.onclick=()=>{quickExtrasOpen=!quickExtrasOpen;render()};
  style.textContent+='\n#form .wizard-mode-bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}#form .wizard-mode-bar button{flex:1;min-height:44px}#form .wizard-mode-bar button[aria-pressed="true"]{background:#351463;color:white}#form .wizard-box[hidden],#form .wizard-footer[hidden]{display:none!important}';
 
  // Rotina: aproveita os campos persistidos e o checklist já exportado nos relatórios.
@@ -1105,6 +1135,7 @@
   if(discard)discard.textContent=routine?'Excluir ponto em edição / descartar novo ponto':editing===null?'Descartar novo ponto':'Excluir ponto';
   saveHint.hidden=routine||!quickMode;
   if(!saveHint.hidden){const count=missingFields().length;const message=count?`${count} ${count===1?'campo essencial pendente':'campos essenciais pendentes'}`:'Campos essenciais preenchidos. Confira antes de salvar.';if(saveHint.textContent!==message)saveHint.textContent=message;}
+  paintQuickExtras(!routine&&quickMode);
   if(routine){showRoutineUI();return;}
   form.dataset.inspectionMode='corrective';$('problem').required=true;routinePanel.hidden=true;modeBar.hidden=false;$('routineMode').setAttribute('aria-pressed','false');$('correctiveMode').setAttribute('aria-pressed','true');
   form.dataset.fillMode=quickMode?'quick':'guided';
@@ -1276,9 +1307,9 @@
  const oldBlankReport=blankReport;
  blankReport=function(){const result=oldBlankReport.apply(this,arguments);$('author').value=window.VistoriaGoogleDrive?.currentTechnician?.()||'';$('sector').value=preferredSector();$('company').value='CMOC Brasil — Unidade Nióbio Planta';$('watermark').value='';reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
  const oldReset=reset;
- reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);if(!cfPairSaving){cfPhotos=[];cfPrefillKey='';cfAutoValues.clear();cfPaintPhotos();cfSecondProgress();}pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
+ reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);quickExtrasOpen=false;if(!cfPairSaving){cfPhotos=[];cfPrefillKey='';cfAutoValues.clear();cfPaintPhotos();cfSecondProgress();}pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
- fill=function(){const result=oldFill.apply(this,arguments);reportAreaManual=false;pointOsManual=false;inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
+ fill=function(){const result=oldFill.apply(this,arguments);quickExtrasOpen=false;if(correctiveTagUI)correctiveTagUI.historyHint.hidden=true;reportAreaManual=false;pointOsManual=false;inheritedArea='';if(editing===null&&$('area').value.trim()===$('reportArea').value.trim())inheritedArea=$('area').value;applyReportArea();switchInspectionMode(typeField.value==='Rotina',{restore:true});form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));expanded.fill(false);revealFilledOptions();setStep(0);setReportExpanded(false);return result};
  const fillWithView=fill;
  fill=function(document){
   const source=document?structuredClone(document):null;
@@ -1287,6 +1318,7 @@
   return result;
  };
  document.getElementById('savedPointPicker')?.addEventListener('vistoria-saved-point-opened',()=>{
+  if(correctiveTagUI)correctiveTagUI.historyHint.hidden=true;
   switchInspectionMode(typeField.value==='Rotina',{restore:true});revealFilledOptions();setStep(0);
  });
  document.getElementById('entries')?.addEventListener('click',event=>{

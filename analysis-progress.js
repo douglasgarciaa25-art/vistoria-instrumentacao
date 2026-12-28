@@ -29,7 +29,10 @@
  function append(text,{clearDraft=false}={}){
   text=String(text||'').trim();if(!text)return false;
   const previous=$('analysisHistory').value.trim();
-  const stamp=new Date().toLocaleString('pt-BR');
+  const date=new Date().toLocaleString('pt-BR');
+  const cleanName=value=>String(value||'').replace(/[\r\n\t]/g,' ').trim().slice(0,120);
+  const technician=cleanName(window.VistoriaGoogleDrive?.currentTechnician?.()),responsible=cleanName($('author')?.value);
+  const stamp=date+' · '+(technician?'Técnico: '+technician:responsible?'Responsável informado: '+responsible:'Técnico não identificado');
   $('analysisHistory').value=(previous?previous+'\n\n':'')+'ANDAMENTO — '+stamp+'\n'+text;
   if(clearDraft)$('analysisDraft').value='';
   if($('status').value==='Pendente')$('status').value='Em acompanhamento';
@@ -48,6 +51,7 @@
  const oldFill=fill;fill=function(){const result=oldFill.apply(this,arguments);$('analysisSaveStatus').textContent='';paint();return result};
  // A edição de um ponto já salvo também pode preencher os campos diretamente.
  $('entries').addEventListener('click',e=>{if(e.target.closest('[data-edit]'))queueMicrotask(()=>{$('analysisSaveStatus').textContent='';paint()})});
+ document.getElementById('savedPointPicker')?.addEventListener('vistoria-saved-point-opened',()=>{$('analysisSaveStatus').textContent='';paint()});
  window.VistoriaAnalysisProgress=Object.freeze({append,paint,parseHistory});
  paint();
 })();
