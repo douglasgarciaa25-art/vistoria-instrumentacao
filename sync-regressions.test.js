@@ -1135,3 +1135,8 @@ test('envio em lote deduplica conflitos, exige confirmação e não recria exclu
  assert.match(block,/manualReportPriority=null;teamRunning=false;cloudResetBusy=false/);
  assert.match(src,/Enviar todas as versões deste celular/);
 });
+
+ test('limpeza de rascunhos percorre IndexedDB sem clonar todos os relatórios ou filas e mostra a última edição real',()=>{
+ const h=file('history.js'),b=file('background-sync.js'),section=h.slice(h.indexOf('async function expireLocalDrafts('),h.indexOf('function vistoriaReportStatus('));
+ assert.match(section,/store.openCursor\(\)/);assert.doesNotMatch(section,/store.getAll\(\)/);assert.match(section,/queue.listIds/);assert.match(section,/cursor.delete\(\)/);assert.match(section,/trash.put\(/);assert.match(section,/await done/);assert.match(b,/const listIds=.*getAllKeys\(\)/);assert.match(h,/Última alteração:/);assert.match(h,/data-draft-cleanup-reason/);
+ });
