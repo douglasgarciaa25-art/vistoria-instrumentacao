@@ -422,7 +422,7 @@
       hadErrors=conflicts>0||invalid>0;
       return !hadErrors&&validToken();
     } catch(e) { logError(e); }
-    finally { running=false; }
+    finally { running=false; window.VistoriaScheduleDraftCleanup?.(); }
   }
   function schedule(delay=3500) {
     if (!enabled) return;
@@ -1783,7 +1783,7 @@
       if(typeof scheduleEditorRecovery==='function')scheduleEditorRecovery(outcome,runToken);
       return outcome;
     }catch(e){setResult('Equipe: sincronização pendente — '+(e.message||await syncFailureDetail(e)));if(typeof rememberFrontTeamOutcome==='function')rememberFrontTeamOutcome(null,runToken);if(e?.syncPause)return {paused:true};}
-    finally{teamRunning=false;}
+    finally{teamRunning=false;window.VistoriaScheduleDraftCleanup?.();}
   }
   window.addEventListener('online',()=>{if(validToken())void syncTeam();else void restoreSession();});
 
@@ -2584,7 +2584,7 @@
     confirmFrontSync();
     if(interactive)notify('Sincronização confirmada neste aparelho.');
    }catch(e){if(token===accessToken&&visit===frontVisit){frontStages=frontStages.map(x=>x.state==='running'?{...x,state:'pending'}:x);noteFrontFailure(e.message||'Sincronização não confirmada.',visit);void notifyOwnSyncPending();}}
-   finally{fullSyncRunning=false;frontStageAt=0;frontStages=frontStages.map(x=>x.state==='running'?{...x,state:'waiting'}:x);if(fullSyncState!=='confirmed'&&frontWaitReason)lastFrontCheck=null;paintFrontSyncAlert();if(interactive&&validToken())void showTeam();}
+   finally{fullSyncRunning=false;window.VistoriaScheduleDraftCleanup?.();frontStageAt=0;frontStages=frontStages.map(x=>x.state==='running'?{...x,state:'waiting'}:x);if(fullSyncState!=='confirmed'&&frontWaitReason)lastFrontCheck=null;paintFrontSyncAlert();if(interactive&&validToken())void showTeam();}
   }
   // Um ciclo de diagnóstico por vez; não contar consultas parciais, operações em curso
   // nem uma mesma falha repetida em vários serviços no mesmo intervalo.
@@ -3928,5 +3928,5 @@
   window.VistoriaEditorView={remember:rememberEditorProjection,rememberSaved:rememberDurableEditor,source:consultationSource,beginPoint:beginPointConsultation,finishPoint:finishPointConsultation};
   window.VistoriaLibraryAuthorize=async(refresh,status,pendingIds=[])=>{await ensureGoogleSession();const t=accessToken,g=sessionGeneration;const response=await window.VistoriaLibraryRequest('GET',null,'?authorize=1');const d=await response.json();if(!window.gapi)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://apis.google.com/js/api.js';s.onload=resolve;s.onerror=()=>reject(Error('Google Picker indisponível'));document.head.append(s);});await new Promise((resolve,reject)=>window.gapi.load('picker',{callback:resolve,onerror:()=>reject(Error('Google Picker indisponível')),timeout:10000,ontimeout:()=>reject(Error('Tempo limite do Google Picker'))}));if(t!==accessToken||g!==sessionGeneration)throw Error('Conta alterada');const p=window.google.picker,view=new p.DocsView(p.ViewId.DOCS).setMode(p.DocsViewMode.LIST).setMimeTypes('application/pdf,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');const ids=[...new Set(pendingIds)].filter(id=>typeof id==='string'&&/^[A-Za-z0-9_-]{10,200}$/.test(id));if(ids.length&&typeof view.setFileIds==='function')view.setFileIds(ids.join(','));else view.setParent(d.folderId);new p.PickerBuilder().addView(view).enableFeature(p.Feature.MULTISELECT_ENABLED).setOAuthToken(t).setDeveloperKey(d.developerKey).setAppId(d.appId).setOrigin(location.origin).setLocale('pt_BR').setTitle('Selecione todos os manuais pendentes e confirme').setCallback(async r=>{if(r.action!==p.Action.PICKED||t!==accessToken||g!==sessionGeneration)return;status('Conferindo autorização de '+(r.docs?.length||0)+' documentos selecionados…');await refresh();}).build().setVisible(true);};
   window.VistoriaLibraryRequest=async(method='GET',body=null,query='')=>{await ensureGoogleSession();const t=accessToken,g=sessionGeneration;const r=await fetch('/api/technical-library'+query,{method,cache:'no-store',signal:AbortSignal.timeout(90000),headers:{Authorization:'Bearer '+t,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});if(t!==accessToken||g!==sessionGeneration)throw Error('Conta alterada');if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(d.error||'Biblioteca indisponível');error.status=r.status;throw error;}return r;};
-  window.VistoriaGoogleDrive={currentTechnician:()=>queueMember?.status==='approved'&&queueMember.google_subject===weeklyOfflineSubject()?String(queueMember.technician_name||'').trim():'',teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
+  window.VistoriaGoogleDrive={currentTechnician:()=>queueMember?.status==='approved'&&queueMember.google_subject===weeklyOfflineSubject()?String(queueMember.technician_name||'').trim():'',teamIndicatorTrend,canReadIndicatorTrend:()=>validToken(),indicatorSession:()=>sessionGeneration,weeklyOfflineSubject,sync,disconnect,reviewTechnical,weeklyRequest,weeklyFindInspection,weeklyReceiveInspection,weeklyInspectionBadges,markPdfLocal:rememberLocalCopy,receiveForPdf:async()=>{await syncTeam(true);await sync(true);},setUpdatePriority:value=>{appUpdatePriority=!!value;if(!appUpdatePriority){schedule(500);scheduleTeamSync(500);void checkFrontSync();}},isReportSyncBusy:()=>running||teamRunning||fullSyncRunning,isSyncBusy:()=>running||teamRunning||fullSyncRunning||frontCheckRunning||frontPermissionBusy||areaSyncRunning||equipmentSyncRunning||connecting||!!sessionCheck,getState:()=>({enabled,folderId,lastStatus,hadErrors})};
 })();

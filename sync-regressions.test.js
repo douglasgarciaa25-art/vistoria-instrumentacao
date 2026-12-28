@@ -833,6 +833,21 @@ test('limpeza após 24h atinge somente rascunho local abandonado e preserva regi
  assert.match(src,/await expireLocalDrafts\(\{startup:true\}\)/);
 });
 
+test('rascunhos locais não ficam bloqueados por checagens de login ou marca de cópia local',async()=>{
+ const vm=await import('node:vm'),src=file('history.js');
+ const snippet=src.slice(src.indexOf('function vistoriaDraftSyncBusy('),src.indexOf('let draftCleanupRunning='));
+ const storage={'vistoria-team-known-ids':'["shared","local-copy"]','vistoria-team-local-copy-ids':'["local-copy"]'};
+ const cloud={isReportSyncBusy:()=>false,isSyncBusy:()=>true};
+ const helpers=vm.runInNewContext(snippet+';({busy:vistoriaDraftSyncBusy,protectedIds:vistoriaDraftProtectedIds})',{window:{VistoriaGoogleDrive:cloud},localStorage:{getItem:key=>storage[key]}});
+ assert.equal(helpers.busy(),false);
+ cloud.isReportSyncBusy=()=>true;assert.equal(helpers.busy(),true);
+ assert.deepEqual([...helpers.protectedIds()],['shared']);
+ const drive=file('google-drive-sync.js');
+ assert.match(drive,/isReportSyncBusy:\(\)=>running\|\|teamRunning\|\|fullSyncRunning/);
+ assert.match(drive,/finally\{teamRunning=false;window.VistoriaScheduleDraftCleanup\?\.\(\);\}/);
+ assert.match(src,/historyReady=true;await persistCurrent\(\);scheduleDraftCleanup\(\)/);
+});
+
 test('indicador distingue confirmação recente, conflito em outro aparelho e histórico antigo',async()=>{
  const {summarizeSyncDevices}=await import('./api/team.mjs');
  const now=Date.parse('2026-12-04T14:50:00Z');

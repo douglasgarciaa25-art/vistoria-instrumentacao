@@ -504,24 +504,37 @@ function vistoriaDraftExpired(row,now,protectedIds,activeId){
  const stamp=Date.parse(row?.updated||'');
  return !!row?.id&&row.id!==activeId&&!protectedIds.has(row.id)&&vistoriaLocalDraft(row)&&!row.document.meta?.finalizedAt&&row.document.pending?.editing==null&&Number.isFinite(stamp)&&stamp<=now-VISTORIA_DRAFT_TTL;
 }
-let draftCleanupRunning=false;
+// A login, library/area check or front indicator must not indefinitely block local cleanup.
+function vistoriaDraftSyncBusy(){
+ const cloud=window.VistoriaGoogleDrive;
+ return cloud?.isReportSyncBusy?.()??cloud?.isSyncBusy?.()??false;
+}
+function vistoriaDraftProtectedIds(){
+ const localCopies=new Set(JSON.parse(localStorage.getItem('vistoria-team-local-copy-ids')||'[]'));
+ // Explicitly local copies are not shared reports. Independent upload evidence below still vetoes expiry.
+ return new Set(JSON.parse(localStorage.getItem('vistoria-team-known-ids')||'[]').filter(id=>!localCopies.has(id)));
+}
+let draftCleanupRunning=false,draftCleanupTimer=null;
+function scheduleDraftCleanup(){
+ clearTimeout(draftCleanupTimer);
+ draftCleanupTimer=setTimeout(()=>void expireLocalDrafts(),1000);
+}
+window.VistoriaScheduleDraftCleanup=scheduleDraftCleanup;
 async function expireLocalDrafts({startup=false}={}){
- if(draftCleanupRunning||!db||(!startup&&(!historyReady||historyBusy||busy||saveTimer))||!window.VistoriaTeamTrash||!window.VistoriaBackground?.list||window.VistoriaGoogleDrive?.isSyncBusy?.())return 0;
+ if(draftCleanupRunning||!db||(!startup&&(!historyReady||historyBusy||busy||saveTimer))||!window.VistoriaTeamTrash||!window.VistoriaBackground?.list||vistoriaDraftSyncBusy())return 0;
  draftCleanupRunning=true;
  try{
   if(!startup)await persistQueue.catch(()=>{});
-  const protectedIds=new Set(JSON.parse(localStorage.getItem('vistoria-team-known-ids')||'[]'));
-  // Any evidence of a previous cloud upload or local copy is a veto, even offline.
+  const protectedIds=vistoriaDraftProtectedIds();
+  // Any independent evidence of a previous cloud upload is a veto, even offline.
   for(let i=0;i<localStorage.length;i++){
    const key=localStorage.key(i);
    if(key?.startsWith('vistoria-team-baseline:')||key?.startsWith('vistoria-google-drive:syncMap:')||key==='vistoria-google-drive:syncMap'){
     for(const id of Object.keys(JSON.parse(localStorage.getItem(key)||'{}')))protectedIds.add(id);
-   }else if(key==='vistoria-team-local-copy-ids'){
-    for(const id of JSON.parse(localStorage.getItem(key)||'[]'))protectedIds.add(id);
    }else if(key?.startsWith('vistoria-upload:'))protectedIds.add(key.split(':').at(-1));
   }
   for(const job of await window.VistoriaBackground.list())protectedIds.add(job.id);
-  if((!startup&&(historyBusy||busy||saveTimer))||window.VistoriaGoogleDrive?.isSyncBusy?.())return 0;
+  if((!startup&&(historyBusy||busy||saveTimer))||vistoriaDraftSyncBusy())return 0;
   const now=Date.now(),tx=db.transaction(['reports','draft','trash'],'readwrite'),done=transactionDone(tx),store=tx.objectStore('reports'),draft=tx.objectStore('draft'),trash=tx.objectStore('trash');
   let count=0;const request=store.getAll(),current=draft.get('current'),keys=draft.getAllKeys(),trashed=trash.getAllKeys();
   // All requests run inside the same transaction; never replace a previous trash copy.
@@ -532,7 +545,7 @@ async function expireLocalDrafts({startup=false}={}){
     // Keep the active/current draft even on startup: another tab may be editing it.
     if(!vistoriaDraftExpired(row,now,protectedIds,activeReportId)||row.id===currentId||trashIds.has(row.id))continue;
     if(protectedKeys.some(k=>k.endsWith(':'+row.id)||k.includes(':'+row.id+':')))continue;
-    if((!startup&&(historyBusy||busy||saveTimer))||window.VistoriaTeamTrash.known(row.id)||window.VistoriaGoogleDrive?.isSyncBusy?.())continue;
+    if((!startup&&(historyBusy||busy||saveTimer))||window.VistoriaTeamTrash.known(row.id)||vistoriaDraftSyncBusy())continue;
     trash.put({...row,deletedAt:new Date(now).toISOString(),draftExpired:true});
     store.delete(row.id);draft.put(true,'deleted-report:'+row.id);
     count++;
@@ -743,7 +756,7 @@ $('saveReport').onclick=()=>guarded(async()=>{await persistCurrent();notify('For
 $('filterStatus').value=vistoriaSituationPreference();
 const dailyStyle=document.createElement('style');dailyStyle.textContent='.vistoria-area-today{margin:8px 0 12px;padding:9px 12px;border:1px solid #93c5fd;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px;font-weight:700}#historyList .entry.vistoria-today{outline:2px solid #2563eb;outline-offset:0;border-top:1px solid #93c5fd;border-right:1px solid #93c5fd;border-bottom:1px solid #93c5fd;border-radius:8px;background:#eff6ff;padding:14px;margin:10px 0}#historyList .vistoria-tag-today-label{display:inline-block;background:#dbeafe;color:#1e40af;font-size:11px;font-weight:700;border:1px solid #93c5fd;border-radius:5px;padding:3px 6px;white-space:nowrap}.vistoria-today-label{display:inline-block;font-size:12px;font-weight:700;background:#dbeafe;color:#1e40af;padding:4px 8px;border-radius:5px;margin-bottom:5px}';document.head.append(dailyStyle);
 let vistoriaLastDay=today();function vistoriaRefreshDay(){const day=today();if(day!==vistoriaLastDay){vistoriaLastDay=day;renderHistory();}}
-setInterval(vistoriaRefreshDay,30000);setInterval(()=>void expireLocalDrafts(),60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){vistoriaRefreshDay();void expireLocalDrafts();}});window.addEventListener('focus',()=>{vistoriaRefreshDay();void expireLocalDrafts();});
+setInterval(vistoriaRefreshDay,30000);setInterval(()=>void expireLocalDrafts(),15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){vistoriaRefreshDay();void expireLocalDrafts();}});window.addEventListener('focus',()=>{vistoriaRefreshDay();void expireLocalDrafts();});
 const areaTools=document.createElement('div');areaTools.className='vistoria-area-tools';
 const createAreaButton=document.createElement('button');createAreaButton.type='button';createAreaButton.className='secondary';createAreaButton.textContent='+ Criar área';createAreaButton.onclick=vistoriaCreateArea;
 const areaHint=document.createElement('small');areaHint.className='muted';areaHint.textContent='Áreas e vistorias são compartilhadas automaticamente com a equipe conectada.';
@@ -910,7 +923,7 @@ function showHistoryLoadError(message){
  $('saveState').textContent=message;
  notify(message);
 }
-try{const req=indexedDB.open('vistoria-douglas-v1',3);req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains('trash'))d.createObjectStore('trash',{keyPath:'id'});if(!d.objectStoreNames.contains('draft'))d.createObjectStore('draft');if(!d.objectStoreNames.contains('reports'))d.createObjectStore('reports',{keyPath:'id'})};req.onsuccess=async()=>{db=req.result;db.onversionchange=()=>{db.close();historyReady=false;showHistoryLoadError('Atualização detectada. Recarregue a página.')};try{await expireLocalDrafts({startup:true});const old=await requestResult(db.transaction('draft').objectStore('draft').get('current'));activeReportId=old?.reportId||newId();if(old){reset();fill(old)}historyReady=true;await persistCurrent()}catch(e){showHistoryLoadError('Não foi possível carregar os formulários: '+e.message)}finally{document.querySelector('main').inert=false}};req.onerror=()=>showHistoryLoadError('Armazenamento indisponível. Use Baixar cópia.');req.onblocked=()=>showHistoryLoadError('Feche outras abas deste aplicativo e recarregue para liberar o histórico.');}catch(e){showHistoryLoadError('Armazenamento indisponível. Use Baixar cópia.')}
+try{const req=indexedDB.open('vistoria-douglas-v1',3);req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains('trash'))d.createObjectStore('trash',{keyPath:'id'});if(!d.objectStoreNames.contains('draft'))d.createObjectStore('draft');if(!d.objectStoreNames.contains('reports'))d.createObjectStore('reports',{keyPath:'id'})};req.onsuccess=async()=>{db=req.result;db.onversionchange=()=>{db.close();historyReady=false;showHistoryLoadError('Atualização detectada. Recarregue a página.')};try{await expireLocalDrafts({startup:true});const old=await requestResult(db.transaction('draft').objectStore('draft').get('current'));activeReportId=old?.reportId||newId();if(old){reset();fill(old)}historyReady=true;await persistCurrent();scheduleDraftCleanup()}catch(e){showHistoryLoadError('Não foi possível carregar os formulários: '+e.message)}finally{document.querySelector('main').inert=false}};req.onerror=()=>showHistoryLoadError('Armazenamento indisponível. Use Baixar cópia.');req.onblocked=()=>showHistoryLoadError('Feche outras abas deste aplicativo e recarregue para liberar o histórico.');}catch(e){showHistoryLoadError('Armazenamento indisponível. Use Baixar cópia.')}
 
 // Load the chosen document before navigating, preserving the previous draft.
 function openSavedReportReview(id){
