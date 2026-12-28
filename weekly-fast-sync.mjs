@@ -170,8 +170,10 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   if(!raw(c[ix+2])?.formulaValue||!raw(c[total])?.formulaValue)throw Error('Fórmulas originais de HH não encontradas; nenhum horário alterado');
   const resetting=j.target.reset===true,a=hhmm(j.start_min),b=hhmm(j.end_min);
   const already=resetting?isBlank(c[ix])&&isBlank(c[ix+1]):C.directTime(val(c[ix]))===a&&C.directTime(val(c[ix+1]))===b;
-  const editing=j.target.edit===true;
-  if(resetting){if(create||!C.directTime(j.target.previous_start)||!C.directTime(j.target.previous_end)||raw(c[ix])?.formulaValue||raw(c[ix+1])?.formulaValue)throw Error('Exclusão inválida ou horários protegidos');if(!already&&(C.directTime(val(c[ix]))!==j.target.previous_start||C.directTime(val(c[ix+1]))!==j.target.previous_end))throw Error('Horários alterados; nenhuma exclusão efetuada');}
+  const editing=j.target.edit===true,offlinePriority=!resetting&&j.target.offline_priority===true&&j.target.work_schedule?.offline_replay===true;
+  if(offlinePriority){
+   if(create||raw(c[ix])?.formulaValue||raw(c[ix+1])?.formulaValue)throw Error('Horários protegidos ou OS inexistente');
+  }else if(resetting){if(create||!C.directTime(j.target.previous_start)||!C.directTime(j.target.previous_end)||raw(c[ix])?.formulaValue||raw(c[ix+1])?.formulaValue)throw Error('Exclusão inválida ou horários protegidos');if(!already&&(C.directTime(val(c[ix]))!==j.target.previous_start||C.directTime(val(c[ix+1]))!==j.target.previous_end))throw Error('Horários alterados; nenhuma exclusão efetuada');}
   else if(editing){
    if(create||!C.directTime(j.target.previous_start)||!C.directTime(j.target.previous_end)||raw(c[ix])?.formulaValue||raw(c[ix+1])?.formulaValue)throw Error('Edição inválida ou horários protegidos');
    if(!already&&(C.directTime(val(c[ix]))!==j.target.previous_start||C.directTime(val(c[ix+1]))!==j.target.previous_end))throw Error('Horário alterado na planilha após a solicitação. Nenhum valor sobrescrito.');
@@ -210,7 +212,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   const totalHH=calcMinutes(verified[total]);
   if(totalHH===null||allHH.some(v=>v===null)||Math.abs(totalHH-allHH.reduce((n,v)=>n+v,0))>0.01)throw Error('Total de HH da OS diverge da soma dos profissionais; conferir fórmula');
   if(j.planned&&j.executed&&val(verified[5])!=='SIM')throw Error('Status não confirmado');if(resetStatus&&val(verified[5])==='SIM')throw Error('Redefinição do status não confirmada');
-  await finish(j,'synced',(resetting?'Horas excluídas · ':'')+name+' · linha '+row);stats.synced++;
+  await finish(j,'synced',(resetting?'Horas excluídas · ':offlinePriority&&!already?'Prioridade offline (horário anterior: '+(val(c[ix])||'—')+' – '+(val(c[ix+1])||'—')+') · ':'')+name+' · linha '+row);stats.synced++;
  }catch(e){const msg=String(e.message||e).slice(0,250);if(/Google Planilhas: (401|403|429|5\d\d)|timeout|aborted|Falha no banco|fetch failed/i.test(msg))throw e;await finish(j,'conflict',msg);stats.conflicts.push({unit:j.unit,os:j.target.os,reason:msg});}}
  return stats;
 }
