@@ -591,3 +591,25 @@ body>header .connection span{display:inline;border:0;padding:0;margin:0;color:in
 #serverCloudOverview [data-server]>details{margin-top:4px;border-top:1px solid #e8e3ef}
 #serverCloudOverview [data-server]>details>summary{cursor:pointer;padding:10px 0;min-height:44px;font-size:12px;color:#51436a;font-weight:650}
 #serverCloudOverview [data-metric] input{width:100%;min-width:0;box-sizing:border-box}
+
+/* Lixeira: grupos independentes e ações destrutivas recolhidas. */
+#view-home .trash-panel .trash-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0}
+#view-home .trash-panel .trash-retention{font-size:12px;color:#625970;white-space:nowrap}
+#view-home .trash-panel :is(.trash-toolbar,.trash-item-actions,.trash-bulk-actions) button{width:auto!important;min-width:0!important;min-height:44px!important;height:auto!important;margin:0!important;padding:8px 10px!important;font-size:13px!important;line-height:1.25!important;white-space:normal;border-radius:10px}
+#view-home .trash-panel button[hidden]{display:none!important}
+#view-home .trash-panel #trashList{display:grid;gap:8px;margin:10px 0}
+#view-home .trash-panel :is(.trash-group,.trash-bulk){border:1px solid #ded9e7;border-radius:12px;background:#faf9fc;padding:0 10px;margin:0;min-width:0}
+#view-home .trash-panel :is(.trash-group,.trash-bulk)>summary{font-size:14px!important;font-weight:700;min-height:44px;line-height:1.3;align-content:center;padding:8px 0;cursor:pointer}
+#view-home .trash-panel .trash-count{display:inline-block;margin-inline-start:6px;background:#ebe5f4;color:#493268;border-radius:12px;padding:2px 8px;font-size:12px;vertical-align:middle}
+#view-home .trash-panel #trashList .trash-item{background:white;border:1px solid #e5dfeb;border-radius:10px;padding:10px!important;margin:0 0 8px!important;min-width:0}
+#view-home .trash-panel .trash-item-head{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
+#view-home .trash-panel #trashList .trash-item h3{font-size:14px!important;line-height:1.35;margin:0!important;overflow-wrap:anywhere;min-width:0}
+#view-home .trash-panel #trashList .trash-item p{font-size:12px!important;line-height:1.35!important;margin:5px 0!important}
+#view-home .trash-panel .trash-days{border-radius:8px;background:#e8f0e9;color:#365c44;font-size:11px;line-height:1.3;font-weight:700;padding:4px 6px;white-space:nowrap}
+#view-home .trash-panel .trash-days-soon{background:#fff0e4;color:#904627}
+#view-home .trash-panel .trash-archived{color:#655283}
+#view-home .trash-panel :is(.trash-item-actions,.trash-bulk-actions){display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px}
+#view-home .trash-panel .trash-item-actions button{flex:1 1 100px}
+#view-home .trash-panel .trash-bulk-actions{padding-bottom:8px}
+#view-home .trash-panel .trash-bulk-actions button{flex:1 1 130px}
+#view-home .trash-panel .trash-empty{font-size:12px;line-height:1.4;padding:0 0 10px;margin:0}
