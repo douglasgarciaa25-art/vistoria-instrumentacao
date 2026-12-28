@@ -370,14 +370,14 @@
  const wdActiveNames=g=>(g?.techs||[]).filter(n=>n&&!n.startsWith('[INATIVO] '));
  const wdValid=()=>!wdReadOnly()&&!!direct&&sourcePeriod()?.ready===true&&week()===sourcePeriod()?.week&&!!direct.signatures?.[$('wdUnit').value]&&!(direct.rosterBusy||[]).includes($('wdUnit').value);
  async function downloadManagerPdf(unit,m,confirmed,selectedWeek){
-  const pcm=wdPcmSnapshot(selectedWeek);
+  const pcm=wdPcmSnapshot(selectedWeek,unit);
   if(!window.PDFLib)throw Error('Biblioteca PDF indisponível. Recarregue o aplicativo.');
   const {PDFDocument,StandardFonts,rgb}=window.PDFLib,doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);
   const ink=rgb(.12,.16,.23),accent=rgb(.22,.09,.39),muted=rgb(.35,.37,.42),line=rgb(.86,.86,.9),white=rgb(1,1,1),W=842,H=595,M=36,CW=W-2*M;
   const clean=v=>Array.from(String(v??'').replace(/\r/g,'')).map(ch=>{if(ch==='\n')return ch;try{font.encodeText(ch);return ch}catch{return '?'}}).join('');
   const wrap=(v,width,f=font,size=10)=>{const out=[];for(const paragraph of clean(v).split('\n')){let row='';for(let word of paragraph.split(/\s+/)){if(row&&f.widthOfTextAtSize(row+' '+word,size)>width){out.push(row);row='';}while(word&&f.widthOfTextAtSize(word,size)>width){let n=1;while(n<word.length&&f.widthOfTextAtSize(word.slice(0,n+1),size)<=width)n++;out.push(word.slice(0,n));word=word.slice(n);}if(word)row+=(row?' ':'')+word;}out.push(row);}return out;};
   let p,y,reportPart='Painel gerencial semanal';const pcmPages=new Set();const draw=(s,x,yy,size=10,f=font,color=ink)=>p.drawText(clean(s),{x,y:yy,size,font:f,color});
-  const page=()=>{p=doc.addPage([W,H]);if(reportPart==='Resumo para lançamento do PCM')pcmPages.add(p);p.drawRectangle({x:0,y:H-83,width:W,height:83,color:accent});draw('VISTORIA TÉCNICA / INSTRUMENTAÇÃO '+(reportPart==='Resumo para lançamento do PCM'?'EQUIPE':unit),M,H-20,10,bold,white);draw(reportPart,M,H-47,24,bold,white);draw(reportPart==='Painel gerencial semanal'?'Resumo da programação, execução e utilização da equipe':reportPart==='Resumo para lançamento do PCM'?'Data, OS, pessoa e horários confirmados na planilha':reportPart==='OS não programadas'?'Ordens corretivas, atividades, técnicos e horas registradas':'Registros organizados por tipo, OS, equipamento, motivo e responsável',M,H-65,10,font,white);const period=confirmed||reportPart==='Resumo para lançamento do PCM'?'Semana '+selectedWeek:'Programação atual - consulta';draw(period,W-M-bold.widthOfTextAtSize(clean(period),10),H-20,10,bold,white);y=H-100;};
+  const page=()=>{p=doc.addPage([W,H]);if(reportPart==='Resumo para lançamento do PCM')pcmPages.add(p);p.drawRectangle({x:0,y:H-83,width:W,height:83,color:accent});draw('VISTORIA TÉCNICA / INSTRUMENTAÇÃO '+wdAreaLabel(unit),M,H-20,10,bold,white);draw(reportPart,M,H-47,24,bold,white);draw(reportPart==='Painel gerencial semanal'?'Resumo da programação, execução e utilização da equipe':reportPart==='Resumo para lançamento do PCM'?'Data, OS, pessoa e horários confirmados na planilha':reportPart==='OS não programadas'?'Ordens corretivas, atividades, técnicos e horas registradas':'Registros organizados por tipo, OS, equipamento, motivo e responsável',M,H-65,10,font,white);const period=confirmed||reportPart==='Resumo para lançamento do PCM'?'Semana '+selectedWeek:'Programação atual - consulta';draw(period,W-M-bold.widthOfTextAtSize(clean(period),10),H-20,10,bold,white);y=H-100;};
   const ensure=h=>{if(y-h<42)page();};
   const paragraph=(s,size=10,f=font,color=ink)=>{for(const row of wrap(s,CW,f,size)){ensure(size+7);draw(row,M,y,size,f,color);y-=size+5;}y-=4;};
   const section=s=>{ensure(38);y-=8;draw(s,M,y,14,bold,accent);y-=22;};
@@ -447,11 +447,11 @@
   if(pcm){
    reportPart='Resumo para lançamento do PCM';page();
    paragraph(formatDate(selectedWeek)+' a '+formatDate(C.addDays(selectedWeek,6))+' | '+pcm.rows.length+' lançamento(s) | '+new Set(pcm.rows.map(r=>r.name)).size+' pessoa(s) | Programadas e corretivas',10,bold);
-   paragraph('Resumo consolidado das áreas autorizadas e confirmadas na semana, conforme a cópia de apontamentos exibida no aplicativo.'+(pcm.updatedAt?' Leitura: '+pcm.updatedAt+'.':''),9,font,muted);
+   paragraph('Resumo exclusivo desta área, conforme a cópia de apontamentos exibida no aplicativo.'+(pcm.updatedAt?' Leitura: '+pcm.updatedAt+'.':''),9,font,muted);
    for(const note of pcm.notes)paragraph(note,9,bold,amber);
    if(!pcm.rows.length)paragraph('Nenhum horário completo e confirmado disponível para a semana selecionada.');
    else{
-    const widths=[91,120,253,75,75,CW-614],heads=['Data','OS','Pessoa','Início','Término','Área'];
+    const widths=[112,145,CW-457,100,100],heads=['Data','OS','Pessoa','Início','Término'];
     const pcmRow=(values,header=false,index=0)=>{
      const cells=values.map((v,i)=>wrap(v,widths[i]-14,header?bold:font,10)),count=Math.max(...cells.map(c=>c.length),1);
      for(let offset=0;offset<count;offset+=28){
@@ -460,7 +460,7 @@
       let x=M;lines.forEach((items,i)=>{p.drawRectangle({x,y:y-height,width:widths[i],height,color:header?accent:index%2===0?white:pale,borderColor:line,borderWidth:.5});items.forEach((v,j)=>draw(v,x+7,y-15-j*12,10,header?bold:font,header?white:ink));x+=widths[i];});y-=height;
      }
     };
-    pcmRow(heads,true);pcm.rows.forEach((r,i)=>pcmRow([formatDate(r.date),r.os,r.name,r.start,r.end,wdAreaLabel(r.unit)],false,i));
+    pcmRow(heads,true);pcm.rows.forEach((r,i)=>pcmRow([formatDate(r.date),r.os,r.name,r.start,r.end],false,i));
    }
   }
   const pages=doc.getPages();pages.forEach((pg,i)=>{pg.drawRectangle({x:M,y:33,width:CW,height:.6,color:line});const footer=pcmPages.has(pg)?'Fonte: apontamentos confirmados exibidos no aplicativo'+(pcm?.updatedAt?' | Leitura: '+pcm.updatedAt:''):(m.local_copy_at?'Cópia do aparelho · '+new Date(m.local_copy_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})+' | ':'')+'Fonte: '+m.source_sheet+' · '+m.source_range+' | Atualização: '+stamp;const f=wrap(footer,CW-55,font,7.5);f.slice(0,2).forEach((s,j)=>pg.drawText(clean(s),{x:M,y:23-j*9,size:7.5,font,color:muted}));pg.drawText((i+1)+' / '+pages.length,{x:W-M-36,y:23,size:8,font,color:muted});});
@@ -500,10 +500,10 @@
   return {rows,incomplete};
  }
 
- function wdPcmSnapshot(w){
+ function wdPcmSnapshot(w,unit){
   const leaderUnits=member?.leaderPendingUnits||[];
-  if(mode!=='live'||(!member?.admin&&!leaderUnits.length))return null;
-  const allowed=(direct?.groups||[]).filter(g=>member.admin||leaderUnits.includes(g.unit)),units=distinct(allowed.map(g=>g.unit));
+  if(mode!=='live'||!unit||(!member?.admin&&!leaderUnits.includes(unit)))return null;
+  const allowed=(direct?.groups||[]).filter(g=>g.unit===unit),units=[unit];
   const usable=units.filter(unit=>{const p=sourcePeriod(direct,unit);return loadedWeek===w&&p?.week===w&&!p.archive_missing&&(p.ready===true||p.archived===true);});
   const {rows,incomplete}=wdPcmRows(allowed.filter(g=>usable.includes(g.unit)),w);
   const unavailable=units.filter(u=>!usable.includes(u));
@@ -513,13 +513,13 @@
   return {rows,notes,updatedAt};
  }
  function renderPcmSummary(){
-  const el=$('wdPcmSummary'),w=week(),pcm=wdPcmSnapshot(w);
+  const el=$('wdPcmSummary'),w=week(),unit=$('wdUnit').value,pcm=wdPcmSnapshot(w,unit);
   el.hidden=!pcm;
   if(!pcm){el.replaceChildren();return;}
-  const {rows,notes}=pcm,headers=['Data','OS','Pessoa','Início','Término','Área'];
-  const values=rows.map(r=>[formatDate(r.date),r.os,r.name,r.start,r.end,wdAreaLabel(r.unit)]);
-  el.innerHTML='<h3>Resumo para lançamento do PCM</h3><p class="muted">'+esc(formatDate(w)+' a '+formatDate(C.addDays(w,6)))+' · '+rows.length+' lançamento(s) · '+new Set(rows.map(r=>r.name)).size+' pessoa(s) · Programadas e corretivas</p>'+notes.map(n=>'<p class="weekly-warning">'+esc(n)+'</p>').join('')+'<div class="weekly-actions"><button type="button" class="secondary" id="wdPcmCsv"'+(rows.length?'':' disabled')+'>Exportar CSV para Excel</button></div>'+(rows.length?table(headers,values):'<p class="muted">Nenhum horário completo e confirmado disponível para a semana selecionada.</p>');
-  $('wdPcmCsv').onclick=()=>{const quote=v=>{let s=String(v??'');if(/^[\s]*[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};const csv=[headers,...values].map(r=>r.map(quote).join(';')).join('\r\n'),url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='PCM-'+w+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);};
+  const {rows,notes}=pcm,headers=['Data','OS','Pessoa','Início','Término'];
+  const values=rows.map(r=>[formatDate(r.date),r.os,r.name,r.start,r.end]);
+  el.innerHTML='<h3>Resumo para lançamento do PCM · '+esc(wdAreaLabel(unit))+'</h3><p class="muted">'+esc(formatDate(w)+' a '+formatDate(C.addDays(w,6)))+' · '+rows.length+' lançamento(s) · '+new Set(rows.map(r=>r.name)).size+' pessoa(s) · Programadas e corretivas</p>'+notes.map(n=>'<p class="weekly-warning">'+esc(n)+'</p>').join('')+'<div class="weekly-actions"><button type="button" class="secondary" id="wdPcmCsv"'+(rows.length?'':' disabled')+'>Exportar CSV para Excel</button></div>'+(rows.length?table(headers,values):'<p class="muted">Nenhum horário completo e confirmado disponível para a semana selecionada.</p>');
+  $('wdPcmCsv').onclick=()=>{const quote=v=>{let s=String(v??'');if(/^[\s]*[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};const csv=[headers,...values].map(r=>r.map(quote).join(';')).join('\r\n'),url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='PCM-'+unit.replace(/[^a-zA-Z0-9_-]+/g,'-')+'-'+w+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);};
  }
  function renderNativeManager(unit){
   renderPcmSummary();
