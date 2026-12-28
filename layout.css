@@ -632,3 +632,33 @@ body>header .connection span{display:inline;border:0;padding:0;margin:0;color:in
 #historyList .entry[data-local-draft="true"] .report-more{grid-column:1/-1;margin:0!important}
 #historyList .entry[data-local-draft="true"] .report-more>summary{font-size:12px!important;min-height:44px!important;padding:9px 0 3px!important;align-content:center}
 #historyList .entry[data-local-draft="true"] .report-more-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+
+/* Ferramentas de análise técnica: mesma hierarquia visual, controles compactos. */
+#form :is(.analysis-progress,.guided-description){grid-column:1/-1;border:1px solid #ded9e7!important;border-radius:12px!important;background:#faf9fc!important;padding:10px 12px!important;margin:6px 0!important;min-width:0}
+#form :is(.analysis-progress,.guided-description)>summary{font-size:15px!important;line-height:1.3!important;font-weight:700;color:#4e366d;min-height:44px;align-content:center;cursor:pointer}
+#form :is(.analysis-count,.guide-count){display:inline-block;margin-left:5px;background:#ebe5f4;color:#50346f;border-radius:8px;padding:2px 6px;font-size:12px;white-space:nowrap;vertical-align:middle}
+#form :is(.analysis-progress,.guided-description) p.muted{font-size:12px!important;line-height:1.4;margin:5px 0!important}
+#form :is(.analysis-progress,.guided-description) label{font-size:13px!important;line-height:1.35;margin:5px 0}
+#form :is(.analysis-progress,.guided-description) textarea{font-size:14px!important;line-height:1.45!important;padding:9px!important;min-height:80px!important;resize:vertical}
+#form :is(.analysis-progress,.guided-description) button{font-size:12px!important;min-height:44px!important;height:auto!important;padding:8px 10px!important;margin:0!important;white-space:normal!important;border-radius:9px}
+#form :is(.analysis-progress,.guided-description) [hidden]{display:none!important}
+#form .analysis-body{display:grid;gap:6px}
+#form .analysis-body h4{font-size:13px;margin:4px 0 0}
+#form .analysis-timeline{display:grid;gap:6px;max-height:360px;overflow:auto}
+#form .analysis-stage{background:white;border:1px solid #e4deea;border-left:3px solid #8b72ac;border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
+#form .analysis-stage strong{font-size:11px;color:#655283}
+#form .analysis-stage p{font-size:13px!important;line-height:1.4;white-space:pre-wrap;margin:4px 0 0!important}
+#form :is(.analysis-original,.guide-preview)>summary{font-size:13px;font-weight:650;min-height:40px;align-content:center;cursor:pointer;color:#5a4774}
+#form #guidedBar{width:100%;height:7px;accent-color:#654291}
+#form .guided-steps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:8px 0}
+#form .guided-steps button{padding:5px!important;width:100%;min-width:0;color:#5c4876}
+#form .guided-steps .guide-step-done{background:#e4f0e9!important;color:#2d6548!important}
+#form .guided-steps .guide-step-active{outline:2px solid #58337d;outline-offset:-2px}
+#form #guidedFields{display:block;margin:4px 0}
+#form #guidedFields label{display:grid;gap:5px}
+#form .guide-use-condition{justify-self:start}
+#form .guided-nav,#form .guided-description .actions{display:flex!important;flex-wrap:wrap;gap:6px;margin:6px 0!important}
+#form .guided-nav button,#form .guided-description .actions button{flex:1 1 110px;min-width:0;width:auto!important}
+
+#form .guided-step-panel[hidden]{display:none!important}
+#form .guided-step-panel .guide-use-condition{margin-top:4px!important}
