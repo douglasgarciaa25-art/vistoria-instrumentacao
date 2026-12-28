@@ -61,6 +61,21 @@ export default {async fetch(request,env){
  const u=new URL(request.url);
  const entries=origins(env),approval=releaseApproval(env);
  const production=env.PRODUCTION_ENABLED==='true';
+ // Pre-deploy admission check: read-only, exact revision, no secrets or pin list.
+ // Fail closed on malformed or absent approval; never route the candidate here.
+ if(u.pathname==='/__release-check'){
+  const revision=u.searchParams.get('revision')||'';
+  const provider=u.searchParams.get('provider')||'';
+  const valid=u.origin===publicOrigin && request.method==='GET' &&
+   [...u.searchParams.keys()].length===2 && u.searchParams.getAll('revision').length===1 &&
+   u.searchParams.getAll('provider').length===1 && /^[0-9a-f]{40}$/.test(revision) &&
+   Object.hasOwn(hosts,provider);
+  const approved=valid && production && approval.required && approval.valid &&
+   entries.some(entry=>entry.provider===provider) && Object.hasOwn(approval.pins,provider) &&
+   approval.pins[provider].includes(revision);
+  return Response.json({approved:!!approved},{status:approved?200:403,headers:noStore});
+ }
+
  const entryProxy=env.CANONICAL_ENTRY==='true' && u.origin===publicOrigin;
  const cleanEntryQuery=!u.search || (u.searchParams.getAll('utm_source').length===1 && u.searchParams.get('utm_source')==='chatgpt.com' && [...u.searchParams.keys()].every(key=>key==='utm_source'));
  if(!production && entryProxy && u.pathname==='/acesso' && cleanEntryQuery && ['GET','HEAD'].includes(request.method) && !request.headers.has('Authorization') && (!request.headers.has('Origin') || request.headers.get('Origin')===publicOrigin)){

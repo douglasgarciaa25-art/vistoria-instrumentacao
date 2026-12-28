@@ -21,7 +21,9 @@
     };
    }
   };
-  q.onsuccess=()=>resolve(q.result);
+  let blocked=false;
+  q.onblocked=()=>{blocked=true;reject(Error('Fila local em atualização'));};
+  q.onsuccess=()=>{if(blocked){q.result.close();return;}resolve(q.result);};
   q.onerror=()=>reject(q.error);
  });
  async function transaction(mode,fn){
@@ -35,6 +37,8 @@
   })}finally{db.close()}
  }
  const list=()=>transaction('readonly',(s,t,done)=>{const q=s.getAll();q.onsuccess=()=>done(q.result||[])});
+ // Queue keys contain the report ID after the final colon. All states/accounts stay protected.
+ const listIds=()=>transaction('readonly',(s,t,done)=>{const q=s.getAllKeys();q.onsuccess=()=>done((q.result||[]).map(key=>String(key).split(':').at(-1)));});
  const put=job=>{
   const key=keyFor(job?.subject,job?.id);
   if(job.state!=='pending'||typeof job.generation!=='string'||!job.generation||typeof job.hash!=='string'||!job.hash||!job.document)throw Error('Envio inválido');
@@ -235,5 +239,5 @@
   }
   return {authenticated:true,pending:(await list()).filter(j=>j.subject===auth.subject&&j.state==='pending').length};
  }
- root.VistoriaBackground={list,put,putIfAbsent,confirmConflict,confirmReceipt,discardConflict,holdForOverwrite,cancel,clearFor,run};
+ root.VistoriaBackground={list,listIds,put,putIfAbsent,confirmConflict,confirmReceipt,discardConflict,holdForOverwrite,cancel,clearFor,run};
 })(globalThis);

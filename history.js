@@ -514,47 +514,73 @@ function vistoriaDraftProtectedIds(){
  // Explicitly local copies are not shared reports. Independent upload evidence below still vetoes expiry.
  return new Set(JSON.parse(localStorage.getItem('vistoria-team-known-ids')||'[]').filter(id=>!localCopies.has(id)));
 }
-let draftCleanupRunning=false,draftCleanupTimer=null;
-function scheduleDraftCleanup(){
- clearTimeout(draftCleanupTimer);
- draftCleanupTimer=setTimeout(()=>void expireLocalDrafts(),1000);
+let draftCleanupRunning=false,draftCleanupTimer=null,draftCleanupStatus='Aguardando verificação local.';
+const draftCleanupReasons=new Map();
+function paintDraftCleanupStatus(){
+ for(const el of document.querySelectorAll('[data-draft-cleanup-status]'))el.textContent=draftCleanupStatus;
+ for(const el of document.querySelectorAll('[data-draft-cleanup-reason]'))el.textContent=draftCleanupReasons.get(el.dataset.draftCleanupReason)||'';
 }
-window.VistoriaScheduleDraftCleanup=scheduleDraftCleanup;
+function scheduleDraftCleanup(){
+ // Do not keep postponing the first available idle window on frequent sync events.
+ if(draftCleanupTimer!==null)return;
+ draftCleanupTimer=setTimeout(()=>{draftCleanupTimer=null;void expireLocalDrafts();},0);
+}
+if(typeof window!=='undefined')window.VistoriaScheduleDraftCleanup=scheduleDraftCleanup;
 async function expireLocalDrafts({startup=false}={}){
- if(draftCleanupRunning||!db||(!startup&&(!historyReady||historyBusy||busy||saveTimer))||!window.VistoriaTeamTrash||!window.VistoriaBackground?.list||vistoriaDraftSyncBusy())return 0;
+ if(draftCleanupRunning||!db||(!startup&&!historyReady)||!window.VistoriaTeamTrash||!window.VistoriaBackground?.list)return 0;
+ if((!startup&&(historyBusy||busy||saveTimer))||vistoriaDraftSyncBusy()){
+  draftCleanupStatus='Limpeza aguardando salvamento ou sincronização.';paintDraftCleanupStatus();return 0;
+ }
  draftCleanupRunning=true;
  try{
   if(!startup)await persistQueue.catch(()=>{});
   const protectedIds=vistoriaDraftProtectedIds();
-  // Any independent evidence of a previous cloud upload is a veto, even offline.
   for(let i=0;i<localStorage.length;i++){
    const key=localStorage.key(i);
    if(key?.startsWith('vistoria-team-baseline:')||key?.startsWith('vistoria-google-drive:syncMap:')||key==='vistoria-google-drive:syncMap'){
     for(const id of Object.keys(JSON.parse(localStorage.getItem(key)||'{}')))protectedIds.add(id);
    }else if(key?.startsWith('vistoria-upload:'))protectedIds.add(key.split(':').at(-1));
   }
-  for(const job of await window.VistoriaBackground.list())protectedIds.add(job.id);
-  if((!startup&&(historyBusy||busy||saveTimer))||vistoriaDraftSyncBusy())return 0;
+  // Read only queue keys where possible, not all pending photos/documents at once.
+  const queue=window.VistoriaBackground;
+  const queueIds=queue.listIds?await queue.listIds():(await window.VistoriaBackground.list()).map(job=>job.id);
+  for(const id of queueIds)protectedIds.add(id);
+  if((!startup&&(historyBusy||busy||saveTimer))||vistoriaDraftSyncBusy()){
+   draftCleanupStatus='Limpeza aguardando salvamento ou sincronização.';paintDraftCleanupStatus();return 0;
+  }
   const now=Date.now(),tx=db.transaction(['reports','draft','trash'],'readwrite'),done=transactionDone(tx),store=tx.objectStore('reports'),draft=tx.objectStore('draft'),trash=tx.objectStore('trash');
-  let count=0;const request=store.getAll(),current=draft.get('current'),keys=draft.getAllKeys(),trashed=trash.getAllKeys();
-  // All requests run inside the same transaction; never replace a previous trash copy.
+  let count=0;const current=draft.get('current'),keys=draft.getAllKeys(),trashed=trash.getAllKeys(),reasons=new Map();
+  // Cursor avoids cloning all reports and their photos in one huge IndexedDB response.
   trashed.onsuccess=()=>{
    const currentId=current.result?.reportId,trashIds=new Set(trashed.result||[]);
    const protectedKeys=(keys.result||[]).filter(k=>typeof k==='string'&&/^(?:team-sync-base:|team-conflict:|team-trash-archive:|deleted-report:)/.test(k));
-   for(const row of request.result||[]){
-    // Keep the active/current draft even on startup: another tab may be editing it.
-    if(!vistoriaDraftExpired(row,now,protectedIds,activeReportId)||row.id===currentId||trashIds.has(row.id))continue;
-    if(protectedKeys.some(k=>k.endsWith(':'+row.id)||k.includes(':'+row.id+':')))continue;
-    if((!startup&&(historyBusy||busy||saveTimer))||window.VistoriaTeamTrash.known(row.id)||vistoriaDraftSyncBusy())continue;
-    trash.put({...row,deletedAt:new Date(now).toISOString(),draftExpired:true});
-    store.delete(row.id);draft.put(true,'deleted-report:'+row.id);
-    count++;
-   }
+   const request=store.openCursor();
+   request.onsuccess=()=>{
+    const cursor=request.result;if(!cursor)return;
+    const row=cursor.value;
+    try{
+     if((!startup&&(historyBusy||busy||saveTimer))||vistoriaDraftSyncBusy()){tx.abort();return;}
+     if(vistoriaLocalDraft(row)){
+      const stamp=Date.parse(row.updated||'');
+      if(row.id===activeReportId||row.id===currentId)reasons.set(row.id,'Rascunho aberto: protegido.');
+      else if(protectedIds.has(row.id)||trashIds.has(row.id)||protectedKeys.some(k=>k.endsWith(':'+row.id)||k.includes(':'+row.id+':')))reasons.set(row.id,'Registro protegido por histórico ou fila de sincronização.');
+      else if(!Number.isFinite(stamp))reasons.set(row.id,'Data de última alteração indisponível: preservado.');
+      else if(stamp>now-VISTORIA_DRAFT_TTL)reasons.set(row.id,'Aguardando 24h desde a última alteração.');
+      else if(vistoriaDraftExpired(row,now,protectedIds,activeReportId)&&!(row.id===currentId||trashIds.has(row.id))&&!window.VistoriaTeamTrash.known(row.id)){
+       trash.put({...row,deletedAt:new Date(now).toISOString(),draftExpired:true});
+       cursor.delete();draft.put(true,'deleted-report:'+row.id);count++;
+      }else reasons.set(row.id,'Registro em edição ou com histórico: preservado.');
+     }
+     cursor.continue();
+    }catch(e){try{tx.abort();}catch{}}
+   };
   };
   await done;
+  draftCleanupReasons.clear();for(const [id,reason] of reasons)draftCleanupReasons.set(id,reason);
+  draftCleanupStatus='Última verificação: '+new Date(now).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+' · '+count+' movido(s) para a lixeira.';
   if(count&&!startup){await refreshHistory();if(window.refreshTrash)await window.refreshTrash();savedEvent();notify(count+' rascunho(s) com mais de 24 horas movido(s) para a lixeira local.');}
-  return count;
- }catch(e){console.warn('Limpeza de rascunhos adiada:',e);return 0;}
+  paintDraftCleanupStatus();return count;
+ }catch(e){draftCleanupStatus='Limpeza adiada: armazenamento ou sincronização indisponível. Os dados foram preservados.';paintDraftCleanupStatus();console.warn('Limpeza de rascunhos adiada:',e);return 0;}
  finally{draftCleanupRunning=false;}
 }
 function vistoriaReportStatus(doc){
@@ -668,7 +694,7 @@ function vistoriaHistoryMatchesFilters(d,status=$('filterStatus')?.value){
  const area=String($('filterArea')?.value||'').trim().toLowerCase(),priority=$('filterPriority')?.value||'',anyStatus=!status||status==='__all';
  return (!area&&!priority&&anyStatus)||(d?.records||[]).some(r=>(!area||String(r.area||'').toLowerCase().includes(area)||vistoriaReportArea(d).toLowerCase().includes(area))&&(!priority||r.priority===priority)&&(status==='__all'||vistoriaPointMatchesSituation(r,status)));
 }
-function renderHistory(){const query=$('historySearch').value.trim().toLocaleLowerCase('pt-BR');const matching=historyItems.filter(r=>vistoriaHistoryMatchesFilters(r.document,'__all')).filter(r=>[r.document.meta.author,r.document.meta.title,r.document.meta.number,r.document.meta.workOrder,r.document.meta.date,vistoriaReportArea(r.document),r.document.meta.objective,r.document.pending?.fields?.pointWorkOrder,r.document.pending?.fields?.tag,...r.document.records.flatMap(v=>[v.tag,v.area,v.pointWorkOrder,v.completionBy,v.owner,v.equipment,v.problem])].join(' ').toLocaleLowerCase('pt-BR').includes(query));const showFinalized=$('filterStatus').value;const rows=matching.filter(r=>vistoriaHistoryMatchesFilters(r.document,showFinalized)&&vistoriaVisible(r.document,showFinalized)).sort(vistoriaTodayFirst);vistoriaUpdateSituationCount($('filterStatus'),matching.reduce((sum,r)=>sum+vistoriaClosedPointCount(r.document),0));const host=$('historyList');for(const d of host.querySelectorAll('details[data-area-group]'))vistoriaAreaOpen.set(d.dataset.areaGroup,d.open);for(const d of host.querySelectorAll('details[data-tag-group]'))vistoriaTagOpen.set(d.dataset.tagGroup,d.open);const drafts=rows.filter(vistoriaLocalDraft);const previousDrafts=host.querySelector('details[data-local-drafts]');if(previousDrafts)vistoriaDraftsOpen=previousDrafts.open;const catalog=vistoriaAreaCatalog();const groups=vistoriaGroupRows(rows.filter(r=>!vistoriaLocalDraft(r)),catalog);const card=r=>{const d=r.document,draft=vistoriaLocalDraft(r);return `<div class="entry${vistoriaLaunchedToday(r)?' vistoria-today':''}" data-area-report-id="${esc(r.id)}"${draft?' data-local-draft="true"':''}><span class="area-drag-handle" draggable="true" title="Arraste para outra área" aria-hidden="true">⠿</span><h3>${esc(d.meta.title||'Relatório de vistoria')}</h3>${vistoriaLaunchedToday(r)?'<span class="vistoria-today-label">'+(vistoriaIsToday(r)?'Executada hoje':'Vistoria de hoje')+'</span>':''}<p class="report-reference">${esc(d.meta.number||'')}</p><p class="report-technician"><b>Técnico:</b> ${esc(String(d.meta.author||'').trim()||'Não informado')}</p>${draft?'<span class="vistoria-local-draft-label">Rascunho local · nenhum ponto salvo · limpeza após 24h</span>':vistoriaStatusHtml(d)+vistoriaFolderSignalsHtml([r])}<p>${esc(datefmt(d.meta.date))} · ${d.records.length} ponto(s)${r.id===activeReportId&&window.VistoriaExplicitEdit?.active()?' · <b>Em edição</b>':''}</p><p class="muted">${esc(vistoriaHistoryPoints(d,showFinalized).map(v=>v.tag).slice(0,5).join(' · '))}</p><div class="actions">${draft?'':`<button type="button" data-review-report="${esc(r.id)}">Ver relatório</button>`}<button type="button" class="secondary" data-open-report="${esc(r.id)}">${draft?'Continuar rascunho':'Abrir / editar'}</button>${d.records.length?`<button type="button" class="secondary vistoria-finalize-action" data-finalize-report="${esc(r.id)}">${vistoriaStatusAction(d)}</button>`:''}${draft?`<button type="button" class="danger" data-remove-report="${esc(r.id)}">Descartar rascunho</button>`:''}<details class="report-more"><summary>Mais opções</summary><div class="report-more-actions"><button type="button" class="secondary" data-rename-report="${esc(r.id)}">Renomear vistoria</button><button type="button" class="secondary" data-move-report-area="${esc(r.id)}">Mover para área</button><button type="button" class="secondary" data-duplicate-report="${esc(r.id)}">Duplicar vistoria</button><button type="button" class="danger" data-remove-report="${esc(r.id)}">Mover para lixeira</button></div></details></div></div>`};const markup=groups.length?groups.map(([key,group])=>`<details class="vistoria-area-group" data-area-group="${esc(key)}" ${query||vistoriaAreaOpen.get(key)===true?'open':''}><summary><span class="vistoria-area-summary-title">${esc(group.name)}${vistoriaFolderSignalsHtml(group.rows)}${vistoriaAreaCompletionHtml(historyItems,key)}</span><small class="vistoria-area-count">${group.rows.length} vistoria(s)</small></summary><div class="vistoria-area-body">${vistoriaAreaTodayHtml(group.rows)}${key?`<div class="area-folder-actions"><button type="button" class="secondary" data-rename-area="${esc(key)}">Renomear área</button><button type="button" class="danger" data-delete-area="${esc(key)}">Excluir área</button></div>`:''}${vistoriaTagFoldersHtml(key,group.rows,showFinalized,card,!!query)||'<p class="muted">Nenhuma vistoria visível nesta área.</p>'}</div></details>`).join(''):`<p class="empty">${query?'Nenhum formulário encontrado.':'Seus formulários aparecerão aqui ao preencher a vistoria.'}</p>`;const draftMarkup=drafts.length?`<details class="vistoria-area-group vistoria-drafts-group" data-local-drafts ${query||vistoriaDraftsOpen?'open':''}><summary><span class="vistoria-area-summary-title">Rascunhos</span><small class="vistoria-area-count">${drafts.length} rascunho(s)</small></summary><div class="vistoria-area-body">${drafts.map(card).join('')}</div></details>`:'';vistoriaReplaceHistoryMarkup(host,(groups.length||!drafts.length?markup:'')+draftMarkup);vistoriaRefreshAreaOptions()}
+function renderHistory(){const query=$('historySearch').value.trim().toLocaleLowerCase('pt-BR');const matching=historyItems.filter(r=>vistoriaHistoryMatchesFilters(r.document,'__all')).filter(r=>[r.document.meta.author,r.document.meta.title,r.document.meta.number,r.document.meta.workOrder,r.document.meta.date,vistoriaReportArea(r.document),r.document.meta.objective,r.document.pending?.fields?.pointWorkOrder,r.document.pending?.fields?.tag,...r.document.records.flatMap(v=>[v.tag,v.area,v.pointWorkOrder,v.completionBy,v.owner,v.equipment,v.problem])].join(' ').toLocaleLowerCase('pt-BR').includes(query));const showFinalized=$('filterStatus').value;const rows=matching.filter(r=>vistoriaHistoryMatchesFilters(r.document,showFinalized)&&vistoriaVisible(r.document,showFinalized)).sort(vistoriaTodayFirst);vistoriaUpdateSituationCount($('filterStatus'),matching.reduce((sum,r)=>sum+vistoriaClosedPointCount(r.document),0));const host=$('historyList');for(const d of host.querySelectorAll('details[data-area-group]'))vistoriaAreaOpen.set(d.dataset.areaGroup,d.open);for(const d of host.querySelectorAll('details[data-tag-group]'))vistoriaTagOpen.set(d.dataset.tagGroup,d.open);const drafts=rows.filter(vistoriaLocalDraft);const previousDrafts=host.querySelector('details[data-local-drafts]');if(previousDrafts)vistoriaDraftsOpen=previousDrafts.open;const catalog=vistoriaAreaCatalog();const groups=vistoriaGroupRows(rows.filter(r=>!vistoriaLocalDraft(r)),catalog);const card=r=>{const d=r.document,draft=vistoriaLocalDraft(r);return `<div class="entry${vistoriaLaunchedToday(r)?' vistoria-today':''}" data-area-report-id="${esc(r.id)}"${draft?' data-local-draft="true"':''}><span class="area-drag-handle" draggable="true" title="Arraste para outra área" aria-hidden="true">⠿</span><h3>${esc(d.meta.title||'Relatório de vistoria')}</h3>${vistoriaLaunchedToday(r)?'<span class="vistoria-today-label">'+(vistoriaIsToday(r)?'Executada hoje':'Vistoria de hoje')+'</span>':''}<p class="report-reference">${esc(d.meta.number||'')}</p><p class="report-technician"><b>Técnico:</b> ${esc(String(d.meta.author||'').trim()||'Não informado')}</p>${draft?'<span class="vistoria-local-draft-label">Rascunho local · nenhum ponto salvo · limpeza após 24h</span>':vistoriaStatusHtml(d)+vistoriaFolderSignalsHtml([r])}${draft?`<p class="muted" data-draft-cleanup-reason="${esc(r.id)}">${esc(draftCleanupReasons.get(r.id)||'')}</p><p class="muted">Última alteração: ${esc(Number.isFinite(Date.parse(r.updated))?new Date(r.updated).toLocaleString('pt-BR'):'não informada')}</p>`:''}<p>${esc(datefmt(d.meta.date))} · ${d.records.length} ponto(s)${r.id===activeReportId&&window.VistoriaExplicitEdit?.active()?' · <b>Em edição</b>':''}</p><p class="muted">${esc(vistoriaHistoryPoints(d,showFinalized).map(v=>v.tag).slice(0,5).join(' · '))}</p><div class="actions">${draft?'':`<button type="button" data-review-report="${esc(r.id)}">Ver relatório</button>`}<button type="button" class="secondary" data-open-report="${esc(r.id)}">${draft?'Continuar rascunho':'Abrir / editar'}</button>${d.records.length?`<button type="button" class="secondary vistoria-finalize-action" data-finalize-report="${esc(r.id)}">${vistoriaStatusAction(d)}</button>`:''}${draft?`<button type="button" class="danger" data-remove-report="${esc(r.id)}">Descartar rascunho</button>`:''}<details class="report-more"><summary>Mais opções</summary><div class="report-more-actions"><button type="button" class="secondary" data-rename-report="${esc(r.id)}">Renomear vistoria</button><button type="button" class="secondary" data-move-report-area="${esc(r.id)}">Mover para área</button><button type="button" class="secondary" data-duplicate-report="${esc(r.id)}">Duplicar vistoria</button><button type="button" class="danger" data-remove-report="${esc(r.id)}">Mover para lixeira</button></div></details></div></div>`};const markup=groups.length?groups.map(([key,group])=>`<details class="vistoria-area-group" data-area-group="${esc(key)}" ${query||vistoriaAreaOpen.get(key)===true?'open':''}><summary><span class="vistoria-area-summary-title">${esc(group.name)}${vistoriaFolderSignalsHtml(group.rows)}${vistoriaAreaCompletionHtml(historyItems,key)}</span><small class="vistoria-area-count">${group.rows.length} vistoria(s)</small></summary><div class="vistoria-area-body">${vistoriaAreaTodayHtml(group.rows)}${key?`<div class="area-folder-actions"><button type="button" class="secondary" data-rename-area="${esc(key)}">Renomear área</button><button type="button" class="danger" data-delete-area="${esc(key)}">Excluir área</button></div>`:''}${vistoriaTagFoldersHtml(key,group.rows,showFinalized,card,!!query)||'<p class="muted">Nenhuma vistoria visível nesta área.</p>'}</div></details>`).join(''):`<p class="empty">${query?'Nenhum formulário encontrado.':'Seus formulários aparecerão aqui ao preencher a vistoria.'}</p>`;const draftMarkup=drafts.length?`<details class="vistoria-area-group vistoria-drafts-group" data-local-drafts ${query||vistoriaDraftsOpen?'open':''}><summary><span class="vistoria-area-summary-title">Rascunhos</span><small class="vistoria-area-count">${drafts.length} rascunho(s)</small></summary><div class="vistoria-area-body"><p class="muted" data-draft-cleanup-status>${esc(draftCleanupStatus)}</p>${drafts.map(card).join('')}</div></details>`:'';vistoriaReplaceHistoryMarkup(host,(groups.length||!drafts.length?markup:'')+draftMarkup);vistoriaRefreshAreaOptions()}
 function blankReport(){records=[];reset();$('title').value='Relatório de vistoria técnica';['reportArea','folderLabels','finalizedAt','reopenedAt','number','workOrder','objective','conclusion','revision','approver','approvalDate','homologator','homologDate','revisionNote'].forEach(k=>$(k).value='');$('date').value=today();activeReportId=newId();render()}
 async function guarded(action){if(busy||historyBusy)return notify('Aguarde a operação em andamento.');if(!historyReady)return notify('O armazenamento ainda não está disponível.');historyBusy=true;try{await action()}catch(e){notify('Não foi possível concluir: '+e.message)}finally{historyBusy=false}}
 async function createNew(){await guarded(async()=>{await persistCurrent();const listed=historyItems.some(row=>row.id===activeReportId);blankReport();await persistCurrent();notify(listed?'Nova vistoria aberta. A anterior permanece na lista.':'Nova vistoria aberta.');window.VistoriaInspectionEntry?.show();($('inspectionTypeSection')||$('identification')||$('meta')).scrollIntoView({behavior:'smooth'})})}
