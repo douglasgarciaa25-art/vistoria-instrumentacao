@@ -1175,5 +1175,5 @@ test('revisão de qualidade sinaliza lacunas reais sem reescrever dados nem pena
  const pending={...resolved,status:'Pendente',completionWork:'',priority:'A definir'};
  const open=Array.from(a.reviewRecord(pending),x=>x.field);for(const id of ['action','owner','deadline','priority'])assert.ok(open.includes(id));
  assert.match(a.suggest('eletrodo de pH quebrado').impact,/pH/);assert.match(a.suggest('densímetro com erro de leitura').impact,/densidade/);
- const w=file('form-wizard.js');assert.match(w,/editing===null&&!!point.tag.trim/);assert.match(w,/if\(editing===null&&\['Necessita correção','Requer avaliação'\]/);assert.match(w,/if\(editing===null&&statusChoice.value==='Não executado'/);assert.match(w,/Não impedem o salvamento/);
+ const w=file('form-wizard.js');assert.match(w,/editing===null&&!!point.tag.trim/);assert.match(w,/if\(editing===null&&\['Necessita correção','Requer avaliação'\]/);assert.match(w,/if\(statusChoice.value==='Não executado'&&typeof editing/);assert.match(w,/Não impedem o salvamento/);
 });
