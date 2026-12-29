@@ -1,5 +1,17 @@
 
 function weeklyCol(i){let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;}
+// Validate the HH formula's identity, not only its presence. Only repair known
+// canonical shapes with an incorrect row (or #REF! due to a displaced range).
+export function weeklyHHFormulaRepair(formula,startColumn,row){
+ const a=weeklyCol(startColumn),b=weeklyCol(startColumn+1),x=a+row,y=b+row;
+ const expected='=IF(COUNT('+x+':'+y+')<2;0;MOD('+y+'-'+x+';1))';
+ const f=String(formula??'').replace(/\s/g,'').toUpperCase().replace(/,/g,';');
+ if(f===expected)return null;
+ if(f==='=IF(COUNT(#REF!)<2;0;MOD(#REF!-#REF!;1))')return expected;
+ const m=f.match(/^=IF\(COUNT\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)<2;0;MOD\(([A-Z]+)(\d+)-([A-Z]+)(\d+);1\)\)$/);
+ if(m&&m[1]===a&&m[3]===b&&m[5]===b&&m[7]===a&&m[2]===m[4]&&m[2]===m[6]&&m[2]===m[8])return expected;
+ throw Error('Fórmula HH fora do padrão na linha '+row+'; nenhum horário alterado.');
+}
 function weeklyLayout(header,planned){const start=planned?6:5,str=v=>String(v??'').trim(),total=header.findIndex((v,i)=>i>=start&&str(v)==='Total');if(total<=start||(total-start)%3||total>start+3*40)throw Error('Estrutura das colunas HH alterada');const starts=Array.from({length:(total-start)/3},(_,i)=>start+3*i),techs=starts.map(i=>str(header[i]));const active=techs.filter(x=>x&&!x.startsWith('[INATIVO] ')),norm=x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');if(new Set(active.map(norm)).size!==active.length)throw Error('Nomes duplicados na equipe');return {start,total,starts,techs,active};}
 
 // Read the native management block, including displayed formula results and conditional colors.
@@ -168,6 +180,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   if(create){if(c.slice(0,5).some(x=>!isBlank(x))||g.techs.some((_,i)=>!isBlank(c[firstCol+i*3])||!isBlank(c[firstCol+i*3+1])))throw Error('Linha livre foi preenchida por outra pessoa');}
   else if(C.directRowKey({os:val(c[0]),description:val(c[1]),day:val(c[2]),tag:val(c[3])})!==C.directRowKey(j.target))throw Error('Identidade da OS mudou');
   if(!raw(c[ix+2])?.formulaValue||!raw(c[total])?.formulaValue)throw Error('Fórmulas originais de HH não encontradas; nenhum horário alterado');
+  const hhRepair=weeklyHHFormulaRepair(raw(c[ix+2]).formulaValue,ix,row);
   const resetting=j.target.reset===true,a=hhmm(j.start_min),b=hhmm(j.end_min);
   const already=resetting?isBlank(c[ix])&&isBlank(c[ix+1]):C.directTime(val(c[ix]))===a&&C.directTime(val(c[ix+1]))===b;
   const editing=j.target.edit===true,offlinePriority=!resetting&&j.target.offline_priority===true&&j.target.work_schedule?.offline_replay===true;
@@ -198,12 +211,14 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   const requests=[],write=(col,values)=>requests.push({updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:col,endColumnIndex:col+values.length},rows:[{values:values.map(v=>v===null?{}:({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}}))}],fields:'userEnteredValue'}});
   if(create)write(0,[j.target.os,j.target.description,j.target.day,j.target.tag,(j.end_min-j.start_min)/60]);
   if(!already)write(ix,resetting?[null,null]:[j.start_min/1440,(j.end_min%1440)/1440]);
+  if(hhRepair)requests.push({updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:ix+2,endColumnIndex:ix+3},rows:[{values:[{userEnteredValue:{formulaValue:hhRepair}}]}],fields:'userEnteredValue'}});
   const resetStatus=resetting&&j.planned&&g.techs.every((_,i)=>{const k=firstCol+i*3;return k===ix||(isBlank(c[k])&&isBlank(c[k+1]));});
   if(resetStatus&&val(c[5])==='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='NÃO'))throw Error('Status NÃO não permitido');write(5,['NÃO']);}
   if(j.planned&&j.executed&&val(c[5])!=='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='SIM'))throw Error('Status SIM não permitido');write(5,['SIM']);}
   if(requests.length){if(p.week_transitions){const liveMarker=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:specs[j.unit]?.true?.[1],range:'A1:A1'})).result?.values?.[0]?.[0];if(markerAhead(liveMarker,j.week))throw Error('Nova semana em preparação. Nenhum horário foi alterado.');}await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
   const verified=await cells(name,row,last);
   if((resetting?(!isBlank(verified[ix])||!isBlank(verified[ix+1])):(C.directTime(val(verified[ix]))!==a||C.directTime(val(verified[ix+1]))!==b))||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
+  if(weeklyHHFormulaRepair(raw(verified[ix+2]).formulaValue,ix,row)!==null)throw Error('Verificação pós-escrita: referência da fórmula HH não confirmada');
   // A successful write is not sufficient: confirm calculated HH as well.
   const calcMinutes=c=>{const n=c?.effectiveValue?.numberValue;if(typeof n==='number'&&Number.isFinite(n))return n*1440;const m=val(c).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:null;};
   const ownHH=calcMinutes(verified[ix+2]);

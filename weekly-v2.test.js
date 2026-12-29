@@ -956,3 +956,16 @@ test('gravador offline substitui apenas as duas células de horário e preserva 
  const result=await sync(tools,C,db,Date.now()+5000,'j1');assert.equal(result.synced,1,JSON.stringify(result));assert.equal(writes,1);assert.equal(row[9],'08:00');assert.equal(row[10],'09:00');assert.match(final[0].detail,/Prioridade offline.*08:00.*10:00/);
  job.target.offline_priority=false;job.start_min=600;job.end_min=720;const denied=await sync(tools,C,db,Date.now()+5000,'j1');assert.equal(denied.synced,0);assert.equal(writes,1);
 });
+
+// Regression: BVFR semana 53, R3 copied from P5/Q5 (and #REF in later rows).
+test('HH detecta e corrige apenas fórmula canônica deslocada, nunca fórmulas desconhecidas',async()=>{
+ const {weeklyHHFormulaRepair}=await import('./weekly-fast-sync.mjs');
+ const expected='=IF(COUNT(P3:Q3)<2;0;MOD(Q3-P3;1))';
+ assert.equal(weeklyHHFormulaRepair(expected,15,3),null);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(P5:Q5)<2;0;MOD(Q5-P5;1))',15,3),expected);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(#REF!)<2;0;MOD(#REF!-#REF!;1))',15,3),expected);
+ assert.throws(()=>weeklyHHFormulaRepair('=IF(COUNT(M3:N3)<2;0;MOD(N3-M3;1))',15,3),/fora do padrão/);
+ assert.throws(()=>weeklyHHFormulaRepair('=8/24',15,3),/fora do padrão/);
+ assert.throws(()=>weeklyHHFormulaRepair('=IF(COUNT(P5:Q6)<2;0;MOD(Q6-P5;1))',15,3),/fora do padrão/);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(AA12:AB12)<2;0;MOD(AB12-AA12;1))',26,12),null);
+});
