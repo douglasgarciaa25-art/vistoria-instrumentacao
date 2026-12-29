@@ -253,7 +253,7 @@ test('cópias locais não são confundidas com lixeira compartilhada',()=>{
 
 test('status geral conclui automaticamente quando todos os pontos estão encerrados',async()=>{
  const vm=await import('node:vm'),src=file('history.js'),code=src.slice(src.indexOf('function vistoriaAllPointsClosed'),src.indexOf('function refreshVistoriaCloudStatuses'));
- const ctx=vm.createContext({});vm.runInContext(code,ctx);
+ const ctx=vm.createContext({window:{}});vm.runInContext(code,ctx);
  const d=(statuses,finalizedAt='',pending)=>({meta:{finalizedAt},records:statuses.map(status=>({status})),pending});
  assert.equal(ctx.vistoriaReportStatus(d(['Pendente','Corrigido'],'2026-11-24')).kind,'pending');
  assert.equal(ctx.vistoriaReportStatus(d(['Em acompanhamento','Corrigido'])).kind,'progress');
@@ -283,7 +283,7 @@ test('status geral conclui automaticamente quando todos os pontos estão encerra
 test('salvar um ponto Corrigido finaliza automaticamente só quando todos estão encerrados',async()=>{
  const vm=await import('node:vm'),src=file('history.js'),html=file('index.html');
  const snippet=src.slice(src.indexOf('function vistoriaFinalizeOnSavedCorrection'),src.indexOf('function refreshVistoriaCloudStatuses'));
- const ctx=vm.createContext({});
+ const ctx=vm.createContext({window:{}});
  vm.runInContext(snippet,ctx);
  const stamp='2026-11-26T13:00:00Z';
  const doc=(statuses,pending={editing:null,fields:{}})=>({
@@ -312,7 +312,7 @@ test('salvar um ponto Corrigido finaliza automaticamente só quando todos estão
 test('um clique finaliza a vistoria e registra pontos como corrigidos sem perder a edição',async()=>{
  const vm=await import('node:vm'),src=file('history.js');
  const snippet=src.slice(src.indexOf('function vistoriaAllPointsClosed'),src.indexOf('async function setVistoriaFinalized'));
- const ctx=vm.createContext({itemKeys:['tag','area','problem','status','completionDate','completionWork'],structuredClone,today:()=> '2026-11-26'});
+ const ctx=vm.createContext({window:{},itemKeys:['tag','area','problem','status','completionDate','completionWork'],structuredClone,today:()=> '2026-11-26'});
  vm.runInContext(snippet,ctx);
  const original={meta:{title:'Vistoria'},records:[{tag:'C270 BA01',area:'Moagem',problem:'Condição',status:'Pendente',photos:[{src:'original'}]}],pending:{editing:0,fields:{tag:'C270 BA01',area:'Moagem',problem:'Reparo executado',status:'Pendente'},photos:[{src:'foto nova'}]}};
  const next=ctx.vistoriaPrepareFinalization(original,'2026-11-26T12:00:00Z');
