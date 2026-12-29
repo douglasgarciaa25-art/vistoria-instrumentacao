@@ -701,6 +701,21 @@
   if(observation.trim())result.problem+='\n'+observationPrefix+observation.trim();
   return {...result,open,abnormal,notExecuted};
  }
+ function routineOutcomeText(result,values,assessment,chosenStatus,accessState,emptyMessage){
+  if(!chosenStatus)return emptyMessage;
+  const status=result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status;
+  const reasons=[];
+  if(accessState==='blocked')reasons.push('equipamento indisponível');
+  const failed=values.filter(x=>x.value==='Não conforme').length;
+  const incomplete=values.filter(x=>!['Conforme','Não conforme','Não se aplica'].includes(x.value)).length;
+  if(failed)reasons.push(failed+' item(ns) não conforme(s)');
+  if(incomplete||!values.length)reasons.push(incomplete?incomplete+' item(ns) não verificado(s)':'checklist não verificado');
+  if(assessment.outside)reasons.push('erro fora do limite');
+  if(assessment.unassessed||assessment.valid===false)reasons.push('medição ou critério incompleto');
+  if(result.notExecuted)reasons.push('rotina não executada');
+  const mismatch=['Sem pendência','Corrigido'].includes(chosenStatus)&&result.status==='Pendente';
+  return (mismatch?'Ao salvar, será Pendente (não é possível concluir com verificações em aberto).':'Situação registrada: '+status)+(reasons.length?' · Motivo: '+reasons.join('; ')+'.':result.open?' · Requer tratamento ou complementação.':'');
+ }
  function updateRoutineFields(){
   if(!routine)return;
   const isScale=profileSelect.value.startsWith('Balança'),assessment=isScale&&access.value!=='blocked'?scaleState():{};
@@ -728,7 +743,7 @@
    $('checklistData').value=JSON.stringify(values);
   for(const key of ['condition','status','priority','problem'])$(key).value=result[key];
   if(!$('tag').value.trim()&&!routineObservation.value.trim()&&access.value==='available'&&!values.some(x=>x.value!=='Não verificado')&&!reference.value.trim()&&!indicated.value.trim()&&!scaleError.value.trim())$('problem').value='';
-  $('routineOutcome').textContent=!statusChoice.value?'Selecione a situação da rotina.':'Situação registrada: '+(result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
+  $('routineOutcome').textContent=routineOutcomeText(result,values,assessment,statusChoice.value,access.value,'Selecione a situação da rotina.');
   $('routineFollowup').hidden=!result.abnormal||access.value==='blocked';
   if(typeof paintQualityReview==='function')paintQualityReview();
   const messages=window.VistoriaDescritivo?.reviewRecord?.({tag:$('tag').value,equipment:$('equipment').value,inspectionType:'Rotina',condition:result.condition,status:result.status,priority:result.priority},{editing:editing!==null,workOrder:$('workOrder').value,checks:values,statusChoice:statusChoice.value,observation:routineObservation.value})||[];
@@ -943,7 +958,7 @@
  function cfSecondOutcome(){
   const values=routineProfiles[cfProfile].map((label,i)=>({label,value:cfSecond.querySelector('input[name="cf2-check-'+i+'"]:checked')?.value||'Não verificado'}));
   const result=routineResult(values,$('cf2Observation').value,'available',$('cf2Priority').value,$('cf2Status').value,cfSecondAssessment());
-  $('cf2Outcome').textContent=!$('cf2Status').value?'Selecione a situação da balança BL02.':'Situação registrada: '+(result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
+  $('cf2Outcome').textContent=routineOutcomeText(result,values,cfSecondAssessment(),$('cf2Status').value,'available','Selecione a situação da balança BL02.');
   const warnings=window.VistoriaDescritivo?.reviewRecord?.({tag:$('tag').value,equipment:'Balança CF estática',inspectionType:'Rotina',condition:result.condition,status:result.status,priority:result.priority},{editing:editing!==null,workOrder:$('workOrder').value,checks:values,statusChoice:$('cf2Status').value,observation:$('cf2Observation').value})||[];
   const notes=warnings.filter(x=>x.field.startsWith('routine')).map(x=>x.message);
   if(notes.length)$('cf2Outcome').textContent+=' '+notes.join(' ');

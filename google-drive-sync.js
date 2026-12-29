@@ -3336,6 +3336,13 @@
     $('gdrive-disconnect').addEventListener('click',disconnect);
     document.addEventListener('vistoria-saved',()=>{if(!running)schedule();if(!fullSyncRunning)invalidateFullSync();});
     document.addEventListener('vistoria-dirty',()=>invalidateFullSync());
+    // Explicit save emits this only after IndexedDB readback and editor unlock.
+    // Use normal revision-aware synchronization; never force-overwrite another technician.
+    document.addEventListener('vistoria-explicit-edit-saved',()=>{
+      invalidateFullSync();
+      if(queueMember)void showPendingQueue(queueMember);
+      scheduleTeamSync(100);
+    });
     function resume(){
       if(validToken()){enabled=true;void checkFrontSync();schedule(1000);scheduleTeamSync(1500);return;}
       enabled=false;
