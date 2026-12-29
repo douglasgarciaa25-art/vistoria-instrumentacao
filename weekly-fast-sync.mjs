@@ -76,7 +76,7 @@ export async function refreshInstrumentation(tools,db){
  const ref={source_id:spreadsheet_id,source_title:m.properties.title,roster:{},areas:unique(all.map(x=>x.area)),tags:unique(all.map(x=>x.tag)),orders:unique(all.map(x=>x.os)),descriptions:unique(all.map(x=>x.description))};
  const original={source_id:spreadsheet_id,source_title:m.properties.title,groups,week_transitions:weekTransitions,plan:bv.items.map(r=>[r.os,r.description,r.day,r.tag,r.planned_minutes===null?'':String(r.planned_minutes/60)]),logs:[],teams:[],vacations:[],cycles:[]};
  const res=await db('vistoria_weekly_sheet_reference?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({id:1,payload:ref,updated_at:new Date().toISOString(),original_payload:original,original_updated_at:new Date().toISOString()})});
- return {result:res,summary:groups.map(g=>({tab:g.name,operations:g.items.length,hh:g.items.reduce((n,r)=>n+(r.planned_minutes||0),0)/60}))};
+ return {result:res,original,summary:groups.map(g=>({tab:g.name,operations:g.items.length,hh:g.items.reduce((n,r)=>n+(r.planned_minutes||0),0)/60}))};
 }
 
 // Read-only cross-check of the native panel against the actual rows in both tabs.
@@ -137,6 +137,60 @@ export function reconcileManagerHours(planned,corrective){
  if(!complete)issues.push('Há horários ou totais não conciliados; os valores não verificáveis foram preservados.');
  m.validation={state:issues.length?'review':changes.length?'corrected':'ok',corrections:changes.length,issues:[...new Set(issues)].slice(0,20)};
  return m;
+}
+
+// Reconciliation is deliberately read-only on Google Sheets. A failed receipt
+// is historical only when the live slot and its HH are independently proven.
+export function weeklyConflictProof(C,job,receipts,item){
+ const key=C.directRowKey(job.target||{}),same=r=>r.unit===job.unit&&r.week===job.week&&r.planned===job.planned&&r.technician===job.technician&&C.directRowKey(r.target||{})===key;
+ const technical=r=>/^(HH calculado diverge|Total de HH da OS diverge|Verificação pós-escrita|Status não confirmado)/i.test(String(r.detail||''));
+ const slot=item?.technicians?.find(t=>t.name===job.technician);
+ if(!slot||C.directRowKey(item)!==key)return null;
+ let duration;try{duration=C.duration(C.directTime(slot.start),C.directTime(slot.end),0);}catch{return null;}
+ if(!Number.isFinite(slot.minutes)||Math.abs(slot.minutes-duration.minutes)>0.01||!Number.isFinite(item.total_minutes)||item.technicians.some(t=>!Number.isFinite(t.minutes))||Math.abs(item.total_minutes-item.technicians.reduce((sum,t)=>sum+t.minutes,0))>0.01)return null;
+ const matches=r=>same(r)&&!r.target?.reset&&r.target?.conflict_resolution?.kind!=='superseded'&&r.start_min===duration.start_min&&r.end_min===duration.end_min&&(!r.planned||!r.executed||item.executed==='SIM');
+ const candidates=receipts.filter(r=>(r.state==='synced'||r.state==='conflict'&&technical(r))&&matches(r)&&Number.isFinite(Date.parse(r.created_at))).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+ const newer=candidates.find(r=>Date.parse(r.created_at)>Date.parse(job.created_at));
+ if(technical(job)&&matches(job))return {kind:'verified',proof:job,duration};
+ if(newer)return {kind:'superseded',proof:newer,duration};
+ return null;
+}
+export async function reconcileWeeklyConflicts(tools,db,original,deadline=Date.now()+10000){
+ if(original?.source_id!==SOURCE||!Array.isArray(original.groups)||Date.now()>deadline)return 0;
+ const week=C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
+ const [bindings,conflicts]=await Promise.all([db('vistoria_weekly_direct_binding?week=eq.'+week),db('vistoria_weekly_direct_jobs?state=eq.conflict&week=eq.'+week+'&order=created_at.desc,id.asc&limit=40')]);
+ if(!Array.isArray(conflicts)||!conflicts.length)return 0;
+ const enc=encodeURIComponent,seen=new Set();let resolved=0;
+ const raw=c=>c?.userEnteredValue, val=c=>String(c?.formattedValue??'').trim(),minutes=c=>typeof c?.effectiveValue?.numberValue==='number'?c.effectiveValue.numberValue*1440:NaN;
+ for(const j of conflicts){if(Date.now()>deadline||seen.size>=10)break;
+  const k=JSON.stringify([j.unit,j.planned,j.technician,C.directRowKey(j.target||{})]);if(seen.has(k))continue;seen.add(k);
+  try{
+   const bind=bindings.find(b=>b.unit===j.unit),sig=C.directSignature(original.groups,j.unit);
+   if(!bind||bind.week!==week||bind.signature!==sig||!registeredGroup(original.groups,j.unit)||markerAhead(original.week_transitions?.[j.unit]?.marker,week))continue;
+   const g=original.groups.find(g=>g.unit===j.unit&&g.planned===j.planned&&!g.read_only);
+   const n=g?.techs.indexOf(j.technician),items=g?.items.filter(x=>C.directRowKey(x)===C.directRowKey(j.target||{}));
+   if(n===undefined||n<0||!items||items.length!==1||g.techs.filter(t=>t===j.technician).length!==1)continue;
+   const item=items[0],receipts=await db('vistoria_weekly_direct_jobs?unit=eq.'+enc(j.unit)+'&week=eq.'+week+'&planned=eq.'+j.planned+'&technician=eq.'+enc(j.technician)+'&order=created_at.desc,id.asc&limit=200');
+   if(!Array.isArray(receipts))continue;
+   const plans=conflicts.filter(x=>x.unit===j.unit&&x.planned===j.planned&&x.technician===j.technician&&C.directRowKey(x.target||{})===C.directRowKey(j.target||{})).map(job=>({job,proof:weeklyConflictProof(C,job,receipts,item)})).filter(x=>x.proof);
+   if(!plans.length)continue;
+   const first=g.planned?6:5,ix=first+3*n,total=first+3*g.techs.length,last=weeklyCol(total),row=item.row;
+   if(!Number.isInteger(row)||row<3)continue;
+   const result=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id:SOURCE,ranges:["'"+g.name+"'!A2:"+last+"2","'"+g.name+"'!A"+row+":"+last+row],cell_fields:'formattedValue,userEnteredValue,effectiveValue'});
+   const data=result.result?.sheets?.find(s=>s.properties?.title===g.name)?.data||[],header=data.find(d=>d.startRow===1)?.rowData?.[0]?.values,c=data.find(d=>d.startRow===row-1)?.rowData?.[0]?.values;
+   if(!header||!c||val(header[ix])!==j.technician||val(header[total])!=='Total'||C.directRowKey({os:val(c[0]),description:val(c[1]),day:val(c[2]),tag:val(c[3])})!==C.directRowKey(item)||raw(c[ix])?.formulaValue||raw(c[ix+1])?.formulaValue||!raw(c[total])?.formulaValue)continue;
+   if(weeklyHHFormulaRepair(raw(c[ix+2])?.formulaValue,ix,row)!==null)continue;
+   const slot=item.technicians.find(t=>t.name===j.technician),hh=minutes(c[ix+2]),sum=Array.from({length:g.techs.length},(_,i)=>minutes(c[first+3*i+2]));
+   if(C.directTime(val(c[ix]))!==C.directTime(slot.start)||C.directTime(val(c[ix+1]))!==C.directTime(slot.end)||!Number.isFinite(hh)||Math.abs(hh-slot.minutes)>0.01||sum.some(v=>!Number.isFinite(v))||!Number.isFinite(minutes(c[total]))||Math.abs(minutes(c[total])-sum.reduce((a,b)=>a+b,0))>0.01||g.planned&&val(c[5])!==item.executed)continue;
+   for(const {job,proof} of plans){if(Date.now()>deadline)break;
+    const at=new Date().toISOString(),start=C.directTime(slot.start),end=C.directTime(slot.end),detail=(proof.kind==='verified'?'Conflito conciliado: horário e HH conferidos na planilha; sem reenvio. ':'Encerrado sem reenvio: tentativa anterior substituída pelo horário confirmado. ')+start+'–'+end;
+    const target={...job.target,conflict_resolution:{kind:proof.kind,proof_id:proof.proof.id,original_detail:job.detail,original_checked_at:job.synced_at,verified_start:start,verified_end:end,verified_minutes:proof.duration.minutes,resolved_at:at}};
+    const changed=await db('vistoria_weekly_direct_jobs?id=eq.'+enc(job.id)+'&state=eq.conflict',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({state:'synced',target,detail,synced_at:at})});
+    if(changed?.length===1)resolved++;
+   }
+  }catch{/* Keep genuine or unverifiable conflicts in review; never replay hours. */}
+ }
+ return resolved;
 }
 
 async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
@@ -236,24 +290,25 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
 // the same shared lease; a successful write is never assumed from the queue.
 export async function runWeeklyFastSync({request=weeklyGoogleRequest,db=teamDb,readOnly=false,deadline=Date.now()+35000,jobId,refresh=refreshInstrumentation,sync=syncDirectInstrumentation}={}){
  const tools=googleAdapter(request);
+ const refreshAndReconcile=async()=>{const snapshot=await refresh(tools,db);if(snapshot.original&&Date.now()<deadline){try{await reconcileWeeklyConflicts(tools,db,snapshot.original,deadline);}catch{/* Reconciliation must not prevent pending-hour delivery. */}}return snapshot;};
  if(readOnly){const before=await refresh(tools,db);return {summary:before.summary,pending:0,synced:0,conflicts:[],readOnly:true};}
  if(jobId){
   const result=await sync(tools,C,db,deadline,jobId);
-  if(result.synced>0)await refresh(tools,db);
+  if(result.synced>0)await refreshAndReconcile();
   return {summary:[],...result};
  }
  const queued=await db('vistoria_weekly_direct_jobs?state=eq.pending&select=id&order=created_at.asc,id.asc&limit=1');
  const source=queued?.length?(await db('vistoria_weekly_sheet_reference?id=eq.1&select=original_payload&limit=1'))?.[0]?.original_payload:null;
  if(queued?.length&&source?.source_id===SOURCE&&Array.isArray(source.groups)&&source.groups.length){
   const result=await sync(tools,C,db,deadline);
-  const after=await refresh(tools,db);
+  const after=await refreshAndReconcile();
   return {summary:after.summary,...result};
  }
  // Bootstrap or an empty queue: refresh the source first. A job may arrive
  // during this refresh, so still check the queue before releasing the lease.
- const before=await refresh(tools,db);
+ const before=await refreshAndReconcile();
  const result=await sync(tools,C,db,deadline);
- const after=result.synced>0?await refresh(tools,db):before;
+ const after=result.synced>0?await refreshAndReconcile():before;
  return {summary:after.summary,...result};
 }
 
