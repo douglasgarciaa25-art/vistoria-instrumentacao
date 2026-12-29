@@ -940,8 +940,9 @@ test('replay offline prevalece nos horários da mesma OS sem apagar os outros la
 
 test('gravador offline substitui apenas as duas células de horário e preserva fórmulas',async()=>{
  const {registeredAreaSpecs,registeredGroup}=await import('./weekly-area-registry.mjs');
+ const {weeklyHHFormulaRepair}=await import('./weekly-fast-sync.mjs');
  const source=readFileSync('weekly-fast-sync.mjs','utf8');
- const sync=vm.runInNewContext(source.slice(source.indexOf('async function syncDirectInstrumentation('),source.indexOf('// The queue takes priority'))+'\nsyncDirectInstrumentation',{registeredAreaSpecs,registeredGroup,weeklyCol:i=>String.fromCharCode(65+i),weeklyLayout:()=>({techs:['Roger','Douglas']}),markerAhead:()=>false});
+ const sync=vm.runInNewContext(source.slice(source.indexOf('async function syncDirectInstrumentation('),source.indexOf('// The queue takes priority'))+'\nsyncDirectInstrumentation',{registeredAreaSpecs,registeredGroup,weeklyHHFormulaRepair,weeklyCol:i=>String.fromCharCode(65+i),weeklyLayout:()=>({techs:['Roger','Douglas']}),markerAhead:()=>false});
  const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
  const week=currentProgrammingWeek(),name='Programadas BV INTS',unit='BV';
  const row=['101','Atividade','QUINTA','TAG','1','SIM','08:00','10:00','02:00','08:00','09:00','01:00','03:00'];
@@ -949,10 +950,28 @@ test('gravador offline substitui apenas as duas células de horário e preserva 
  const target={os:row[0],description:row[1],day:row[2],tag:row[3],offline_priority:true,work_schedule:{offline_replay:true}};
  const group={unit,name,planned:true,techs:['Roger','Douglas'],items:[{...target,planned_minutes:60}]};
  const signature=C.directSignature([group],unit),job={id:'j1',unit,week,signature,planned:true,technician:'Roger',target,start_min:540,end_min:660,executed:true};
- const cell=(v,i)=>({formattedValue:v,userEnteredValue:[8,11,12].includes(i)?{formulaValue:'=HH'}:{stringValue:v},...([8,11,12].includes(i)?{effectiveValue:{numberValue:({8:2,11:1,12:3})[i]/24}}:{})});
+ let ownFormula='=IF(COUNT(G3:H3)<2;0;MOD(H3-G3;1))',repairExpected=false;
+ const cell=(v,i)=>({formattedValue:v,userEnteredValue:[8,11,12].includes(i)?{formulaValue:({8:ownFormula,11:'=IF(COUNT(J3:K3)<2;0;MOD(K3-J3;1))',12:'=SUM(I3;L3)'})[i]}:{stringValue:v},...([8,11,12].includes(i)?{effectiveValue:{numberValue:({8:2,11:1,12:3})[i]/24}}:{})});
  let writes=0,final=[];
- const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:[{properties:{sheetId:0,title:name,gridProperties:{rowCount:3}}}]}}),mcp__Google_Drive__get_spreadsheet_cells:async({ranges})=>({result:{sheets:[{properties:{title:name},data:[{rowData:[{values:ranges[0].includes('!A2:')?header.map((v,i)=>cell(v,i)):row.map(cell)}]}]}]}}),mcp__Google_Drive__get_spreadsheet_range:async({range})=>({result:{values:range.startsWith('A2:')?[header,row]:[row]}}),mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes++;assert.equal(requests.length,1);const u=requests[0].updateCells;assert.equal(u.range.startColumnIndex,6);assert.equal(u.range.endColumnIndex,8);row[6]='09:00';row[7]='11:00';}};
+ const tools={mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:[{properties:{sheetId:0,title:name,gridProperties:{rowCount:3}}}]}}),mcp__Google_Drive__get_spreadsheet_cells:async({ranges})=>({result:{sheets:[{properties:{title:name},data:[{rowData:[{values:ranges[0].includes('!A2:')?header.map((v,i)=>cell(v,i)):row.map(cell)}]}]}]}}),mcp__Google_Drive__get_spreadsheet_range:async({range})=>({result:{values:range.startsWith('A2:')?[header,row]:[row]}}),mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes++;assert.equal(requests.length,1);const u=requests[0].updateCells;if(repairExpected){assert.equal(u.range.startColumnIndex,8);assert.equal(u.range.endColumnIndex,9);ownFormula=u.rows[0].values[0].userEnteredValue.formulaValue;assert.equal(ownFormula,'=IF(COUNT(G3:H3)<2;0;MOD(H3-G3;1))');}else{assert.equal(u.range.startColumnIndex,6);assert.equal(u.range.endColumnIndex,8);row[6]='09:00';row[7]='11:00';}}};
  const db=async(path,opts)=>{if(opts?.method==='PATCH'){final.push(JSON.parse(opts.body));return [job];}if(path.includes('sheet_reference'))return [{original_payload:{source_id:rosterSheetId,groups:[group]}}];if(path.includes('direct_binding'))return [{unit,week,signature}];return [job];};
  const result=await sync(tools,C,db,Date.now()+5000,'j1');assert.equal(result.synced,1,JSON.stringify(result));assert.equal(writes,1);assert.equal(row[9],'08:00');assert.equal(row[10],'09:00');assert.match(final[0].detail,/Prioridade offline.*08:00.*10:00/);
  job.target.offline_priority=false;job.start_min=600;job.end_min=720;const denied=await sync(tools,C,db,Date.now()+5000,'j1');assert.equal(denied.synced,0);assert.equal(writes,1);
+ // A replay with hours already saved must repair only the displaced HH formula.
+ job.target.offline_priority=true;job.start_min=540;job.end_min=660;repairExpected=true;ownFormula='=IF(COUNT(G5:H5)<2;0;MOD(H5-G5;1))';
+ const repaired=await sync(tools,C,db,Date.now()+5000,'j1');assert.equal(repaired.synced,1,JSON.stringify(repaired));assert.equal(writes,2);assert.equal(row[6],'09:00');assert.equal(row[7],'11:00');
+ ownFormula='=8/24';const unsafe=await sync(tools,C,db,Date.now()+5000,'j1');assert.equal(unsafe.synced,0);assert.equal(writes,2);assert.match(unsafe.conflicts[0].reason,/Fórmula HH fora do padrão/);
+});
+
+// Regression: BVFR semana 53, R3 copied from P5/Q5 (and #REF in later rows).
+test('HH detecta e corrige apenas fórmula canônica deslocada, nunca fórmulas desconhecidas',async()=>{
+ const {weeklyHHFormulaRepair}=await import('./weekly-fast-sync.mjs');
+ const expected='=IF(COUNT(P3:Q3)<2;0;MOD(Q3-P3;1))';
+ assert.equal(weeklyHHFormulaRepair(expected,15,3),null);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(P5:Q5)<2;0;MOD(Q5-P5;1))',15,3),expected);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(#REF!)<2;0;MOD(#REF!-#REF!;1))',15,3),expected);
+ assert.throws(()=>weeklyHHFormulaRepair('=IF(COUNT(M3:N3)<2;0;MOD(N3-M3;1))',15,3),/fora do padrão/);
+ assert.throws(()=>weeklyHHFormulaRepair('=8/24',15,3),/fora do padrão/);
+ assert.throws(()=>weeklyHHFormulaRepair('=IF(COUNT(P5:Q6)<2;0;MOD(Q6-P5;1))',15,3),/fora do padrão/);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(AA12:AB12)<2;0;MOD(AB12-AA12;1))',26,12),null);
 });
