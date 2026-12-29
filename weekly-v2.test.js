@@ -975,3 +975,41 @@ test('HH detecta e corrige apenas fórmula canônica deslocada, nunca fórmulas 
  assert.throws(()=>weeklyHHFormulaRepair('=IF(COUNT(P5:Q6)<2;0;MOD(Q6-P5;1))',15,3),/fora do padrão/);
  assert.equal(weeklyHHFormulaRepair('=IF(COUNT(AA12:AB12)<2;0;MOD(AB12-AA12;1))',26,12),null);
 });
+
+test('conciliação separa o horário vigente de tentativas antigas e nunca usa evidência de outro técnico',async()=>{
+ const {weeklyConflictProof}=await import('./weekly-fast-sync.mjs');
+ const target={os:'20182205',day:'SEGUNDA',tag:'TAG',description:'Teste'};
+ const old={id:'old',week:w,unit:'BVFR',planned:true,technician:'Felip',target,start_min:480,end_min:960,executed:true,state:'conflict',detail:'Verificação pós-escrita não confirmou horários e fórmulas',created_at:'2026-12-29T10:50:00Z'};
+ const current={...old,id:'current',end_min:1000,detail:'HH calculado diverge do horário registrado; conferir fórmula na planilha',created_at:'2026-12-29T11:07:00Z'};
+ const item={...target,executed:'SIM',total_minutes:520,technicians:[{name:'Felip',start:'08:00:00',end:'16:40',minutes:520},{name:'Outro',start:'',end:'',minutes:0}]};
+ assert.equal(weeklyConflictProof(C,current,[old,current],item).kind,'verified');
+ assert.equal(weeklyConflictProof(C,old,[old,current],item).kind,'superseded');
+ assert.equal(weeklyConflictProof(C,old,[old,{...current,technician:'Outro'}],item),null);
+ assert.equal(weeklyConflictProof(C,old,[old,{...current,week:'2027-01-04'}],item),null);
+ assert.equal(weeklyConflictProof(C,old,[old,{...current,created_at:'2026-12-29T09:00:00Z'}],item),null);
+ assert.equal(weeklyConflictProof(C,old,[old,{...current,detail:'Fórmula desconhecida'}],item),null);
+ assert.equal(weeklyConflictProof(C,current,[current],{...item,total_minutes:0}),null);
+ assert.equal(weeklyConflictProof(C,current,[current],{...item,executed:'NÃO'}),null);
+ assert.equal(weeklyConflictProof(C,old,[old,{...current,state:'synced',target:{...target,conflict_resolution:{kind:'superseded'}}}],item),null);
+});
+test('revisão não repõe tentativa antiga por cima de horário vigente e histórico identifica resolução',()=>{
+ const source=readFileSync('weekly-v2-ui.js','utf8');
+ assert.match(source,/Substituído · histórico/);assert.match(source,/Conflito conciliado/);
+ assert.match(source,/!C\.directTime\(slot\?\.start\)&&!C\.directTime\(slot\?\.end\)/);
+});
+
+test('conciliação programada confirma células reais, encerra duplicidades e nunca escreve na planilha',async()=>{
+ const {reconcileWeeklyConflicts}=await import('./weekly-fast-sync.mjs');
+ const week=C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
+ const unit='BVFR',name='Programadas BVFR INST',target={os:'20182205',day:'SEGUNDA',tag:'TAG',description:'Teste'};
+ const row={...target,row:3,planned_minutes:520,executed:'SIM',total_minutes:520,technicians:[{name:'Felip',start:'08:00',end:'16:40',minutes:520}]};
+ const groups=[{unit,name,planned:true,techs:['Felip'],items:[row]},{unit,name:'Corretivas BVFR INST',planned:false,techs:['Felip'],items:[]}],signature=C.directSignature(groups,unit);
+ const original={source_id:rosterSheetId,groups},old={id:'old',unit,week,planned:true,technician:'Felip',target,start_min:480,end_min:960,executed:true,state:'conflict',detail:'Verificação pós-escrita não confirmou horários e fórmulas',created_at:'2026-12-29T10:50:00Z'},current={...old,id:'current',end_min:1000,detail:'HH calculado diverge do horário registrado; conferir fórmula na planilha',created_at:'2026-12-29T11:07:00Z'};
+ const changes=[];const db=async(p,o)=>{if(o?.method==='PATCH'){changes.push(JSON.parse(o.body));return [{}];}if(p.includes('direct_binding'))return [{unit,week,signature}];return [current,old]};
+ const cell=v=>({formattedValue:v,userEnteredValue:{stringValue:v}}),formula=(f,n)=>({formattedValue:'8:40',userEnteredValue:{formulaValue:f},effectiveValue:{numberValue:n/1440}});
+ let invalid=true,reads=0;const tools={mcp__Google_Drive__get_spreadsheet_cells:async()=>{reads++;return {result:{sheets:[{properties:{title:name},data:[{startRow:1,rowData:[{values:['Ordem','','','','HH Estimado','','Felip','','','Total'].map(cell)}]},{startRow:2,rowData:[{values:[...['20182205','Teste','SEGUNDA','TAG','8.67','SIM','08:00','16:40'].map(cell),formula(invalid?'=1':'=IF(COUNT(G3:H3)<2;0;MOD(H3-G3;1))',520),formula('=SUM(I3)',520)]}]}]}]}}},mcp__Google_Drive__batch_update_spreadsheet:async()=>{assert.fail('conciliação nunca escreve horários')}};
+ assert.equal(await reconcileWeeklyConflicts(tools,db,original),0);assert.equal(changes.length,0);
+ invalid=false;assert.equal(await reconcileWeeklyConflicts(tools,db,original),2);assert.equal(reads,2);
+ assert.deepEqual(changes.map(x=>x.target.conflict_resolution.kind),['verified','superseded']);
+ assert.ok(changes.every(x=>x.state==='synced'&&x.target.conflict_resolution.verified_end==='16:40'));
+});
