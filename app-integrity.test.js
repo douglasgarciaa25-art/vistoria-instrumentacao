@@ -1199,3 +1199,29 @@ test('CF preenche histórico separado por integrador sem copiar medições atuai
  assert.doesNotMatch(a,/put\('cf2(?:Indicated|Error|InitialZero|FinalZero|Status|Observation)'/);
  assert.doesNotThrow(()=>new vm.Script(s));
 });
+
+test('TAGs de rotina e corretiva respeitam a área selecionada e o histórico de localização',()=>{
+ const source=readFileSync('form-wizard.js','utf8'),ctx={};
+ vm.runInNewContext(source.slice(source.indexOf(' function equipmentInInspectionArea('),source.indexOf(' const areaCanonical=')),ctx);
+ const canonical=v=>String(v||'').trim().toUpperCase().replace(/^BV$/,'BV INTS');
+ const row={tag:'C215_TC01',area:'Britagem'};
+ const rows=[{document:{meta:{reportArea:'BV INTS'},records:[{tag:row.tag,area:row.area}]}}];
+ assert.equal(ctx.equipmentInInspectionArea(row,'BV',rows,canonical),true);
+ assert.equal(ctx.equipmentInInspectionArea(row,'DW INTS',rows,canonical),false);
+ assert.equal(ctx.equipmentInInspectionArea(row,'',rows,canonical),false);
+ assert.equal(ctx.equipmentInInspectionArea({tag:'OUTRA',area:'DW INTS'},'DW INTS',[],canonical),true);
+ assert.equal(ctx.inspectionAreaDefault(['BV','BV INTS'],canonical),'BV INTS');
+ assert.equal(ctx.inspectionAreaDefault(['BV','DW INTS'],canonical),'');
+ assert.equal(ctx.inspectionAreaDefault([],canonical),'');
+ assert.match(source,/rows\.filter\(row=>scopedEquipment\(row\)/);
+ assert.match(source,/available=routineCatalog\.filter\(scopedEquipment\)/);
+});
+test('rotina nova requer escolha explícita; segunda balança não é salva sem situação ou justificativa',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ assert.match(source,/id="routineStatus"><option value="">Selecione a situação/);
+ assert.match(source,/id="cf2Status"><option value="">Selecione a situação/);
+ assert.match(source,/if\(!statusChoice\.value\)/);
+ assert.match(source,/statusChoice\.value==='Não executado'&&!routineObservation\.value\.trim\(\)/);
+ assert.match(source,/if\(!\$\('cf2Status'\)\.value\)throw Error/);
+ assert.match(source,/\$\('cf2Status'\)\.value==='Não executado'&&!\$\('cf2Observation'\)\.value\.trim\(\)/);
+});
