@@ -137,10 +137,10 @@
   });}finally{db.close();}
  }
  const successStatus=s=>s>=200&&s<300;
- // Recent changes are preferred, but after five minutes older work comes first.
- function prioritizeJobs(jobs,now=Date.now()){
-  const time=j=>{const t=Date.parse(j.queuedAt);return Number.isFinite(t)?t:0;};
-  return [...jobs].sort((a,b)=>{const ta=time(a),tb=time(b),oldA=now-ta>=300000,oldB=now-tb>=300000;if(oldA!==oldB)return oldA?-1:1;return oldA?ta-tb:tb-ta;});
+ // O usuário prioriza sempre a edição salva mais recente.
+ function prioritizeJobs(jobs){
+  const time=j=>{const t=Date.parse(j.editedAt||j.queuedAt);return Number.isFinite(t)?t:0;};
+  return [...jobs].sort((a,b)=>time(b)-time(a));
  }
  async function run(expectedSubject=null,foregroundSession=null,onlyId=null){
   const jobs=(await list()).filter(j=>j.state==='pending'&&(!onlyId||j.id===onlyId));
