@@ -940,9 +940,9 @@ test('replay offline prevalece nos horários da mesma OS sem apagar os outros la
 
 test('gravador offline substitui apenas as duas células de horário e preserva fórmulas',async()=>{
  const {registeredAreaSpecs,registeredGroup}=await import('./weekly-area-registry.mjs');
- const {weeklyHHFormulaRepair}=await import('./weekly-fast-sync.mjs');
+ const {weeklyHHFormulaRepair,weeklyRowFormulaPlan,weeklyFormulaRequests}=await import('./weekly-fast-sync.mjs');
  const source=readFileSync('weekly-fast-sync.mjs','utf8');
- const sync=vm.runInNewContext(source.slice(source.indexOf('async function syncDirectInstrumentation('),source.indexOf('// The queue takes priority'))+'\nsyncDirectInstrumentation',{registeredAreaSpecs,registeredGroup,weeklyHHFormulaRepair,weeklyCol:i=>String.fromCharCode(65+i),weeklyLayout:()=>({techs:['Roger','Douglas']}),markerAhead:()=>false});
+ const sync=vm.runInNewContext(source.slice(source.indexOf('async function syncDirectInstrumentation('),source.indexOf('// The queue takes priority'))+'\nsyncDirectInstrumentation',{registeredAreaSpecs,registeredGroup,weeklyHHFormulaRepair,weeklyRowFormulaPlan,weeklyFormulaRequests,weeklyCol:i=>String.fromCharCode(65+i),weeklyLayout:()=>({techs:['Roger','Douglas']}),markerAhead:()=>false});
  const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
  const week=currentProgrammingWeek(),name='Programadas BV INTS',unit='BV';
  const row=['101','Atividade','QUINTA','TAG','1','SIM','08:00','10:00','02:00','08:00','09:00','01:00','03:00'];
@@ -1012,4 +1012,19 @@ test('conciliação programada confirma células reais, encerra duplicidades e n
  invalid=false;assert.equal(await reconcileWeeklyConflicts(tools,db,original),2);assert.equal(reads,2);
  assert.deepEqual(changes.map(x=>x.target.conflict_resolution.kind),['verified','superseded']);
  assert.ok(changes.every(x=>x.state==='synced'&&x.target.conflict_resolution.verified_end==='16:40'));
+});
+
+test('linha completa corrige referências deslocadas e impede total parcial ou fórmulas desconhecidas',async()=>{
+ const {weeklyRowFormulaPlan,weeklyFormulaRequests}=await import('./weekly-fast-sync.mjs');
+ const c=Array.from({length:13},()=>({}));const f=(i,formulaValue)=>c[i]={userEnteredValue:{formulaValue}};
+ f(8,'=IF(COUNT(G4:H4)<2;0;MOD(H4-G4;1))');f(11,'=IF(COUNT(J3:K3)<2;0;MOD(K3-J3;1))');f(12,'=SUM(I4;L4)');
+ const plan=weeklyRowFormulaPlan(c,6,12,3);assert.deepEqual(plan,[{col:8,formula:'=IF(COUNT(G3:H3)<2;0;MOD(H3-G3;1))'},{col:12,formula:'=SUM(I3;L3)'}]);
+ assert.deepEqual(weeklyFormulaRequests(plan,0,3).map(r=>r.updateCells.range.startColumnIndex),[8,12]);
+ f(12,'=SUM(I3)');assert.throws(()=>weeklyRowFormulaPlan(c,6,12,3),/Total HH fora do padrão/);
+ f(12,'=SUM(I3;L3)');f(11,'=1');assert.throws(()=>weeklyRowFormulaPlan(c,6,12,3),/Fórmula HH fora do padrão/);
+});
+test('solução manual de conflito usa modo de conferência sem reenvio',async()=>{
+ let called;const db=async p=>p.includes('actor=eq.testsubject')?[{id:rosterTestId,state:'conflict'}]:[];
+ const result=await invoke(makeHandler({auth:async()=>tech,db,hoursSync:async(id,opts)=>{called={id,only:opts.reconcileOnly};return {state:'synced'};}}),'POST',{action:'direct-retry',week:w,id:rosterTestId,reconcile:true});
+ assert.equal(result.body.state,'synced');assert.deepEqual(called,{id:rosterTestId,only:true});
 });
