@@ -687,19 +687,29 @@
   const meta={access:access.value,priorityChoice:priorityChoice.value,statusChoice:statusChoice.value,observation:routineObservation.value,...(scale?{errorPercent:scaleError.value,reference:reference.value,indicated:indicated.value,unit:unit.value,limit:limit.value,calibration:readScaleDetails()}:{})};
   return (legacyRoutineLabels||routineProfiles[profile]||routineProfiles.Geral).map(label=>({type:'Rotina',profile,label,value:access.value==='blocked'?'Não verificado':old.find(v=>v.label===label)?.value||'Não verificado',...meta}));
  }
- function routineResult(values,observation,accessState='available',chosenPriority='A definir',chosenStatus='auto',assessment={}){
+ function routineResult(values,observation,accessState='available',chosenPriority='A definir',chosenStatus='auto',assessment={},preferTechnician=false){
   const blocked=accessState==='blocked',abnormal=values.some(x=>x.value==='Não conforme')||!!assessment.outside;
   const allNotApplicable=!blocked&&values.length>0&&values.every(x=>x.value==='Não se aplica');
   const incomplete=blocked||!values.length||values.some(x=>!['Conforme','Não conforme','Não se aplica'].includes(x.value))||!!assessment.unassessed||assessment.valid===false;
   const notExecuted=chosenStatus==='Não executado';
   const open=!chosenStatus||notExecuted||abnormal||incomplete;
   let status=!chosenStatus||notExecuted?'Pendente':chosenStatus==='auto'?(open?'Pendente':'Sem pendência'):chosenStatus;
-  if(open&&['Sem pendência','Corrigido'].includes(status))status='Pendente';
+  const manualOverride=preferTechnician&&open&&['Sem pendência','Corrigido'].includes(status);
+  if(open&&['Sem pendência','Corrigido'].includes(status)&&!manualOverride)status='Pendente';
   const result={condition:blocked?'Requer avaliação':abnormal?'Necessita correção':(incomplete||notExecuted)?'Requer avaliação':allNotApplicable?'Não se aplica':'Em boas condições',status,priority:chosenPriority,problem:(blocked?'Rotina: equipamento indisponível / inspeção não realizada.':notExecuted?'Rotina: não executada.':abnormal?'Rotina: anormalidade identificada.':incomplete?'Rotina: verificação incompleta.':allNotApplicable?'Rotina: todos os itens marcados como não aplicáveis.':'Rotina: itens aplicáveis verificados e conformes.')};
   const failures=values.filter(x=>x.value==='Não conforme').map(x=>x.label);
   if(failures.length)result.problem+='\nNão conformidades: '+failures.join('; ')+'.';
   if(observation.trim())result.problem+='\n'+observationPrefix+observation.trim();
-  return {...result,open,abnormal,notExecuted};
+  if(manualOverride){
+   const warnings=[];
+   if(blocked)warnings.push('equipamento indisponível');
+   if(values.some(x=>!['Conforme','Não conforme','Não se aplica'].includes(x.value))||!values.length)warnings.push('checklist incompleto');
+   if(failures.length)warnings.push('não conformidades registradas');
+   if(assessment.outside)warnings.push('erro fora do limite');
+   if(assessment.unassessed||assessment.valid===false)warnings.push('medição ou critério incompleto');
+   result.problem+='\nSituação definida pelo técnico na edição: '+status+'. Alertas técnicos preservados: '+warnings.join('; ')+'.';
+  }
+  return {...result,open,abnormal,notExecuted,manualOverride};
  }
  function routineOutcomeText(result,values,assessment,chosenStatus,accessState,emptyMessage){
   if(!chosenStatus)return emptyMessage;
@@ -714,12 +724,12 @@
   if(assessment.unassessed||assessment.valid===false)reasons.push('medição ou critério incompleto');
   if(result.notExecuted)reasons.push('rotina não executada');
   const mismatch=['Sem pendência','Corrigido'].includes(chosenStatus)&&result.status==='Pendente';
-  return (mismatch?'Ao salvar, será Pendente (não é possível concluir com verificações em aberto).':'Situação registrada: '+status)+(reasons.length?' · Motivo: '+reasons.join('; ')+'.':result.open?' · Requer tratamento ou complementação.':'');
+  return (result.manualOverride?'Ao salvar, será '+status+' (situação definida pelo técnico; alertas preservados).':mismatch?'Ao salvar, será Pendente (não é possível concluir com verificações em aberto).':'Situação registrada: '+status)+(reasons.length?' · Motivo: '+reasons.join('; ')+'.':result.open?' · Requer tratamento ou complementação.':'');
  }
  function updateRoutineFields(){
   if(!routine)return;
   const isScale=profileSelect.value.startsWith('Balança'),assessment=isScale&&access.value!=='blocked'?scaleState():{};
-  const values=routineValues(),result=routineResult(values,routineObservation.value,access.value,priorityChoice.value,statusChoice.value,assessment);
+  const values=routineValues(),result=routineResult(values,routineObservation.value,access.value,priorityChoice.value,statusChoice.value,assessment,editing!==null);
   $('routineErrorResult').dataset.result='';
    if(isScale&&access.value!=='blocked'){
    const d=readScaleDetails(),isStatic=isStaticProfile(profileSelect.value);
@@ -1042,7 +1052,7 @@
    setRoutineProfile(routineProfiles[savedProfile]?savedProfile:inferRoutineProfile($('equipment').value));resetRoutineExtras();if(restore){const m=saved[0]||{};access.value=m.access||'available';priorityChoice.value=m.priorityChoice||$('priority').value||'A definir';statusChoice.value=Object.hasOwn(m,'statusChoice')&&m.statusChoice!=='auto'?m.statusChoice:(saved.length?$('status').value:'');reference.value=m.reference||'';indicated.value=m.indicated||'';unit.value=m.unit||'kg';limit.value=m.limit||'';scaleError.value=m.errorPercent||'';fillScaleDetails(m.calibration||{});if(typeof m.observation==='string')routineObservation.value=m.observation;}
    if(!restore&&editing===null&&$('tag').value.trim())weeklyCatalogTag=normalizeTag($('tag').value);
    drawRoutine();refreshEquipmentChoice();void loadRoutineCatalog();
-   if(!restore&&$('tag').value){fillScaleFromTag();updateRoutineFields();}else if(restore){$('routineOutcome').textContent='Situação registrada: '+(statusChoice.value==='Não executado'?'Não executado':$('status').value);$('routineFollowup').hidden=!saved.some(x=>x.value==='Não conforme')&&!scaleState().outside;}
+   if(!restore&&$('tag').value){fillScaleFromTag();updateRoutineFields();}else if(restore){const assessment=profileSelect.value.startsWith('Balança')&&access.value!=='blocked'?scaleState():{};const preview=routineResult(routineValues(),routineObservation.value,access.value,priorityChoice.value,statusChoice.value,assessment,editing!==null);$('routineOutcome').textContent=preview.manualOverride?routineOutcomeText(preview,routineValues(),assessment,statusChoice.value,access.value,'Selecione a situação da rotina.'):'Situação registrada: '+(statusChoice.value==='Não executado'?'Não executado':$('status').value);$('routineFollowup').hidden=!saved.some(x=>x.value==='Não conforme')&&!scaleState().outside;}
   }else if(!restore&&typeField.value==='Rotina'){
    typeField.value='';$('checklistData').value='';renderChecklist();
    $('problem').value=routineObservation.value;
@@ -1473,7 +1483,7 @@
   if(routine){
    if(!statusChoice.value){stop('Selecione a situação da rotina (executada, pendente ou não executada).',statusChoice);return;}
    if(statusChoice.value==='Não executado'&&!routineObservation.value.trim()){stop('Informe a justificativa da rotina não executada.',routineObservation);return;}
-  }else if($('status').value==='Sem pendência'&&['Necessita correção','Requer avaliação'].includes($('condition').value)){
+  }else if(editing===null&&$('status').value==='Sem pendência'&&['Necessita correção','Requer avaliação'].includes($('condition').value)){
    stop('A condição informada exige acompanhamento ou correção. Confira a situação.',$('status'));return;
   }
   if(editing!==null&&normalizeTag(records[editing]?.tag)===normalizeTag($('tag').value))return;
@@ -1491,11 +1501,11 @@
    if(statusChoice.value==='Não executado'&&typeof editing!=='undefined'&&editing===null&&access.value!=='blocked'&&!routineObservation.value.trim()){event.preventDefault();event.stopImmediatePropagation();notify('Informe o motivo da não execução. Se a inspeção foi parcial, selecione Pendente.');routineObservation.focus();return;}
    if(access.value==='blocked'&&!routineObservation.value.trim()){event.preventDefault();event.stopImmediatePropagation();notify('Informe o motivo da inspeção não realizada.');routineObservation.focus();return;}
    if(access.value!=='blocked'&&profileSelect.value.startsWith('Balança')&&Object.entries(readScaleDetails()).some(([key,v])=>!['name','model','activity'].includes(key)&&v!==''&&!Number.isFinite(decimal(v)))){event.preventDefault();event.stopImmediatePropagation();notify('Confira os valores de zero e escala: use números sem separador de milhar.');return;}
-   if(access.value!=='blocked'&&profileSelect.value.startsWith('Balança')&&!scaleState().valid){event.preventDefault();event.stopImmediatePropagation();notify('Confira os valores de referência, indicação, erro e limite. O padrão deve ser positivo.');return;}
+   if(editing===null&&access.value!=='blocked'&&profileSelect.value.startsWith('Balança')&&!scaleState().valid){event.preventDefault();event.stopImmediatePropagation();notify('Confira os valores de referência, indicação, erro e limite. O padrão deve ser positivo.');return;}
    // Uma inspeção parcial, inclusive sem itens verificados, pode ser registrada como pendente.
    // Salvar é independente de encerrar: preservar o checklist, fotos e observações.
    updateRoutineFields();
-   if(['Sem pendência','Corrigido'].includes(statusChoice.value)&&$('status').value==='Pendente'){
+   if(editing===null&&['Sem pendência','Corrigido'].includes(statusChoice.value)&&$('status').value==='Pendente'){
     statusChoice.value='Pendente';updateRoutineFields();
    }
    return;
