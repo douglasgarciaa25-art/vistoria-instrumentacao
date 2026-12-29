@@ -1225,3 +1225,35 @@ test('rotina nova requer escolha explícita; segunda balança não é salva sem 
  assert.match(source,/if\(!\$\('cf2Status'\)\.value\)throw Error/);
  assert.match(source,/\$\('cf2Status'\)\.value==='Não executado'&&!\$\('cf2Observation'\)\.value\.trim\(\)/);
 });
+
+test('edição explícita confirma o ponto durável e encerra a sessão antes de atualizar lista e fila',async()=>{
+ const src=readFileSync('edit-saved.js','utf8'),snippet=src.slice(src.indexOf(' function explicitPointConfirmed('),src.indexOf(' async function discardExplicitEdit('));
+ const point={pointId:'point-1234',status:'Pendente',problem:'Acúmulo de material',photos:[{src:'evidencia',caption:'Antes'}]};
+ for(const persisted of [true,false]){
+  const calls=[],fields={submit:{},cancel:{}};
+  const ctx={records:[point],structuredClone,editSession:{id:'report-1',pointId:point.pointId,index:0,ready:true,committing:false},
+   inSession:()=>!!ctx.editSession,$:id=>fields[id],db:{transaction:()=>({objectStore:()=>({get:()=>({})})})},
+   requestResult:async()=>({document:{records:[persisted?structuredClone(point):{...point,problem:'Anterior'}],pending:{editing:null}}}),
+   persistCurrent:async()=>calls.push('persist'),paintEditActions(){},renderHistory(){assert.equal(ctx.editSession,null);calls.push('history');},
+   document:{dispatchEvent:e=>{if(e.type==='vistoria-explicit-edit-saved'){assert.equal(ctx.editSession,null);calls.push('sync');}},querySelector:()=>({click:()=>calls.push('home')})},
+   CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}},returnFromWeeklyVistoria:()=>false,navigator:{onLine:true},notify:m=>calls.push(m)};
+  vm.runInNewContext(snippet,ctx);
+  await ctx.finishExplicitEdit();
+  if(persisted){assert.deepEqual(calls.slice(0,4),['persist','history','sync','home']);assert.match(calls.at(-1),/salvas no aparelho · Pendente.*Aguardando confirmação/);}
+  else{assert.equal(ctx.editSession.committing,false);assert.ok(!calls.includes('sync'));assert.match(calls.at(-1),/Não foi possível confirmar/);}
+ }
+ const cloud=readFileSync('google-drive-sync.js','utf8');
+ assert.match(cloud,/addEventListener\('vistoria-explicit-edit-saved',[\s\S]*?scheduleTeamSync\(100\)/);
+});
+
+test('situação da rotina explica divergência de fechamento sem alterar checklist',()=>{
+ const src=readFileSync('form-wizard.js','utf8'),ctx={observationPrefix:'Observação: '};
+ vm.runInNewContext(src.slice(src.indexOf(' function routineResult('),src.indexOf(' function updateRoutineFields(')),ctx);
+ const checks=[{label:'Limpeza',value:'Não conforme'},{label:'Sensor',value:'Não verificado'}],before=JSON.stringify(checks),assessment={outside:true};
+ const result=ctx.routineResult(checks,'Acúmulo','available','Crítica','Sem pendência',assessment);
+ const message=ctx.routineOutcomeText(result,checks,assessment,'Sem pendência','available','Selecione');
+ assert.match(message,/Ao salvar, será Pendente/);assert.match(message,/1 item\(ns\) não conforme/);assert.match(message,/1 item\(ns\) não verificado/);assert.match(message,/erro fora do limite/);
+ assert.equal(JSON.stringify(checks),before);
+ const good=[{value:'Conforme'}];
+ assert.match(ctx.routineOutcomeText(ctx.routineResult(good,'','available','Baixa','Sem pendência',{}),good,{},'Sem pendência','available','Selecione'),/Executado \/ sem pendência/);
+});

@@ -123,17 +123,31 @@
   window.VistoriaEditorView?.finishPoint?.(ticket,i);
   paintEditActions();refreshPicker();return true;
  }
+ // Conferência de leitura após a transação: o mesmo ponto, com fotos e situação.
+ function explicitPointConfirmed(row,expected,index){
+  if(!row?.document||!expected||row.document.pending?.editing!=null)return false;
+  const saved=row.document.records?.[index];
+  return !!saved&&JSON.stringify(saved)===JSON.stringify(expected);
+ }
  async function finishExplicitEdit(){
   const session=editSession;if(!inSession()||session.committing||!session.ready)return;
   session.committing=true;$('submit').disabled=true;$('cancel').disabled=true;
+  let expected;
   try{
+   expected=structuredClone(records[session.index]);
+   if(!expected||session.pointId&&expected.pointId!==session.pointId)throw Error('O ponto original não foi identificado. As alterações foram preservadas.');
    document.dispatchEvent(new CustomEvent('vistoria-dirty'));
    await persistCurrent();
-   editSession=null;paintEditActions();$('cancel').hidden=true;
-   if(!returnFromWeeklyVistoria(session.id))document.querySelector('[data-view="home"]')?.click();
-   notify(navigator.onLine===false?'Alterações salvas neste aparelho. Envio automático ao reconectar.':'Alterações salvas. Sincronização com a equipe solicitada.');
-  }catch(e){session.committing=false;paintEditActions();notify('Não foi possível salvar. Tente novamente: '+e.message);}
+   const row=await requestResult(db.transaction('reports').objectStore('reports').get(session.id));
+   if(!explicitPointConfirmed(row,expected,session.index))throw Error('Gravação local ainda não confirmada. Tente salvar novamente.');
+  }catch(e){session.committing=false;paintEditActions();notify('Não foi possível confirmar o salvamento. Tente novamente: '+e.message);return;}
   finally{$('submit').disabled=false;$('cancel').disabled=false;}
+  // A fila e a lista precisam ver a sessão ENCERRADA, não a cópia em edição.
+  editSession=null;paintEditActions();$('cancel').hidden=true;
+  renderHistory();
+  document.dispatchEvent(new CustomEvent('vistoria-explicit-edit-saved',{detail:{id:session.id}}));
+  if(!returnFromWeeklyVistoria(session.id))document.querySelector('[data-view="home"]')?.click();
+  notify('Alterações salvas no aparelho · '+(expected.status||'Situação preservada')+'. '+(navigator.onLine===false?'Envio automático ao reconectar.':'Aguardando confirmação da equipe.'));
  }
  async function discardExplicitEdit(){
   const session=editSession;if(!inSession()||session.committing||busy||historyBusy)return;
@@ -145,7 +159,7 @@
    clearTimeout(saveTimer);saveTimer=null;
    reset();fill(structuredClone(row.document));
    clearTimeout(saveTimer);saveTimer=null;
-   editSession=null;paintEditActions();render();
+   editSession=null;paintEditActions();render();renderHistory();
    if(!returnFromWeeklyVistoria(session.id))document.querySelector('[data-view="home"]')?.click();
    notify('Alterações descartadas. Vistoria original preservada.');
   }catch(e){session.committing=false;session.discarding=false;paintEditActions();notify(e.message);}
