@@ -7,7 +7,7 @@ import fastSyncHandler from './weekly-fast-sync.mjs';
 import {runHoursImmediate,moveWeeklyOrderDay,markWeeklyNotExecuted,justifyWeeklyDifference,googleAdapter,nativeManager,reconcileManagerHours} from '../weekly-fast-sync.mjs';
 import {runRosterImmediate,pairedRosterTargets} from '../weekly-roster-server.mjs';
 import {drainHoursPush} from '../vistoria-push-server.mjs';
-async function syncHoursAndNotify(id,options){const result=await runHoursImmediate(id,options);if(result.state==='synced'){try{await drainHoursPush(id,{db:options.db});}catch{/* Notification failure never changes confirmed HH. */}}return result;}
+async function syncHoursAndNotify(id,options){const result=await runHoursImmediate(id,options);if(result.state==='synced'&&!options.reconcileOnly){try{await drainHoursPush(id,{db:options.db});}catch{/* Notification failure never changes confirmed HH. */}}return result;}
 const C=globalThis.VistoriaWeeklyCore;
 const roster={'edriel':['A','Eletricista'],'lawander':['A','Instrumentista'],'cristiano':['B','Eletricista'],'aley':['B','Instrumentista'],'jhonatas':['C','Eletricista'],'romulo':['C','Instrumentista'],'elies':['D','Eletricista'],'joao lucas':['D','Instrumentista']};
 const clean=(v,n=500)=>String(v??'').trim().slice(0,n);
@@ -122,9 +122,11 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    }
    if(req.method==='POST'&&req.body?.action==='direct-retry'){
     const id=String(req.body.id||'');if(!uuid(id))return reply(400,{error:'Envio inválido.'});
-    const job=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(id)+'&actor=eq.'+eq(member.google_subject)+'&select=id,state&limit=1'))?.[0];
+    const reconcile=req.body.reconcile===true;
+     const job=(await db('vistoria_weekly_direct_jobs?id=eq.'+eq(id)+(admin&&reconcile?'':'&actor=eq.'+eq(member.google_subject))+'&select=id,state&limit=1'))?.[0];
     if(!job)return reply(404,{error:'Envio não encontrado.'});
-    if(job.state!=='pending')return reply(200,{ok:true,state:job.state});
+    if(job.state==='conflict'&&reconcile)return reply(200,{ok:true,...await hoursSync(id,{db,reconcileOnly:true})});
+     if(job.state!=='pending')return reply(200,{ok:true,state:job.state});
     return reply(200,{ok:true,...await hoursSync(id,{db})});
    }
    if(req.method==='POST'&&req.body?.action==='roster-change'){
@@ -182,7 +184,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
        }
 if(period.week&&!period.ready){try{const saved=(await db('vistoria_weekly_manager_archive?unit=eq.'+eq(unit)+'&week=eq.'+eq(period.week)+'&select=groups&limit=1'))?.[0];if(Array.isArray(saved?.groups)&&saved.groups.length===2){visibleGroups.push(...saved.groups);continue;}}catch{}const b=direct.bindings.find(x=>x.unit===unit);if(b.signature!==C.directSignature(direct.groups,unit)){visibleGroups.push(...groups.map(g=>({...g,items:[],manager:undefined})));continue;}}visibleGroups.push(...groups);}
       const safeGroups=visibleGroups.map(g=>({...g,manager:admin?g.manager:(!g.read_only&&g.planned&&registeredGroup(direct.groups,g.unit)&&g.manager?Object.fromEntries(['source_sheet','source_range','captured_at','daily','weekend','metrics','justifications','validation'].filter(k=>Object.hasOwn(g.manager,k)).map(k=>[k,g.manager[k]])):undefined),technicians:undefined,own_tech:C.directTechnician(tech,g.techs),items:g.items.map(x=>({...x,team_total_minutes:x.total_minutes,technicians:admin?x.technicians:x.technicians.filter(t=>registeredGroup(direct.groups,g.unit)&&!g.read_only?g.techs.includes(t.name)&&!t.name.startsWith('[INATIVO] '):C.directTechnician(tech,g.techs)===t.name),total_minutes:admin?x.total_minutes:x.technicians.filter(t=>C.directTechnician(tech,g.techs)===t.name).reduce((n,t)=>n+Number(t.minutes||0),0)}))}));
-      return reply(200,{direct:{...direct,periods,groups:safeGroups,...(admin?{area_rosters:direct.groups.map(g=>({unit:g.unit,planned:g.planned,read_only:!!g.read_only,techs:g.techs}))}:{}),signatures:Object.fromEntries([...new Set(direct.groups.map(g=>g.unit))].filter(unit=>registeredGroup(direct.groups,unit)).map(unit=>[unit,C.directSignature(direct.groups,unit)])),bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,detail:j.detail,created_at:j.created_at,synced_at:j.synced_at}))},member:{name:tech,admin,subject:member.google_subject,leaderPendingUnits},plans:[],logs:[],previousLogs:[]});
+      return reply(200,{direct:{...direct,periods,groups:safeGroups,...(admin?{area_rosters:direct.groups.map(g=>({unit:g.unit,planned:g.planned,read_only:!!g.read_only,techs:g.techs}))}:{}),signatures:Object.fromEntries([...new Set(direct.groups.map(g=>g.unit))].filter(unit=>registeredGroup(direct.groups,unit)).map(unit=>[unit,C.directSignature(direct.groups,unit)])),bindings:direct.bindings.map(b=>({unit:b.unit,week:b.week,valid:b.signature===C.directSignature(direct.groups,b.unit),confirmed_at:b.confirmed_at})),jobs:direct.jobs.map(j=>({id:j.id,unit:j.unit,week:j.week,planned:j.planned,technician:j.technician,target:j.target,start_min:j.start_min,end_min:j.end_min,state:j.state,can_reconcile:admin||j.actor===member.google_subject,detail:j.detail,created_at:j.created_at,synced_at:j.synced_at}))},member:{name:tech,admin,subject:member.google_subject,leaderPendingUnits},plans:[],logs:[],previousLogs:[]});
      }
     }else{
      if(!direct)return reply(503,{error:'Planilha correta indisponível'});

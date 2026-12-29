@@ -940,9 +940,9 @@ test('replay offline prevalece nos horários da mesma OS sem apagar os outros la
 
 test('gravador offline substitui apenas as duas células de horário e preserva fórmulas',async()=>{
  const {registeredAreaSpecs,registeredGroup}=await import('./weekly-area-registry.mjs');
- const {weeklyHHFormulaRepair}=await import('./weekly-fast-sync.mjs');
+ const {weeklyHHFormulaRepair,weeklyRowFormulaPlan,weeklyFormulaRequests}=await import('./weekly-fast-sync.mjs');
  const source=readFileSync('weekly-fast-sync.mjs','utf8');
- const sync=vm.runInNewContext(source.slice(source.indexOf('async function syncDirectInstrumentation('),source.indexOf('// The queue takes priority'))+'\nsyncDirectInstrumentation',{registeredAreaSpecs,registeredGroup,weeklyHHFormulaRepair,weeklyCol:i=>String.fromCharCode(65+i),weeklyLayout:()=>({techs:['Roger','Douglas']}),markerAhead:()=>false});
+ const sync=vm.runInNewContext(source.slice(source.indexOf('async function syncDirectInstrumentation('),source.indexOf('// The queue takes priority'))+'\nsyncDirectInstrumentation',{registeredAreaSpecs,registeredGroup,weeklyHHFormulaRepair,weeklyRowFormulaPlan,weeklyFormulaRequests,weeklyCol:i=>String.fromCharCode(65+i),weeklyLayout:()=>({techs:['Roger','Douglas']}),markerAhead:()=>false});
  const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');
  const week=currentProgrammingWeek(),name='Programadas BV INTS',unit='BV';
  const row=['101','Atividade','QUINTA','TAG','1','SIM','08:00','10:00','02:00','08:00','09:00','01:00','03:00'];
@@ -998,7 +998,7 @@ test('revisão não repõe tentativa antiga por cima de horário vigente e hist�
  assert.match(source,/!C\.directTime\(slot\?\.start\)&&!C\.directTime\(slot\?\.end\)/);
 });
 
-test('conciliação programada confirma células reais, encerra duplicidades e nunca escreve na planilha',async()=>{
+test('conciliação programada confirma células reais, encerra duplicidades e repara somente fórmulas conhecidas sem alterar horas',async()=>{
  const {reconcileWeeklyConflicts}=await import('./weekly-fast-sync.mjs');
  const week=C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
  const unit='BVFR',name='Programadas BVFR INST',target={os:'20182205',day:'SEGUNDA',tag:'TAG',description:'Teste'};
@@ -1007,9 +1007,26 @@ test('conciliação programada confirma células reais, encerra duplicidades e n
  const original={source_id:rosterSheetId,groups},old={id:'old',unit,week,planned:true,technician:'Felip',target,start_min:480,end_min:960,executed:true,state:'conflict',detail:'Verificação pós-escrita não confirmou horários e fórmulas',created_at:'2026-12-29T10:50:00Z'},current={...old,id:'current',end_min:1000,detail:'HH calculado diverge do horário registrado; conferir fórmula na planilha',created_at:'2026-12-29T11:07:00Z'};
  const changes=[];const db=async(p,o)=>{if(o?.method==='PATCH'){changes.push(JSON.parse(o.body));return [{}];}if(p.includes('direct_binding'))return [{unit,week,signature}];return [current,old]};
  const cell=v=>({formattedValue:v,userEnteredValue:{stringValue:v}}),formula=(f,n)=>({formattedValue:'8:40',userEnteredValue:{formulaValue:f},effectiveValue:{numberValue:n/1440}});
- let invalid=true,reads=0;const tools={mcp__Google_Drive__get_spreadsheet_cells:async()=>{reads++;return {result:{sheets:[{properties:{title:name},data:[{startRow:1,rowData:[{values:['Ordem','','','','HH Estimado','','Felip','','','Total'].map(cell)}]},{startRow:2,rowData:[{values:[...['20182205','Teste','SEGUNDA','TAG','8.67','SIM','08:00','16:40'].map(cell),formula(invalid?'=1':'=IF(COUNT(G3:H3)<2;0;MOD(H3-G3;1))',520),formula('=SUM(I3)',520)]}]}]}]}}},mcp__Google_Drive__batch_update_spreadsheet:async()=>{assert.fail('conciliação nunca escreve horários')}};
+ let invalid=true,displaced=false,changed=false,reads=0,writes=0;const tools={mcp__Google_Drive__get_spreadsheet_cells:async()=>{reads++;return {result:{sheets:[{properties:{title:name,sheetId:1000000},data:[{startRow:1,rowData:[{values:['Ordem','','','','HH Estimado','','Felip','','','Total'].map(cell)}]},{startRow:2,rowData:[{values:[...['20182205','Teste','SEGUNDA','TAG','8.67','SIM','08:00',changed?'16:41':'16:40'].map(cell),formula(invalid?'=1':displaced?'=IF(COUNT(G5:H5)<2;0;MOD(H5-G5;1))':'=IF(COUNT(G3:H3)<2;0;MOD(H3-G3;1))',displaced?0:520),formula(displaced?'=SUM(I5)':'=SUM(I3)',displaced?0:520)]}]}]}]}}},mcp__Google_Drive__get_spreadsheet_metadata:async()=>({result:{sheets:[{properties:{title:name,sheetId:1000000,gridProperties:{rowCount:10}}},{properties:{title:'Corretivas BVFR INST',sheetId:1000001,gridProperties:{rowCount:10}}}]}}),mcp__Google_Drive__get_spreadsheet_range:async()=>({result:{values:[['SEMANA '+week+' | PRONTA']]}}),mcp__Google_Drive__batch_update_spreadsheet:async({requests})=>{writes++;assert.deepEqual(requests.map(r=>r.updateCells.range.startColumnIndex),[8,9]);assert.ok(requests.every(r=>r.updateCells.fields==='userEnteredValue'&&r.updateCells.rows[0].values[0].userEnteredValue.formulaValue));displaced=false;}};
  assert.equal(await reconcileWeeklyConflicts(tools,db,original),0);assert.equal(changes.length,0);
  invalid=false;assert.equal(await reconcileWeeklyConflicts(tools,db,original),2);assert.equal(reads,2);
  assert.deepEqual(changes.map(x=>x.target.conflict_resolution.kind),['verified','superseded']);
- assert.ok(changes.every(x=>x.state==='synced'&&x.target.conflict_resolution.verified_end==='16:40'));
+ assert.ok(changes.every(x=>x.state==='synced'&&x.target.conflict_resolution.verified_end==='16:40'));assert.equal(writes,0);
+ changes.length=0;displaced=true;changed=true;assert.equal(await reconcileWeeklyConflicts(tools,db,original),0);assert.equal(writes,0);
+ changed=false;assert.equal(await reconcileWeeklyConflicts(tools,db,original),2);assert.equal(writes,1);assert.equal(changes.length,2);
+});
+
+test('linha completa corrige referências deslocadas e impede total parcial ou fórmulas desconhecidas',async()=>{
+ const {weeklyRowFormulaPlan,weeklyFormulaRequests}=await import('./weekly-fast-sync.mjs');
+ const c=Array.from({length:13},()=>({}));const f=(i,formulaValue)=>c[i]={userEnteredValue:{formulaValue}};
+ f(8,'=IF(COUNT(G4:H4)<2;0;MOD(H4-G4;1))');f(11,'=IF(COUNT(J3:K3)<2;0;MOD(K3-J3;1))');f(12,'=SUM(I4;L4)');
+ const plan=weeklyRowFormulaPlan(c,6,12,3);assert.deepEqual(plan,[{col:8,formula:'=IF(COUNT(G3:H3)<2;0;MOD(H3-G3;1))'},{col:12,formula:'=SUM(I3;L3)'}]);
+ assert.deepEqual(weeklyFormulaRequests(plan,0,3).map(r=>r.updateCells.range.startColumnIndex),[8,12]);
+ f(12,'=SUM(I3)');assert.throws(()=>weeklyRowFormulaPlan(c,6,12,3),/Total HH fora do padrão/);
+ f(12,'=SUM(I3;L3)');f(11,'=1');assert.throws(()=>weeklyRowFormulaPlan(c,6,12,3),/Fórmula HH fora do padrão/);
+});
+test('solução manual de conflito usa modo de conferência sem reenvio',async()=>{
+ let called;const db=async p=>p.includes('actor=eq.testsubject')?[{id:rosterTestId,state:'conflict'}]:[];
+ const result=await invoke(makeHandler({auth:async()=>tech,db,hoursSync:async(id,opts)=>{called={id,only:opts.reconcileOnly};return {state:'synced'};}}),'POST',{action:'direct-retry',week:w,id:rosterTestId,reconcile:true});
+ assert.equal(result.body.state,'synced');assert.deepEqual(called,{id:rosterTestId,only:true});
 });

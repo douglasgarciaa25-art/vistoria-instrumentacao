@@ -12,6 +12,26 @@ export function weeklyHHFormulaRepair(formula,startColumn,row){
  if(m&&m[1]===a&&m[3]===b&&m[5]===b&&m[7]===a&&m[2]===m[4]&&m[2]===m[6]&&m[2]===m[8])return expected;
  throw Error('Fórmula HH fora do padrão na linha '+row+'; nenhum horário alterado.');
 }
+// Validate every derived column against its canonical reference set.
+export function weeklyTotalFormulaRepair(formula,first,total,row){
+ const cols=Array.from({length:(total-first)/3},(_,i)=>weeklyCol(first+3*i+2));
+ const expected='=SUM('+cols.map(c=>c+row).join(';')+')';
+ const f=String(formula??'').replace(/\s/g,'').toUpperCase().replace(/,/g,';');
+ if(f===expected)return null;
+ const parts=f.match(/^=SUM\(([^()]+)\)$/)?.[1].split(';')||[];
+ const refs=parts.map(x=>x.match(/^([A-Z]+)(\d+)$/));
+ if(refs.length===cols.length&&refs.every((m,i)=>m&&m[1]===cols[i]&&m[2]===refs[0][2]))return expected;
+ throw Error('Fórmula Total HH fora do padrão na linha '+row+'; nenhum horário alterado.');
+}
+export function weeklyRowFormulaPlan(c,first,total,row){
+ const plan=[];for(let i=first;i<total;i+=3){const formula=weeklyHHFormulaRepair(c[i+2]?.userEnteredValue?.formulaValue,i,row);if(formula)plan.push({col:i+2,formula});}
+ const formula=weeklyTotalFormulaRepair(c[total]?.userEnteredValue?.formulaValue,first,total,row);if(formula)plan.push({col:total,formula});return plan;
+}
+export function weeklyFormulaRequests(plan,sheetId,row){return plan.map(({col,formula})=>({updateCells:{range:{sheetId,startRowIndex:row-1,endRowIndex:row,startColumnIndex:col,endColumnIndex:col+1},rows:[{values:[{userEnteredValue:{formulaValue:formula}}]}],fields:'userEnteredValue'}}));}
+function weeklySingleRowBatch(requests){
+ const base=requests[0]?.updateCells?.range,used=new Set();
+ return !!base&&requests.every(({updateCells:u})=>{const r=u?.range;if(!r||u.fields!=='userEnteredValue'||r.sheetId!==base.sheetId||r.startRowIndex!==base.startRowIndex||r.endRowIndex!==r.startRowIndex+1||!Number.isInteger(r.startColumnIndex)||!Number.isInteger(r.endColumnIndex)||r.startColumnIndex<0||r.endColumnIndex>127||r.endColumnIndex<=r.startColumnIndex||u.rows?.length!==1||u.rows[0].values?.length!==r.endColumnIndex-r.startColumnIndex)return false;for(let i=r.startColumnIndex;i<r.endColumnIndex;i++){if(used.has(i))return false;used.add(i);}return true;});
+}
 function weeklyLayout(header,planned){const start=planned?6:5,str=v=>String(v??'').trim(),total=header.findIndex((v,i)=>i>=start&&str(v)==='Total');if(total<=start||(total-start)%3||total>start+3*40)throw Error('Estrutura das colunas HH alterada');const starts=Array.from({length:(total-start)/3},(_,i)=>start+3*i),techs=starts.map(i=>str(header[i]));const active=techs.filter(x=>x&&!x.startsWith('[INATIVO] ')),norm=x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');if(new Set(active.map(norm)).size!==active.length)throw Error('Nomes duplicados na equipe');return {start,total,starts,techs,active};}
 
 // Read the native management block, including displayed formula results and conditional colors.
@@ -43,7 +63,7 @@ export function googleAdapter(request=weeklyGoogleRequest){
   mcp__Google_Drive__get_spreadsheet_metadata:async({spreadsheet_id})=>{exact(spreadsheet_id);return {result:await request('?fields='+encodeURIComponent('spreadsheetId,properties(title),sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))'))}},
   mcp__Google_Drive__get_spreadsheet_range:async({spreadsheet_id,sheet_name,range})=>{exact(spreadsheet_id);return {result:await request('/values/'+encodeURIComponent(a1(sheet_name,range))+'?valueRenderOption=FORMATTED_VALUE')}},
   mcp__Google_Drive__get_spreadsheet_cells:async({spreadsheet_id,ranges})=>{exact(spreadsheet_id);for(const r of ranges){const m=r.match(/^'([^']+)'!([A-Z]+\d+:[A-Z]+\d+)$/);if(!m||a1(m[1],m[2])!==r)throw Error('Intervalo não autorizado');}return {result:await request('?includeGridData=true&'+ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&')+'&fields='+encodeURIComponent('sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,note,dataValidation,effectiveValue,effectiveFormat(numberFormat,backgroundColor,backgroundColorStyle)))))'))}},
-  mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);if(!Array.isArray(requests)||requests.length>3||requests.some(r=>Object.keys(r).length!==1||!r.updateCells||!(r.updateCells.fields==='userEnteredValue'||(r.updateCells.fields==='userEnteredValue,note'&&r.updateCells.range.startColumnIndex===2&&r.updateCells.range.endColumnIndex===3&&r.updateCells.range.endRowIndex===r.updateCells.range.startRowIndex+1))||!Number.isInteger(r.updateCells.range.sheetId)||r.updateCells.range.startRowIndex<2))throw Error('Escrita fora do escopo');const ids=requests.map(r=>r.updateCells.range.sheetId);if(ids.some(id=>![0,2093958954,1184093932,839412743].includes(id))){const meta=await request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))'));const allowed=registeredWriteIds(meta.sheets);if(ids.some(id=>!allowed.has(id)))throw Error('Aba não cadastrada para escrita');}return {result:await request(':batchUpdate',{method:'POST',body:{requests}})}}
+  mcp__Google_Drive__batch_update_spreadsheet:async({spreadsheet_id,requests})=>{exact(spreadsheet_id);if(!Array.isArray(requests)||requests.length>44||(requests.length>3&&!weeklySingleRowBatch(requests))||requests.some(r=>Object.keys(r).length!==1||!r.updateCells||!(r.updateCells.fields==='userEnteredValue'||(r.updateCells.fields==='userEnteredValue,note'&&r.updateCells.range.startColumnIndex===2&&r.updateCells.range.endColumnIndex===3&&r.updateCells.range.endRowIndex===r.updateCells.range.startRowIndex+1))||!Number.isInteger(r.updateCells.range.sheetId)||r.updateCells.range.startRowIndex<2))throw Error('Escrita fora do escopo');const ids=requests.map(r=>r.updateCells.range.sheetId);if(ids.some(id=>![0,2093958954,1184093932,839412743].includes(id))){const meta=await request('?fields='+encodeURIComponent('sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)))'));const allowed=registeredWriteIds(meta.sheets);if(ids.some(id=>!allowed.has(id)))throw Error('Aba não cadastrada para escrita');}return {result:await request(':batchUpdate',{method:'POST',body:{requests}})}}
  };
 }
 
@@ -139,11 +159,11 @@ export function reconcileManagerHours(planned,corrective){
  return m;
 }
 
-// Reconciliation is deliberately read-only on Google Sheets. A failed receipt
-// is historical only when the live slot and its HH are independently proven.
+// A failed receipt is historical only when live hours and HH are proven.
+// Known displaced formulas may be repaired; reconciliation never writes hours.
 export function weeklyConflictProof(C,job,receipts,item){
  const key=C.directRowKey(job.target||{}),same=r=>r.unit===job.unit&&r.week===job.week&&r.planned===job.planned&&r.technician===job.technician&&C.directRowKey(r.target||{})===key;
- const technical=r=>/^(HH calculado diverge|Total de HH da OS diverge|Verificação pós-escrita|Status não confirmado)/i.test(String(r.detail||''));
+ const technical=r=>/^(HH calculado diverge|Total de HH da OS diverge|Verificação pós-escrita|Status não confirmado|Fórmula HH fora do padrão|Fórmula Total HH fora do padrão)/i.test(String(r.detail||''));
  const slot=item?.technicians?.find(t=>t.name===job.technician);
  if(!slot||C.directRowKey(item)!==key)return null;
  let duration;try{duration=C.duration(C.directTime(slot.start),C.directTime(slot.end),0);}catch{return null;}
@@ -155,10 +175,14 @@ export function weeklyConflictProof(C,job,receipts,item){
  if(newer)return {kind:'superseded',proof:newer,duration};
  return null;
 }
-export async function reconcileWeeklyConflicts(tools,db,original,deadline=Date.now()+10000){
+function weeklyExpectedItem(C,item){
+ const technicians=[];for(const t of item.technicians||[]){const a=C.directTime(t.start),b=C.directTime(t.end);let minutes=0;if(a&&b){try{minutes=C.duration(a,b,0).minutes;}catch{return null;}}else if(t.start||t.end)return null;technicians.push({...t,minutes});}
+ return {...item,technicians,total_minutes:technicians.reduce((n,t)=>n+t.minutes,0)};
+}
+export async function reconcileWeeklyConflicts(tools,db,original,deadline=Date.now()+10000,jobId){
  if(original?.source_id!==SOURCE||!Array.isArray(original.groups)||Date.now()>deadline)return 0;
  const week=C.monday(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
- const [bindings,conflicts]=await Promise.all([db('vistoria_weekly_direct_binding?week=eq.'+week),db('vistoria_weekly_direct_jobs?state=eq.conflict&week=eq.'+week+'&order=created_at.desc,id.asc&limit=40')]);
+ const [bindings,conflicts]=await Promise.all([db('vistoria_weekly_direct_binding?week=eq.'+week),db('vistoria_weekly_direct_jobs?state=eq.conflict&week=eq.'+week+(jobId?'&id=eq.'+encodeURIComponent(jobId):'')+'&order=created_at.desc,id.asc&limit=40')]);
  if(!Array.isArray(conflicts)||!conflicts.length)return 0;
  const enc=encodeURIComponent,seen=new Set();let resolved=0;
  const raw=c=>c?.userEnteredValue, val=c=>String(c?.formattedValue??'').trim(),minutes=c=>typeof c?.effectiveValue?.numberValue==='number'?c.effectiveValue.numberValue*1440:NaN;
@@ -172,16 +196,30 @@ export async function reconcileWeeklyConflicts(tools,db,original,deadline=Date.n
    if(n===undefined||n<0||!items||items.length!==1||g.techs.filter(t=>t===j.technician).length!==1)continue;
    const item=items[0],receipts=await db('vistoria_weekly_direct_jobs?unit=eq.'+enc(j.unit)+'&week=eq.'+week+'&planned=eq.'+j.planned+'&technician=eq.'+enc(j.technician)+'&order=created_at.desc,id.asc&limit=200');
    if(!Array.isArray(receipts))continue;
-   const plans=conflicts.filter(x=>x.unit===j.unit&&x.planned===j.planned&&x.technician===j.technician&&C.directRowKey(x.target||{})===C.directRowKey(j.target||{})).map(job=>({job,proof:weeklyConflictProof(C,job,receipts,item)})).filter(x=>x.proof);
+   const expected=weeklyExpectedItem(C,item);if(!expected)continue;
+   const plans=conflicts.filter(x=>x.unit===j.unit&&x.planned===j.planned&&x.technician===j.technician&&C.directRowKey(x.target||{})===C.directRowKey(j.target||{})).map(job=>({job,proof:weeklyConflictProof(C,job,receipts,expected)})).filter(x=>x.proof);
    if(!plans.length)continue;
    const first=g.planned?6:5,ix=first+3*n,total=first+3*g.techs.length,last=weeklyCol(total),row=item.row;
    if(!Number.isInteger(row)||row<3)continue;
    const result=await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id:SOURCE,ranges:["'"+g.name+"'!A2:"+last+"2","'"+g.name+"'!A"+row+":"+last+row],cell_fields:'formattedValue,userEnteredValue,effectiveValue'});
-   const data=result.result?.sheets?.find(s=>s.properties?.title===g.name)?.data||[],header=data.find(d=>d.startRow===1)?.rowData?.[0]?.values,c=data.find(d=>d.startRow===row-1)?.rowData?.[0]?.values;
-   if(!header||!c||val(header[ix])!==j.technician||val(header[total])!=='Total'||C.directRowKey({os:val(c[0]),description:val(c[1]),day:val(c[2]),tag:val(c[3])})!==C.directRowKey(item)||raw(c[ix])?.formulaValue||raw(c[ix+1])?.formulaValue||!raw(c[total])?.formulaValue)continue;
-   if(weeklyHHFormulaRepair(raw(c[ix+2])?.formulaValue,ix,row)!==null)continue;
-   const slot=item.technicians.find(t=>t.name===j.technician),hh=minutes(c[ix+2]),sum=Array.from({length:g.techs.length},(_,i)=>minutes(c[first+3*i+2]));
-   if(C.directTime(val(c[ix]))!==C.directTime(slot.start)||C.directTime(val(c[ix+1]))!==C.directTime(slot.end)||!Number.isFinite(hh)||Math.abs(hh-slot.minutes)>0.01||sum.some(v=>!Number.isFinite(v))||!Number.isFinite(minutes(c[total]))||Math.abs(minutes(c[total])-sum.reduce((a,b)=>a+b,0))>0.01||g.planned&&val(c[5])!==item.executed)continue;
+   const sheet=result.result?.sheets?.find(s=>s.properties?.title===g.name),data=sheet?.data||[],header=data.find(d=>d.startRow===1)?.rowData?.[0]?.values;let c=data.find(d=>d.startRow===row-1)?.rowData?.[0]?.values;
+   const matchesLive=c=>c&&C.directRowKey({os:val(c[0]),description:val(c[1]),day:val(c[2]),tag:val(c[3])})===C.directRowKey(item)&&(!g.planned||val(c[5])===item.executed)&&expected.technicians.every((t,i)=>{const k=first+3*i;return !raw(c[k])?.formulaValue&&!raw(c[k+1])?.formulaValue&&C.directTime(val(c[k]))===C.directTime(t.start)&&C.directTime(val(c[k+1]))===C.directTime(t.end)&&Boolean(val(c[k]))===Boolean(t.start)&&Boolean(val(c[k+1]))===Boolean(t.end);});
+   if(!header||val(header[total])!=='Total'||g.techs.some((t,i)=>val(header[first+3*i])!==t)||!matchesLive(c))continue;
+   const repairs=weeklyRowFormulaPlan(c,first,total,row);
+   if(repairs.length){
+    const metadata=(await tools.mcp__Google_Drive__get_spreadsheet_metadata({spreadsheet_id:SOURCE})).result,spec=registeredAreaSpecs(metadata.sheets)[j.unit]?.[String(j.planned)];
+    if(!spec||spec[0]!==sheet.properties.sheetId||spec[1]!==g.name)continue;
+    const plannedName=registeredAreaSpecs(metadata.sheets)[j.unit]?.true?.[1];if(!plannedName)continue;
+    const marker=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id:SOURCE,sheet_name:plannedName,range:'A1:A1'})).result?.values?.[0]?.[0];
+    if(marker&&marker!=='SEMANA '+week+' | PRONTA')continue;
+    const reread=async()=>{const s=(await tools.mcp__Google_Drive__get_spreadsheet_cells({spreadsheet_id:SOURCE,ranges:["'"+g.name+"'!A"+row+":"+last+row],cell_fields:'formattedValue,userEnteredValue,effectiveValue'})).result?.sheets?.find(s=>s.properties?.title===g.name);return s?.data?.find(d=>d.startRow===row-1)?.rowData?.[0]?.values;};
+    const before=await reread();if(!matchesLive(before)||Array.from({length:total+1},(_,i)=>i).some(i=>JSON.stringify(raw(before[i])||null)!==JSON.stringify(raw(c[i])||null))||Date.now()>deadline)continue;
+    await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id:SOURCE,requests:weeklyFormulaRequests(repairs,spec[0],row)});
+    c=await reread();if(!matchesLive(c))continue;
+   }
+   if(weeklyRowFormulaPlan(c,first,total,row).length)continue;
+   const slot=expected.technicians.find(t=>t.name===j.technician),sum=expected.technicians.map((t,i)=>minutes(c[first+3*i+2]));
+   if(sum.some((v,i)=>!Number.isFinite(v)||Math.abs(v-expected.technicians[i].minutes)>0.01)||!Number.isFinite(minutes(c[total]))||Math.abs(minutes(c[total])-expected.total_minutes)>0.01)continue;
    for(const {job,proof} of plans){if(Date.now()>deadline)break;
     const at=new Date().toISOString(),start=C.directTime(slot.start),end=C.directTime(slot.end),detail=(proof.kind==='verified'?'Conflito conciliado: horário e HH conferidos na planilha; sem reenvio. ':'Encerrado sem reenvio: tentativa anterior substituída pelo horário confirmado. ')+start+'–'+end;
     const target={...job.target,conflict_resolution:{kind:proof.kind,proof_id:proof.proof.id,original_detail:job.detail,original_checked_at:job.synced_at,verified_start:start,verified_end:end,verified_minutes:proof.duration.minutes,resolved_at:at}};
@@ -219,7 +257,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   const [id,name]=specs[j.unit]?.[String(j.planned)]||[];const props=meta.sheets.find(s=>s.properties.sheetId===id)?.properties;if(!props||props.title!==name)throw Error('Aba original alterada');
   if(!registeredGroup(p.groups,j.unit))throw Error('Área não cadastrada para escrita');const g=p.groups.find(x=>x.name===name&&!x.read_only),n=g?.techs.indexOf(j.technician);if(n<0||n===undefined)throw Error('Coluna do técnico não encontrada');
   const firstCol=j.planned?6:5,total=firstCol+3*g.techs.length,ix=firstCol+3*n,last=weeklyCol(total);
-  const [header,liveResponse]=await Promise.all([cells(name,2,last),tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A3:'+last+props.gridProperties.rowCount})]);if(val(header[ix])!==j.technician||val(header[total])!=='Total'||val(header[0])!=='Ordem'||val(header[4])!==(j.planned?'HH Estimado':'HH'))throw Error('Cabeçalho mudou');
+  const [header,liveResponse]=await Promise.all([cells(name,2,last),tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:name,range:'A3:'+last+props.gridProperties.rowCount})]);if(g.techs.some((t,i)=>val(header[firstCol+3*i])!==t)||val(header[total])!=='Total'||val(header[0])!=='Ordem'||val(header[4])!==(j.planned?'HH Estimado':'HH'))throw Error('Cabeçalho mudou');
   const live=liveResponse.result.values;if(!Array.isArray(live))throw Error('Leitura das linhas indisponível');
   const matches=live.map((r,i)=>({r,row:i+3})).filter(({r})=>C.directRowKey({os:r[0],description:r[1],day:r[2],tag:r[3]})===C.directRowKey(j.target));
   if(matches.length>1)throw Error('OS duplicada/ambígua');
@@ -234,7 +272,7 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   if(create){if(c.slice(0,5).some(x=>!isBlank(x))||g.techs.some((_,i)=>!isBlank(c[firstCol+i*3])||!isBlank(c[firstCol+i*3+1])))throw Error('Linha livre foi preenchida por outra pessoa');}
   else if(C.directRowKey({os:val(c[0]),description:val(c[1]),day:val(c[2]),tag:val(c[3])})!==C.directRowKey(j.target))throw Error('Identidade da OS mudou');
   if(!raw(c[ix+2])?.formulaValue||!raw(c[total])?.formulaValue)throw Error('Fórmulas originais de HH não encontradas; nenhum horário alterado');
-  const hhRepair=weeklyHHFormulaRepair(raw(c[ix+2]).formulaValue,ix,row);
+  const repairs=weeklyRowFormulaPlan(c,firstCol,total,row);
   const resetting=j.target.reset===true,a=hhmm(j.start_min),b=hhmm(j.end_min);
   const already=resetting?isBlank(c[ix])&&isBlank(c[ix+1]):C.directTime(val(c[ix]))===a&&C.directTime(val(c[ix+1]))===b;
   const editing=j.target.edit===true,offlinePriority=!resetting&&j.target.offline_priority===true&&j.target.work_schedule?.offline_replay===true;
@@ -261,24 +299,25 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
   const epoch=Date.parse(date+'T00:00:00Z')/60000, start=epoch+j.start_min,end=epoch+j.end_min;
   const hoursConflict=!resetting&&C.directHoursConflict(spans,date,start,end);if(hoursConflict)throw Error(hoursConflict);
   const current=await cells(name,row,last);
-  const watched=resetting?Array.from({length:total+1},(_,i)=>i):[0,1,2,3,4,5,ix,ix+1,ix+2,total];if(watched.some(k=>JSON.stringify(raw(current[k])||null)!==JSON.stringify(raw(c[k])||null)))throw Error('A linha mudou durante a conferência');
+  const watched=Array.from({length:total+1},(_,i)=>i);if(watched.some(k=>JSON.stringify(raw(current[k])||null)!==JSON.stringify(raw(c[k])||null)))throw Error('A linha mudou durante a conferência');
   const requests=[],write=(col,values)=>requests.push({updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:col,endColumnIndex:col+values.length},rows:[{values:values.map(v=>v===null?{}:({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}}))}],fields:'userEnteredValue'}});
   if(create)write(0,[j.target.os,j.target.description,j.target.day,j.target.tag,(j.end_min-j.start_min)/60]);
   if(!already)write(ix,resetting?[null,null]:[j.start_min/1440,(j.end_min%1440)/1440]);
-  if(hhRepair)requests.push({updateCells:{range:{sheetId:id,startRowIndex:row-1,endRowIndex:row,startColumnIndex:ix+2,endColumnIndex:ix+3},rows:[{values:[{userEnteredValue:{formulaValue:hhRepair}}]}],fields:'userEnteredValue'}});
+  requests.push(...weeklyFormulaRequests(repairs,id,row));
   const resetStatus=resetting&&j.planned&&g.techs.every((_,i)=>{const k=firstCol+i*3;return k===ix||(isBlank(c[k])&&isBlank(c[k+1]));});
   if(resetStatus&&val(c[5])==='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='NÃO'))throw Error('Status NÃO não permitido');write(5,['NÃO']);}
   if(j.planned&&j.executed&&val(c[5])!=='SIM'){if(raw(c[5])?.formulaValue)throw Error('Status contém fórmula');const dv=c[5]?.dataValidation?.condition;if(dv?.type==='ONE_OF_LIST'&&!dv.values?.some(v=>str(v.userEnteredValue).toUpperCase()==='SIM'))throw Error('Status SIM não permitido');write(5,['SIM']);}
   if(requests.length){if(p.week_transitions){const liveMarker=(await tools.mcp__Google_Drive__get_spreadsheet_range({spreadsheet_id,sheet_name:specs[j.unit]?.true?.[1],range:'A1:A1'})).result?.values?.[0]?.[0];if(markerAhead(liveMarker,j.week))throw Error('Nova semana em preparação. Nenhum horário foi alterado.');}await tools.mcp__Google_Drive__batch_update_spreadsheet({spreadsheet_id,requests});}
   const verified=await cells(name,row,last);
   if((resetting?(!isBlank(verified[ix])||!isBlank(verified[ix+1])):(C.directTime(val(verified[ix]))!==a||C.directTime(val(verified[ix+1]))!==b))||!raw(verified[ix+2])?.formulaValue||!raw(verified[total])?.formulaValue||C.directRowKey({os:val(verified[0]),description:val(verified[1]),day:val(verified[2]),tag:val(verified[3])})!==C.directRowKey(j.target))throw Error('Verificação pós-escrita não confirmou horários e fórmulas');
-  if(weeklyHHFormulaRepair(raw(verified[ix+2]).formulaValue,ix,row)!==null)throw Error('Verificação pós-escrita: referência da fórmula HH não confirmada');
+  if(weeklyRowFormulaPlan(verified,firstCol,total,row).length)throw Error('Verificação pós-escrita: referência da fórmula HH não confirmada');
   // A successful write is not sufficient: confirm calculated HH as well.
   const calcMinutes=c=>{const n=c?.effectiveValue?.numberValue;if(typeof n==='number'&&Number.isFinite(n))return n*1440;const m=val(c).match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);return m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:null;};
   const ownHH=calcMinutes(verified[ix+2]);
   if(ownHH===null||Math.abs(ownHH-(resetting?0:j.end_min-j.start_min))>0.01)throw Error('HH calculado diverge do horário registrado; conferir fórmula na planilha');
   const allHH=[];for(let k=j.planned?8:7;k<total;k+=3)allHH.push(calcMinutes(verified[k]));
-  const totalHH=calcMinutes(verified[total]);
+  for(let k=firstCol,i=0;k<total;k+=3,i++){const start=C.directTime(val(verified[k])),end=C.directTime(val(verified[k+1]));if(start&&end){const m=v=>Number(v.slice(0,2))*60+Number(v.slice(3,5));const expected=(m(end)-m(start)+1440)%1440;if(allHH[i]===null||Math.abs(allHH[i]-expected)>0.01)throw Error('HH calculado diverge do horário registrado; conferir fórmula na planilha');}else if((!val(verified[k])||!val(verified[k+1]))&&allHH[i]!==0)throw Error('HH calculado diverge do horário registrado; conferir fórmula na planilha');}
+   const totalHH=calcMinutes(verified[total]);
   if(totalHH===null||allHH.some(v=>v===null)||Math.abs(totalHH-allHH.reduce((n,v)=>n+v,0))>0.01)throw Error('Total de HH da OS diverge da soma dos profissionais; conferir fórmula');
   if(j.planned&&j.executed&&val(verified[5])!=='SIM')throw Error('Status não confirmado');if(resetStatus&&val(verified[5])==='SIM')throw Error('Redefinição do status não confirmada');
   await finish(j,'synced',(resetting?'Horas excluídas · ':offlinePriority&&!already?'Prioridade offline (horário anterior: '+(val(c[ix])||'—')+' – '+(val(c[ix+1])||'—')+') · ':'')+name+' · linha '+row);stats.synced++;
@@ -288,13 +327,14 @@ async function syncDirectInstrumentation(tools,C,db,deadline,jobId){
 // The queue takes priority over the full dashboard refresh when a confirmed
 // source snapshot exists. The writer still validates the live sheet and uses
 // the same shared lease; a successful write is never assumed from the queue.
-export async function runWeeklyFastSync({request=weeklyGoogleRequest,db=teamDb,readOnly=false,deadline=Date.now()+35000,jobId,refresh=refreshInstrumentation,sync=syncDirectInstrumentation}={}){
+export async function runWeeklyFastSync({request=weeklyGoogleRequest,db=teamDb,readOnly=false,deadline=Date.now()+35000,jobId,reconcileOnly=false,refresh=refreshInstrumentation,sync=syncDirectInstrumentation}={}){
  const tools=googleAdapter(request);
- const refreshAndReconcile=async()=>{const snapshot=await refresh(tools,db);if(snapshot.original&&Date.now()<deadline){try{await reconcileWeeklyConflicts(tools,db,snapshot.original,deadline);}catch{/* Reconciliation must not prevent pending-hour delivery. */}}return snapshot;};
+ const refreshAndReconcile=async(targetId)=>{const snapshot=await refresh(tools,db);if(snapshot.original&&Date.now()<deadline){try{const resolved=await reconcileWeeklyConflicts(tools,db,snapshot.original,deadline,targetId);if(resolved&&Date.now()<deadline)return await refresh(tools,db);}catch{/* Reconciliation must not prevent pending-hour delivery. */}}return snapshot;};
  if(readOnly){const before=await refresh(tools,db);return {summary:before.summary,pending:0,synced:0,conflicts:[],readOnly:true};}
+ if(reconcileOnly&&jobId){const after=await refreshAndReconcile(jobId);return {summary:after.summary,pending:0,synced:0,conflicts:[]};}
  if(jobId){
   const result=await sync(tools,C,db,deadline,jobId);
-  if(result.synced>0)await refreshAndReconcile();
+  if(result.synced>0)await refreshAndReconcile();else if(result.conflicts?.length)await refreshAndReconcile(jobId);
   return {summary:[],...result};
  }
  const queued=await db('vistoria_weekly_direct_jobs?state=eq.pending&select=id&order=created_at.asc,id.asc&limit=1');
@@ -314,14 +354,14 @@ export async function runWeeklyFastSync({request=weeklyGoogleRequest,db=teamDb,r
 
 // Immediate save/retry uses exactly the same database lease as the scheduled writer.
 // The job is already durably queued and the caller has checked its ownership.
-export async function runHoursImmediate(jobId,{db=teamDb,canEdit=weeklyGoogleCanEdit,run=runWeeklyFastSync,now=()=>new Date(),leaseId=randomUUID}={}){
+export async function runHoursImmediate(jobId,{db=teamDb,canEdit=weeklyGoogleCanEdit,run=runWeeklyFastSync,reconcileOnly=false,now=()=>new Date(),leaseId=randomUUID}={}){
  const lease=leaseId(),stamp=now(),until=new Date(stamp.getTime()+180000).toISOString();let acquired=false;
  const status=async()=>{const row=(await db('vistoria_weekly_direct_jobs?id=eq.'+encodeURIComponent(jobId)+'&select=state&limit=1'))?.[0];return {state:row?.state||'pending'};};
  try{
   const lock=await db('vistoria_weekly_fast_control?id=eq.1&mode=eq.active&or=(lease_until.is.null,lease_until.lt.'+encodeURIComponent(stamp.toISOString())+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({lease,lease_until:until,last_started_at:stamp.toISOString(),last_status:'running'})});
   if(!lock?.length)return await status();acquired=true;
   if(!await canEdit())throw Error('Conta central sem permissão de edição');
-  const stats=await run({db,jobId,deadline:Date.now()+22000});
+  const stats=await run({db,jobId,...(reconcileOnly?{reconcileOnly:true}:{}),deadline:Date.now()+22000});
   await finish('ok',JSON.stringify({synced:stats.synced,conflicts:stats.conflicts?.length||0,immediate:true}));acquired=false;
   return await status();
  }catch(e){if(acquired)try{await finish('error','Envio imediato não concluído; fila preservada.');}catch{}try{return await status();}catch{return {state:'pending'};}}
