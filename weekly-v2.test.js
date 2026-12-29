@@ -912,3 +912,16 @@ test('salvamento rápido confirma somente após gravar na fila e não aguarda a 
  const first=await invoke(handler,'POST',b);assert.equal(first.status,200);assert.equal(first.body.state,'pending');assert.equal(first.body.job.id,b.id);assert.equal(first.body.job.end_min-first.body.job.start_min,480);assert.equal(writes,1);assert.equal(syncs,0);
  const repeat=await invoke(handler,'POST',b);assert.equal(repeat.body.state,'pending');assert.equal(writes,1);assert.equal(syncs,0);
 });
+
+// Regression: BVFR semana 53, R3 copied from P5/Q5 (and #REF in later rows).
+test('HH detecta e corrige apenas fórmula canônica deslocada, nunca fórmulas desconhecidas',async()=>{
+ const {weeklyHHFormulaRepair}=await import('./weekly-fast-sync.mjs');
+ const expected='=IF(COUNT(P3:Q3)<2;0;MOD(Q3-P3;1))';
+ assert.equal(weeklyHHFormulaRepair(expected,15,3),null);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(P5:Q5)<2;0;MOD(Q5-P5;1))',15,3),expected);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(#REF!)<2;0;MOD(#REF!-#REF!;1))',15,3),expected);
+ assert.throws(()=>weeklyHHFormulaRepair('=IF(COUNT(M3:N3)<2;0;MOD(N3-M3;1))',15,3),/fora do padrão/);
+ assert.throws(()=>weeklyHHFormulaRepair('=8/24',15,3),/fora do padrão/);
+ assert.throws(()=>weeklyHHFormulaRepair('=IF(COUNT(P5:Q6)<2;0;MOD(Q6-P5;1))',15,3),/fora do padrão/);
+ assert.equal(weeklyHHFormulaRepair('=IF(COUNT(AA12:AB12)<2;0;MOD(AB12-AA12;1))',26,12),null);
+});
