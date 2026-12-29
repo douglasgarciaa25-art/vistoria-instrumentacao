@@ -23,12 +23,20 @@
   }).filter(Boolean).join('\n\n');
  }
  function exactTag(value){return clean(value).toLocaleUpperCase('pt-BR').replace(/\s+/g,' ')}
- function historicalEquipment(rows,tag,reportId,pointIndex){
+ // A área organizacional tem precedência sobre a localização física.
+ // Registros antigos sem área organizacional só entram se a localização coincidir.
+ function matchesHistoryArea(doc,point,{reportArea='',area='',canonical=v=>v}={}){
+  const key=v=>fold(canonical(v));
+  const org=key(reportArea),specific=key(area),savedOrg=key(doc?.meta?.reportArea),savedPoint=key(point?.area);
+  if(org)return savedOrg?savedOrg===org:savedPoint===org;
+  return specific?savedPoint===specific||!savedPoint&&savedOrg===specific:true;
+ }
+ function historicalEquipment(rows,tag,reportId,pointIndex,scope){
   const key=exactTag(tag);if(!key||!Array.isArray(rows))return null;
   let latest=null,order='';
   for(const row of rows){const doc=row?.document;if(!Array.isArray(doc?.records))continue;
    for(const [index,point] of doc.records.entries()){
-    if((row.id===reportId&&index===pointIndex)||exactTag(point?.tag)!==key)continue;
+    if((row.id===reportId&&index===pointIndex)||exactTag(point?.tag)!==key||scope&&!matchesHistoryArea(doc,point,scope))continue;
     const equipment=clean(point?.equipment);if(!equipment)continue;
     const date=String(doc.meta?.date||''),rank=date+'|'+String(row.updated||'');
     if(!latest||rank>order){order=rank;latest={equipment,date,area:clean(point?.area)}}
@@ -110,15 +118,15 @@
   ['Integridade',/\b(?:danificad[oa]|quebrad[oa]|corrosao|vazamento|vedacao|cabo|conector)\b/,'Condição física, localização e evidência visual']
  ];
  function topics(value){const v=fold(value);return faultTopics.filter(x=>x[1].test(v));}
- function tagHistory(rows,tag,{area='',reportId=null,pointIndex=null}={}){
-  const key=exactTag(tag),scope=fold(area);if(!key||!Array.isArray(rows))return {entries:[],recurring:[],ambiguous:false};
+ function tagHistory(rows,tag,{area='',reportArea='',canonical=v=>v,reportId=null,pointIndex=null}={}){
+  const key=exactTag(tag),scope=fold(reportArea||area);if(!key||!Array.isArray(rows))return {entries:[],recurring:[],ambiguous:false};
   const entries=[],seen=new Set();
   for(const row of rows){
    const doc=row?.document;if(!row?.id||!Array.isArray(doc?.records))continue;
    for(const [index,p] of doc.records.entries()){
     if(!p||exactTag(p.tag)!==key||(row.id===reportId&&index===pointIndex))continue;
     const a=clean(p.area||doc.meta?.reportArea);
-    if(scope&&fold(a)!==scope)continue;
+    if(scope&&!matchesHistoryArea(doc,p,{area,reportArea,canonical}))continue;
     const id=String(row.id)+'|'+String(p.pointId||p.id||index);
     if(seen.has(id))continue;seen.add(id);
     entries.push({id,reportId:String(row.id),date:clean(doc.meta?.date),updated:clean(row.updated),area:a,equipment:clean(p.equipment),condition:clean(p.condition),status:clean(p.status),problem:clean(p.problem),action:clean(p.action),work:clean(p.completionWork),os:clean(p.pointWorkOrder||doc.meta?.workOrder)});
@@ -132,6 +140,49 @@
    return {label,count:new Set(matches.map(e=>e.reportId)).size};
   }).filter(x=>x.count>=2).sort((a,b)=>b.count-a.count);
   return {entries,recurring,ambiguous:false};
+ }
+ // Aviso consultivo: OS e TAG exatas; não confunde corretiva, rotina e integradores CF.
+ function possibleDuplicates(rows,point,context={}){
+  const tag=exactTag(point?.tag),os=clean(point?.pointWorkOrder||context.workOrder);
+  if(!tag||!os||!clean(context.reportArea||context.area))return [];
+  const routine=point?.inspectionType==='Rotina',profile=clean(context.profile),integrator=exactTag(context.integrator);
+  const out=[],seen=new Set();
+  for(const row of Array.isArray(rows)?rows:[]){
+   const doc=row?.document;if(!row?.id||!Array.isArray(doc?.records))continue;
+   for(const [index,p] of doc.records.entries()){
+    if(!p||(row.id===context.reportId&&index===context.pointIndex)||exactTag(p.tag)!==tag||clean(p.pointWorkOrder||doc.meta?.workOrder)!==os||(p.inspectionType==='Rotina')!==routine||!matchesHistoryArea(doc,p,context))continue;
+    if(profile==='Balança CF estática'){
+     let checks;try{checks=typeof p.checklistData==='string'?JSON.parse(p.checklistData):p.checklistData}catch{continue}
+     const meta=Array.isArray(checks)?checks.find(x=>x?.profile===profile&&x.calibration):null;
+     if(!integrator||!meta||exactTag(meta.calibration.name)!==integrator)continue;
+    }
+    const id=String(row.id)+'|'+String(p.pointId||p.id||index);
+    if(seen.has(id))continue;seen.add(id);
+    out.push({id,date:clean(doc.meta?.date),os,status:clean(p.status),area:clean(p.area||doc.meta?.reportArea)});
+   }
+  }
+  return out.sort((a,b)=>b.date.localeCompare(a.date));
+ }
+ // Somente medições realmente registradas, com padrão positivo e unidade explícita.
+ function calibrationMeasurements(rows,desiredUnit=''){
+  const decimal=v=>/^[+-]?\d+(?:[,.]\d+)?$/.test(String(v??'').trim())?Number(String(v).replace(',','.')):NaN;
+  const result=[];
+  for(const row of Array.isArray(rows)?rows:[]){
+   const m=row?.m;if(!m||m.access==='blocked'||m.statusChoice==='Não executado')continue;
+   const unit=clean(m.unit),reference=decimal(m.reference),indicated=decimal(m.indicated),limit=decimal(m.limit);
+   if(!unit||desiredUnit&&unit!==desiredUnit||!(reference>0)||!Number.isFinite(indicated))continue;
+   const error=(indicated-reference)/reference*100;if(!Number.isFinite(error))continue;
+   result.push({date:clean(row.date),reference,indicated,unit,error,limit:Number.isFinite(limit)&&limit>=0?limit:null});
+  }
+  return result.slice(0,5);
+ }
+ // A sugestão depende de escolhas explícitas, não interpreta texto técnico como evidência.
+ function prioritySuggestion(impact,urgency){
+  if(!['limitado','relevante','critico'].includes(impact)||!['planejado','breve','imediato'].includes(urgency))return '';
+  if(impact==='critico')return 'Crítica';
+  if(urgency==='imediato'||impact==='relevante'&&urgency==='breve')return 'Alta';
+  if(impact==='relevante'||urgency==='breve')return 'Média';
+  return 'Baixa';
  }
  function diagnosticPrompts(equipment,problem){
   const eq=fold(equipment);const prompts=['Condição observada: localização e componente','Teste ou verificação realizada: resultado e unidade, se disponíveis'];
@@ -171,7 +222,7 @@
  function evidenceGroups(photos){
   const result={before:[],after:[],other:[]};
   for(const [i,p] of (Array.isArray(photos)?photos:[]).entries()){
-   const c=fold(p?.caption),role=/^antes(?:\s*[:·–-]|$)/.test(c)?'before':/^(?:depois|apos)(?:\s*[:·–-]|$)/.test(c)?'after':'other';
+   const c=fold(p?.caption),role=/^(?:\[antes\]|antes(?:\s*[:·–-]|$))/.test(c)?'before':/^(?:\[(?:depois|apos)\]|(?:depois|apos)(?:\s*[:·–-]|$))/.test(c)?'after':'other';
    result[role].push(i);
   }
   return result;
@@ -179,8 +230,8 @@
  function evidenceCaption(c,role){
   const old=clean(c),prefix=role==='before'?'Antes':role==='after'?'Depois':'';
   if(!prefix)return old;
-  const rest=old.replace(/^(?:antes|depois|ap[oó]s)(?:\s*[:·–-]\s*|$)/i,'');
+  const rest=old.replace(/^(?:\[(?:antes|depois|ap[oó]s)\]\s*|(?:antes|depois|ap[oó]s)(?:\s*[:·–-]\s*|$))/i,'');
   return prefix+(rest?': '+rest:'');
  }
- root.VistoriaDescritivo=Object.freeze({PARTS,clean,compose,historicalEquipment,suggest,reviewRecord,tagHistory,diagnosticPrompts,polish,fillingScore,evidenceGroups,evidenceCaption});
+ root.VistoriaDescritivo=Object.freeze({PARTS,clean,compose,historicalEquipment,matchesHistoryArea,possibleDuplicates,calibrationMeasurements,prioritySuggestion,suggest,reviewRecord,tagHistory,diagnosticPrompts,polish,fillingScore,evidenceGroups,evidenceCaption});
 })(typeof window!=='undefined'?window:globalThis);

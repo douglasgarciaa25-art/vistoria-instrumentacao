@@ -150,7 +150,7 @@
   // A TAG digitada pode não ter cadastro atualizado; use apenas histórico exato e campos vazios do novo ponto.
   const historyHint=document.createElement('p');historyHint.className='muted tag-history-hint';historyHint.setAttribute('role','status');historyHint.hidden=true;
   panel.after(historyHint);group.set(historyHint,{step:0,optional:false});
-  const readHistory=()=>window.VistoriaDescritivo?.historicalEquipment(typeof historyItems==='undefined'?[]:historyItems,tag.value,typeof activeReportId==='undefined'?null:activeReportId,editing);
+  const readHistory=()=>$('reportArea').value.trim()?window.VistoriaDescritivo?.historicalEquipment(typeof historyItems==='undefined'?[]:historyItems,tag.value,typeof activeReportId==='undefined'?null:activeReportId,editing,{reportArea:$('reportArea').value,area:$('area').value,canonical:areaCanonical}):null;
   tag.addEventListener('input',()=>{historyHint.hidden=true;});
   tag.addEventListener('change',()=>{
    if(routine||editing!==null||!tag.value.trim())return;
@@ -189,6 +189,23 @@
  qualityReview.id='pointQualityReview';qualityReview.className='point-quality-review';qualityReview.hidden=true;
  qualityReview.innerHTML='<summary><span>Revisão do preenchimento</span> <b data-quality-count></b></summary><p class="muted">Sugestões para melhorar o relatório. Não impedem o salvamento; informe somente fatos conhecidos.</p><p data-quality-score></p><progress data-quality-progress max="100" value="0" aria-label="Completude do preenchimento"></progress><div data-quality-list></div>';
  submitRow?.before(qualityReview);group.set(qualityReview,{step:4,optional:false});
+ const priorityAid=document.createElement('details');priorityAid.className='field-aid-entry';priorityAid.hidden=true;
+ priorityAid.innerHTML='<summary>Avaliar prioridade (opcional)</summary><label>Consequência informada<select data-priority-impact><option value="">Selecione</option><option value="limitado">Limitada</option><option value="relevante">Relevante</option><option value="critico">Crítica</option></select></label><label>Urgência informada<select data-priority-urgency><option value="">Selecione</option><option value="planejado">Pode ser programada</option><option value="breve">Tratamento breve</option><option value="imediato">Tratamento imediato</option></select></label><p data-priority-output role="status" class="muted"></p><button type="button" class="secondary" data-priority-apply disabled>Aplicar sugestão</button>';
+ qualityReview.querySelector('[data-quality-list]').before(priorityAid);
+ let priorityKey='',duplicateKey='',duplicateSource=null,duplicateRows=[];
+ const impactChoice=priorityAid.querySelector('[data-priority-impact]'),urgencyChoice=priorityAid.querySelector('[data-priority-urgency]'),priorityOutput=priorityAid.querySelector('[data-priority-output]'),priorityApply=priorityAid.querySelector('[data-priority-apply]');
+ function paintPriorityAdvice(){
+  const suggestion=window.VistoriaDescritivo?.prioritySuggestion?.(impactChoice.value,urgencyChoice.value)||'';
+  priorityOutput.textContent=suggestion?'Sugestão consultiva: '+suggestion+'. Confirme conforme a matriz de criticidade e procedimento aplicáveis da unidade.':'Selecione a consequência e a urgência constatadas.';
+  priorityApply.disabled=!suggestion;return suggestion;
+ }
+ impactChoice.onchange=urgencyChoice.onchange=paintPriorityAdvice;
+ priorityApply.onclick=()=>{
+  if(priorityAid.hidden||editing!==null)return;
+  const suggestion=paintPriorityAdvice(),field=routine?priorityChoice:$('priority');
+  if(!suggestion||!field||!confirm('Aplicar prioridade '+suggestion+'? Confirme conforme a classificação vigente da unidade.'))return;
+  field.value=suggestion;field.dispatchEvent(new Event('change',{bubbles:true}));save();paintQualityReview();
+ };
  let qualitySignature='',qualityVisible=false;
  function paintQualityReview(){
   const api=window.VistoriaDescritivo;
@@ -197,6 +214,20 @@
   const point=Object.fromEntries(['tag','area','equipment','pointWorkOrder','condition','status','priority','problem','impact','action','owner','deadline','completionDate','completionWork','completionBy','inspectionType'].map(id=>[id,value(id)]));
   const context={editing:editing!==null,workOrder:value('workOrder'),photos:typeof photos!=='undefined'?photos:[],...(routine?{checks:routineValues(),statusChoice:statusChoice.value,observation:routineObservation.value}:{} )};
   const items=api.reviewRecord(point,context);
+  const org=value('reportArea'),scopeKey=JSON.stringify([activeReportId,editing,point.tag,org,point.area,routine,point.pointWorkOrder||context.workOrder,routine?profileSelect.value:'']);
+  const pending=['Pendente','Em acompanhamento'].includes(point.status);
+  priorityAid.hidden=editing!==null||!point.tag.trim()||!pending;
+  if(priorityKey!==scopeKey){priorityKey=scopeKey;impactChoice.value='';urgencyChoice.value='';priorityAid.open=false;paintPriorityAdvice();}
+  const source=typeof historyItems==='undefined'?[]:historyItems;
+  const profile=routine?profileSelect.value:'',integrator=profile==='Balança CF estática'?value('scaleName')||'BL01':'';
+  const dupKey=JSON.stringify([scopeKey,integrator,records.length]);
+  if(editing===null&&api.possibleDuplicates){
+   if(duplicateKey!==dupKey||duplicateSource!==source){duplicateKey=dupKey;duplicateSource=source;
+    const rows=source.filter(r=>r.id!==activeReportId).concat({id:activeReportId,document:{meta:{reportArea:org,workOrder:context.workOrder,date:value('date')},records}});
+    duplicateRows=api.possibleDuplicates(rows,point,{reportArea:org,area:point.area,workOrder:context.workOrder,profile,integrator,reportId:activeReportId,pointIndex:editing,canonical:areaCanonical});
+   }
+   if(duplicateRows.length)items.unshift({field:'tag',message:'Possível registro repetido: '+duplicateRows.length+' ponto(s) da mesma TAG, área, OS e tipo de vistoria. Confira o histórico antes de salvar.'});
+  }
   const score=api.fillingScore?.(point,context);if(score){qualityReview.querySelector('[data-quality-score]').textContent='Completude: '+score.percent+'% · '+score.done+' de '+score.total+' critérios. Critérios consultivos, não uma nota de qualidade técnica.';qualityReview.querySelector('[data-quality-progress]').value=score.percent;}
   const visible=editing===null&&!!point.tag.trim()&&!(routine&&profileSelect.value==='Balança CF estática'&&document.getElementById('cfSecondPanel')&&!document.getElementById('cfSecondPanel').hidden);
   qualityReview.hidden=!visible;
@@ -234,15 +265,18 @@
  const make=(tag,text,cls)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;};
  const btn=(label,handler)=>{const el=make('button',label,'secondary quality-item');el.type='button';el.onclick=handler;return el;};
  const fieldText=id=>String($(id)?.value||'').trim();
- let histSignature='',promptSignature='',evidenceSignature='',evidenceSource=null;
+ let histSignature='',histSource=null,histKey='',histData=null,promptSignature='',evidenceSignature='',evidenceSource=null;
  function paintFieldAid(){
   const api=window.VistoriaDescritivo;if(!api?.tagHistory)return;
-  const tag=fieldText('tag'),area=fieldText('area')||fieldText('reportArea');
+  const tag=fieldText('tag'),area=fieldText('area'),reportArea=fieldText('reportArea');
   fieldAid.hidden=!tag||editing!==null;
   if(fieldAid.hidden){fieldAid.open=false;histSignature='';fieldAid.querySelector('[data-history-content]').replaceChildren();}
   else{
-   const data=api.tagHistory(typeof historyItems==='undefined'?[]:historyItems,tag,{area,reportId:typeof activeReportId==='undefined'?null:activeReportId,pointIndex:editing});
-   const signature=JSON.stringify([tag,area,data]);if(signature!==histSignature){
+   const source=typeof historyItems==='undefined'?[]:historyItems;
+   const key=JSON.stringify([tag,area,reportArea,activeReportId,editing]);
+   if(histSource!==source||histKey!==key){histSource=source;histKey=key;histData=api.tagHistory(source,tag,{area,reportArea,canonical:areaCanonical,reportId:typeof activeReportId==='undefined'?null:activeReportId,pointIndex:editing});}
+   const data=histData;
+   const signature=JSON.stringify([key,fieldText('equipment'),data]);if(signature!==histSignature){
     histSignature=signature;const target=fieldAid.querySelector('[data-history-content]');target.replaceChildren();
     fieldAid.querySelector('[data-history-count]').textContent=data.ambiguous?'Conferir área':data.entries.length+' ponto(s)';
     target.append(make('p','Histórico disponível neste aparelho. Dados anteriores não comprovam a condição atual.','muted'));
@@ -253,7 +287,7 @@
      const card=make('div','','field-aid-entry');card.append(make('strong',[e.date,e.status,e.os?'OS '+e.os:''].filter(Boolean).join(' · ')||'Registro anterior'));
      for(const [title,value] of [['Equipamento',e.equipment],['Área',e.area],['Condição',e.problem],['Encaminhamento',e.action],['Serviço registrado',e.work]])if(value)card.append(make('p',title+': '+value));
      if(e.equipment&&!routine&&!fieldText('equipment'))card.append(btn('Usar identificação do equipamento',()=>{
-      if(editing!==null||fieldText('equipment')||fieldText('tag')!==tag||(fieldText('area')||fieldText('reportArea'))!==area)return;
+      if(editing!==null||fieldText('equipment')||fieldText('tag')!==tag||fieldText('area')!==area||fieldText('reportArea')!==reportArea)return;
       $('equipment').value=e.equipment;correctiveEquipmentLast=null;correctiveEquipmentUI?.sync();$('equipment').dispatchEvent(new Event('input',{bubbles:true}));save();
      }));
      target.append(card);
@@ -550,22 +584,49 @@
  $('scaleName').closest('label').before(scalePrefill,scaleHistoryButton);$('scaleConstants').append(sameConstants);
  function previousScale(integrator=$('scaleName').value==='BL02'?'BL02':'BL01'){
   const tag=normalizeTag($('tag').value),profile=profileSelect.value;
-  if(!tag||!profile.startsWith('Balança'))return [];
+  if(!tag||!profile.startsWith('Balança')||!$('reportArea').value.trim())return [];
   const rows=[];
   for(const row of historyItems||[]){
    const doc=row.document;if(!doc)continue;
    for(const [index,p] of (doc.records||[]).entries()){
     if(row.id===activeReportId&&index===editing)continue;
-    if(normalizeTag(p.tag)!==tag)continue;
+    if(normalizeTag(p.tag)!==tag||!window.VistoriaDescritivo?.matchesHistoryArea(doc,p,{reportArea:$('reportArea').value,area:$('area').value,canonical:areaCanonical}))continue;
     let list;try{list=typeof p.checklistData==='string'?JSON.parse(p.checklistData):p.checklistData}catch{continue}
     const m=Array.isArray(list)?list.find(x=>x?.profile===profile&&x?.access!=='blocked'&&x?.calibration):null;
-    if(!m)continue;
+    if(!m||m.statusChoice==='Não executado')continue;
     if(profile==='Balança CF estática'&&String(m.calibration.name||'').trim().toUpperCase()!==integrator)continue;
     rows.push({m,date:String(doc.meta?.date||''),updated:String(row.updated||'')});
    }
   }
   return rows.sort((a,b)=>b.date.localeCompare(a.date)||b.updated.localeCompare(a.updated));
  }
+ const scaleHistoryAid=document.createElement('details');scaleHistoryAid.className='point-quality-review';scaleHistoryAid.hidden=true;
+ scaleHistoryAid.innerHTML='<summary>Histórico de medições da TAG</summary><p class="muted">Somente medições anteriores com padrão e indicação registrados na mesma área, perfil e integrador. Não substituem a medição atual.</p><div data-measurement-history></div>';
+ scaleHistoryButton.after(scaleHistoryAid);
+ let measureKey='',measureSource=null,measureRendered='';
+ function paintScaleHistory(){
+  const profile=profileSelect.value,tag=$('tag').value.trim(),org=$('reportArea').value.trim();
+  const key=JSON.stringify([activeReportId,editing,profile,tag,org,$('area').value,$('scaleName').value,unit.value,$('cf2Unit')?.value||'']);
+  scaleHistoryAid.hidden=!routine||!profile.startsWith('Balança')||!tag||!org||access.value==='blocked';
+  if(measureKey!==key){measureKey=key;scaleHistoryAid.open=false;measureRendered='';}
+  if(scaleHistoryAid.hidden||!scaleHistoryAid.open)return;
+  const source=typeof historyItems==='undefined'?[]:historyItems;
+  if(measureRendered===key&&measureSource===source)return;
+  measureSource=source;measureRendered=key;
+  const target=scaleHistoryAid.querySelector('[data-measurement-history]');target.replaceChildren();
+  const api=window.VistoriaDescritivo;
+  for(const name of profile==='Balança CF estática'?['BL01','BL02']:['']){
+   if(name)target.append(make('strong',name));
+   const items=api?.calibrationMeasurements?.(previousScale(name||undefined),name==='BL02'?$('cf2Unit')?.value||'':unit.value)||[];
+   if(!items.length){target.append(make('p','Sem medições compatíveis registradas nesta unidade de medida.','muted'));continue;}
+   for(const m of items){
+    const box=make('div','','field-aid-entry'),fmt=n=>n.toLocaleString('pt-BR',{maximumFractionDigits:6});
+    box.append(make('strong',m.date||'Data não informada'),make('p','Padrão '+fmt(m.reference)+' '+m.unit+' · Indicado '+fmt(m.indicated)+' '+m.unit),make('p','Erro '+fmt(m.error)+'% · '+(m.limit===null?'Limite não registrado':'Limite ±'+fmt(m.limit)+'% · '+(Math.abs(m.error)<=m.limit?'Dentro do limite registrado':'Fora do limite registrado'))));
+    target.append(box);
+   }
+  }
+ }
+ scaleHistoryAid.addEventListener('toggle',()=>{if(scaleHistoryAid.open)paintScaleHistory();});
  function fillScaleFromTag(){
   if(!profileSelect.value.startsWith('Balança')||access.value==='blocked'||editing!==null)return;
   const tag=$('tag').value.trim();if(!tag)return;
@@ -1297,7 +1358,7 @@
   saveHint.hidden=routine||!quickMode;
   if(!saveHint.hidden){const count=missingFields().length;const message=count?`${count} ${count===1?'campo essencial pendente':'campos essenciais pendentes'}`:'Campos essenciais preenchidos. Confira antes de salvar.';if(saveHint.textContent!==message)saveHint.textContent=message;}
   paintQuickExtras(!routine&&quickMode);
-  form.dataset.newPoint=String(editing===null);paintQualityReview();paintFieldAid();paintEvidenceAid();
+  form.dataset.newPoint=String(editing===null);paintQualityReview();paintFieldAid();paintEvidenceAid();paintScaleHistory();
   if(routine){showRoutineUI();return;}
   form.dataset.inspectionMode='corrective';$('problem').required=true;routinePanel.hidden=true;modeBar.hidden=false;$('routineMode').setAttribute('aria-pressed','false');$('correctiveMode').setAttribute('aria-pressed','true');
   form.dataset.fillMode=quickMode?'quick':'guided';
