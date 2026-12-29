@@ -334,7 +334,7 @@ test('áreas locais iniciam recolhidas, abrem na busca e preservam escolha expl�
 test('Situação substitui a caixa e preserva áreas e pastas',()=>{
  const source=readFileSync('history.js','utf8'), cloud=readFileSync('google-drive-sync.js','utf8'), html=readFileSync('index.html','utf8');
  const snippet=source.slice(source.indexOf('function vistoriaAllPointsClosed'),source.indexOf('function refreshVistoriaCloudStatuses'));
- const {visible,points}=new Function(snippet+';return {visible:vistoriaVisible,points:vistoriaHistoryPoints};')();
+ const {visible,points}=new Function('window',snippet+';return {visible:vistoriaVisible,points:vistoriaHistoryPoints};')({});
  const mixed={meta:{},records:[{status:'Pendente'},{status:'Corrigido'},{status:'Em acompanhamento'},{status:'Sem pendência'}]};
  assert.equal(points(mixed,'__all').length,4);
  assert.deepEqual(points(mixed,'__finalized').map(p=>p.status),['Corrigido','Sem pendência']);
@@ -352,7 +352,7 @@ test('Situação substitui a caixa e preserva áreas e pastas',()=>{
 test('filtro de finalizadas reconhece pontos corrigidos antigos sem excluir os dados',()=>{
  const source=readFileSync('history.js','utf8');
  const snippet=source.slice(source.indexOf('function vistoriaAllPointsClosed'),source.indexOf('function refreshVistoriaCloudStatuses'));
- const {visible,status,count,points}=new Function(snippet+';return {visible:vistoriaVisible,status:vistoriaReportStatus,count:vistoriaClosedPointCount,points:vistoriaHistoryPoints};')();
+ const {visible,status,count,points}=new Function('window',snippet+';return {visible:vistoriaVisible,status:vistoriaReportStatus,count:vistoriaClosedPointCount,points:vistoriaHistoryPoints};')({});
  const docs=[
   {meta:{finalizedAt:'2026-11-24T12:00:00Z'},records:[{status:'Corrigido'}]},
   {meta:{},records:[{status:'Corrigido'}]},
@@ -1198,4 +1198,30 @@ test('CF preenche histórico separado por integrador sem copiar medições atuai
  for(const id of ['cf2Model','cf2Reference','cf2Limit','cf2Unit'])assert.ok(a.includes(id));
  assert.doesNotMatch(a,/put\('cf2(?:Indicated|Error|InitialZero|FinalZero|Status|Observation)'/);
  assert.doesNotThrow(()=>new vm.Script(s));
+});
+
+test('TAGs de rotina e corretiva respeitam a área selecionada e o histórico de localização',()=>{
+ const source=readFileSync('form-wizard.js','utf8'),ctx={};
+ vm.runInNewContext(source.slice(source.indexOf(' function equipmentInInspectionArea('),source.indexOf(' const areaCanonical=')),ctx);
+ const canonical=v=>String(v||'').trim().toUpperCase().replace(/^BV$/,'BV INTS');
+ const row={tag:'C215_TC01',area:'Britagem'};
+ const rows=[{document:{meta:{reportArea:'BV INTS'},records:[{tag:row.tag,area:row.area}]}}];
+ assert.equal(ctx.equipmentInInspectionArea(row,'BV',rows,canonical),true);
+ assert.equal(ctx.equipmentInInspectionArea(row,'DW INTS',rows,canonical),false);
+ assert.equal(ctx.equipmentInInspectionArea(row,'',rows,canonical),false);
+ assert.equal(ctx.equipmentInInspectionArea({tag:'OUTRA',area:'DW INTS'},'DW INTS',[],canonical),true);
+ assert.equal(ctx.inspectionAreaDefault(['BV','BV INTS'],canonical),'BV INTS');
+ assert.equal(ctx.inspectionAreaDefault(['BV','DW INTS'],canonical),'');
+ assert.equal(ctx.inspectionAreaDefault([],canonical),'');
+ assert.match(source,/rows\.filter\(row=>scopedEquipment\(row\)/);
+ assert.match(source,/available=routineCatalog\.filter\(scopedEquipment\)/);
+});
+test('rotina nova requer escolha explícita; segunda balança não é salva sem situação ou justificativa',()=>{
+ const source=readFileSync('form-wizard.js','utf8');
+ assert.match(source,/id="routineStatus"><option value="">Selecione a situação/);
+ assert.match(source,/id="cf2Status"><option value="">Selecione a situação/);
+ assert.match(source,/if\(!statusChoice\.value\)/);
+ assert.match(source,/statusChoice\.value==='Não executado'&&!routineObservation\.value\.trim\(\)/);
+ assert.match(source,/if\(!\$\('cf2Status'\)\.value\)throw Error/);
+ assert.match(source,/\$\('cf2Status'\)\.value==='Não executado'&&!\$\('cf2Observation'\)\.value\.trim\(\)/);
 });
