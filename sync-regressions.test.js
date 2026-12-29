@@ -1177,3 +1177,21 @@ test('revisão de qualidade sinaliza lacunas reais sem reescrever dados nem pena
  assert.match(a.suggest('eletrodo de pH quebrado').impact,/pH/);assert.match(a.suggest('densímetro com erro de leitura').impact,/densidade/);
  const w=file('form-wizard.js');assert.match(w,/editing===null&&!!point.tag.trim/);assert.match(w,/if\(editing===null&&\['Necessita correção','Requer avaliação'\]/);assert.match(w,/if\(statusChoice.value==='Não executado'&&typeof editing/);assert.match(w,/Não impedem o salvamento/);
 });
+
+test('assistência local distingue TAG e área, exclui o ponto em edição e não presume causa',async()=>{
+ const vm=await import('node:vm'),ctx={};vm.runInNewContext(file('descritivo-core.js'),ctx);const api=ctx.VistoriaDescritivo;
+ const make=(id,date,area,records)=>({id,updated:date,document:{meta:{date,reportArea:area},records}});
+ const p={tag:'TAG-1',equipment:'Sensor',condition:'Requer avaliação',problem:'Sem comunicação',status:'Pendente'};
+ const rows=[make('a','2026-12-20','BV',[p]),make('b','2026-12-21','BV',[p,{...p,tag:'TAG-10'}]),make('c','2026-12-22','DW',[p])];
+ assert.equal(api.tagHistory(rows,'TAG-1').ambiguous,true);
+ const hist=api.tagHistory(rows,' tag-1 ',{area:'BV'});assert.equal(hist.entries.length,2);assert.equal(hist.entries[0].reportId,'b');assert.equal(hist.recurring[0].count,2);assert.equal(api.tagHistory(rows,'TAG-1',{area:'BV',reportId:'b',pointIndex:0}).entries.length,1);
+ assert.equal(api.tagHistory(rows,'TAG',{area:'BV'}).entries.length,0);
+ assert.equal(api.diagnosticPrompts('Válvula de controle','sem alimentação').checklist,'Válvula');assert.ok(api.diagnosticPrompts('Sensor','sem comunicação').prompts.length>=4);
+ assert.equal(api.polish(' Sem alimentacao ,  nivel 4,20 mA — TAG-NIVEL ')[0],'S');
+ assert.equal(api.polish('Sem alimentacao ,  nivel 4,20 mA — TAG-NIVEL'),'Sem alimentação, nível 4,20 mA — TAG-NIVEL');
+ const photos=[{caption:'Antes: sensor'},{caption:'Depois: instalação'},{caption:'Foto geral'}];const g=api.evidenceGroups(photos);assert.equal(g.before[0],0);assert.equal(g.after[0],1);assert.equal(g.other[0],2);assert.equal(api.evidenceCaption('Antes: sensor','after'),'Depois: sensor');
+ const score=api.fillingScore({...p,pointWorkOrder:'123'},{photos});assert.ok(score.percent>0&&score.percent<100);
+ const complete=api.fillingScore({tag:'X',equipment:'Sensor',pointWorkOrder:'123',inspectionType:'Rotina',condition:'Em boas condições',status:'Sem pendência'},{checks:[{value:'Conforme'}],statusChoice:'Sem pendência'});assert.equal(complete.percent,100);
+ assert.equal(rows[0].document.records[0].problem,'Sem comunicação');assert.equal(photos[0].caption,'Antes: sensor');
+ const w=file('form-wizard.js');assert.match(w,/vistoria-history-refreshed/);assert.match(w,/photos!==currentPhotos\|\|photos\[i\]!==p/);assert.match(w,/Confira a acentuação/);assert.match(w,/Não são causas confirmadas|não são causas confirmadas/);
+});

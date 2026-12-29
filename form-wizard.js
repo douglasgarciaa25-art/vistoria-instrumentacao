@@ -171,7 +171,7 @@
  // Revisão de qualidade apenas para novos pontos. Todas as orientações são consultivas.
  const qualityReview=document.createElement('details');
  qualityReview.id='pointQualityReview';qualityReview.className='point-quality-review';qualityReview.hidden=true;
- qualityReview.innerHTML='<summary><span>Revisão do preenchimento</span> <b data-quality-count></b></summary><p class="muted">Sugestões para melhorar o relatório. Não impedem o salvamento; informe somente fatos conhecidos.</p><div data-quality-list></div>';
+ qualityReview.innerHTML='<summary><span>Revisão do preenchimento</span> <b data-quality-count></b></summary><p class="muted">Sugestões para melhorar o relatório. Não impedem o salvamento; informe somente fatos conhecidos.</p><p data-quality-score></p><progress data-quality-progress max="100" value="0" aria-label="Completude do preenchimento"></progress><div data-quality-list></div>';
  submitRow?.before(qualityReview);group.set(qualityReview,{step:4,optional:false});
  let qualitySignature='',qualityVisible=false;
  function paintQualityReview(){
@@ -179,7 +179,9 @@
   if(!api?.reviewRecord)return;
   const value=id=>String($(id)?.value||'');
   const point=Object.fromEntries(['tag','area','equipment','pointWorkOrder','condition','status','priority','problem','impact','action','owner','deadline','completionDate','completionWork','completionBy','inspectionType'].map(id=>[id,value(id)]));
-  const items=api.reviewRecord(point,{editing:editing!==null,workOrder:value('workOrder'),photos:typeof photos!=='undefined'?photos:[],...(routine?{checks:routineValues(),statusChoice:statusChoice.value,observation:routineObservation.value}:{} )});
+  const context={editing:editing!==null,workOrder:value('workOrder'),photos:typeof photos!=='undefined'?photos:[],...(routine?{checks:routineValues(),statusChoice:statusChoice.value,observation:routineObservation.value}:{} )};
+  const items=api.reviewRecord(point,context);
+  const score=api.fillingScore?.(point,context);if(score){qualityReview.querySelector('[data-quality-score]').textContent='Completude: '+score.percent+'% · '+score.done+' de '+score.total+' critérios. Critérios consultivos, não uma nota de qualidade técnica.';qualityReview.querySelector('[data-quality-progress]').value=score.percent;}
   const visible=editing===null&&!!point.tag.trim()&&!(routine&&profileSelect.value==='Balança CF estática'&&document.getElementById('cfSecondPanel')&&!document.getElementById('cfSecondPanel').hidden);
   qualityReview.hidden=!visible;
   if(visible&&!qualityVisible)qualityReview.open=true;
@@ -202,6 +204,103 @@
    });list.append(button);
   }
   if(!items.length){const p=document.createElement('p');p.className='muted';p.textContent='Nenhum alerta pelos critérios de preenchimento. A avaliação técnica continua sendo sua.';list.append(p);}
+ }
+ // Ferramentas consultivas locais; não criam dados, não baixam fotos antigas e não fazem consultas de rede.
+ const fieldAid=document.createElement('details');fieldAid.className='point-quality-review field-aid';fieldAid.hidden=true;
+ fieldAid.innerHTML='<summary><span>Histórico da TAG</span><b data-history-count></b></summary><div data-history-content></div>';
+ $('tag').closest('label').parentElement.append(fieldAid);group.set(fieldAid,{step:0,optional:false});
+ const diagnosticAid=document.createElement('details');diagnosticAid.className='point-quality-review';diagnosticAid.hidden=true;
+ diagnosticAid.innerHTML='<summary><span>Roteiro de verificação</span><b>Opcional</b></summary><p class="muted">Use como referência; registre apenas verificações autorizadas e efetivamente realizadas. O checklist existente continua separado.</p><ul data-prompts></ul><div data-checklist-suggestion></div>';
+ $('problem').closest('label').after(diagnosticAid);group.set(diagnosticAid,{step:1,optional:false});
+ const evidenceAid=document.createElement('details');evidenceAid.className='point-quality-review';evidenceAid.hidden=true;
+ evidenceAid.innerHTML='<summary><span>Comparar fotos antes / depois</span><b data-evidence-count></b></summary><p class="muted">Classifique as fotos somente se corresponderem ao antes ou depois da intervenção. A classificação fica na legenda.</p><div data-evidence-labels></div><div data-evidence-preview></div>';
+ photo.append(evidenceAid);
+ const make=(tag,text,cls)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;};
+ const btn=(label,handler)=>{const el=make('button',label,'secondary quality-item');el.type='button';el.onclick=handler;return el;};
+ const fieldText=id=>String($(id)?.value||'').trim();
+ let histSignature='',promptSignature='',evidenceSignature='',evidenceSource=null;
+ function paintFieldAid(){
+  const api=window.VistoriaDescritivo;if(!api?.tagHistory)return;
+  const tag=fieldText('tag'),area=fieldText('area')||fieldText('reportArea');
+  fieldAid.hidden=!tag||editing!==null;
+  if(fieldAid.hidden){fieldAid.open=false;histSignature='';fieldAid.querySelector('[data-history-content]').replaceChildren();}
+  else{
+   const data=api.tagHistory(typeof historyItems==='undefined'?[]:historyItems,tag,{area,reportId:typeof activeReportId==='undefined'?null:activeReportId,pointIndex:editing});
+   const signature=JSON.stringify([tag,area,data]);if(signature!==histSignature){
+    histSignature=signature;const target=fieldAid.querySelector('[data-history-content]');target.replaceChildren();
+    fieldAid.querySelector('[data-history-count]').textContent=data.ambiguous?'Conferir área':data.entries.length+' ponto(s)';
+    target.append(make('p','Histórico disponível neste aparelho. Dados anteriores não comprovam a condição atual.','muted'));
+    if(data.ambiguous)target.append(make('p','A mesma TAG aparece em áreas diferentes. Selecione a área correta para consultar.'));
+    if(!data.ambiguous&&!data.entries.length)target.append(make('p','Nenhum ponto histórico compatível na base local.'));
+    if(data.recurring.length)target.append(make('p','Temas repetidos em registros com condição anormal (não são causas confirmadas): '+data.recurring.map(x=>x.label+' · '+x.count+' vistorias').join('; ')));
+    for(const e of data.entries.slice(0,8)){
+     const card=make('div','','field-aid-entry');card.append(make('strong',[e.date,e.status,e.os?'OS '+e.os:''].filter(Boolean).join(' · ')||'Registro anterior'));
+     for(const [title,value] of [['Equipamento',e.equipment],['Área',e.area],['Condição',e.problem],['Encaminhamento',e.action],['Serviço registrado',e.work]])if(value)card.append(make('p',title+': '+value));
+     if(e.equipment&&!routine&&!fieldText('equipment'))card.append(btn('Usar identificação do equipamento',()=>{
+      if(editing!==null||fieldText('equipment')||fieldText('tag')!==tag||(fieldText('area')||fieldText('reportArea'))!==area)return;
+      $('equipment').value=e.equipment;correctiveEquipmentLast=null;correctiveEquipmentUI?.sync();$('equipment').dispatchEvent(new Event('input',{bubbles:true}));save();
+     }));
+     target.append(card);
+    }
+    if(data.entries.length>8)target.append(make('p','Exibindo os 8 registros mais recentes. O histórico completo permanece na aba Início.','muted'));
+   }
+  }
+  diagnosticAid.hidden=routine||editing!==null||!tag;
+  if(!diagnosticAid.hidden){
+   const data=api.diagnosticPrompts(fieldText('equipment'),fieldText('problem'));const active=fieldText('inspectionType');
+   const sig=JSON.stringify([data,active]);if(sig!==promptSignature){
+    promptSignature=sig;const ul=diagnosticAid.querySelector('[data-prompts]');ul.replaceChildren(...data.prompts.map(p=>make('li',p)));
+    const target=diagnosticAid.querySelector('[data-checklist-suggestion]');target.replaceChildren();
+    if(data.checklist&&!active&&[...$('inspectionType').options].some(o=>o.value===data.checklist)){
+     target.append(btn('Abrir checklist '+data.checklist,()=>{
+      if(routine||editing!==null||fieldText('inspectionType')||fieldText('checklistData'))return;
+      $('inspectionType').value=data.checklist;$('inspectionType').dispatchEvent(new Event('change',{bubbles:true}));save();
+      const holder=$('inspectionType').closest('.wide');if(!quickMode)setStep(2,true);holder?.scrollIntoView({block:'center'});
+     }));
+    }
+   }
+  }
+ }
+ function paintEvidenceAid(){
+  const api=window.VistoriaDescritivo;if(!api?.evidenceGroups)return;
+  const currentPhotos=typeof photos==='undefined'?[]:photos;
+  evidenceAid.hidden=editing!==null||routine||!currentPhotos.length;
+  if(evidenceAid.hidden){evidenceAid.open=false;evidenceSource=null;evidenceSignature='';evidenceAid.querySelector('[data-evidence-labels]').replaceChildren();evidenceAid.querySelector('[data-evidence-preview]').replaceChildren();return;}
+  const g=api.evidenceGroups(currentPhotos);evidenceAid.querySelector('[data-evidence-count]').textContent=g.before.length+' antes · '+g.after.length+' depois';
+  const sig=JSON.stringify(currentPhotos.map(p=>p.caption));if(evidenceSource===currentPhotos&&sig===evidenceSignature)return;
+  evidenceSignature=sig;evidenceSource=currentPhotos;
+  const labels=evidenceAid.querySelector('[data-evidence-labels]'),preview=evidenceAid.querySelector('[data-evidence-preview]');labels.replaceChildren();preview.replaceChildren();
+  for(const [i,p] of currentPhotos.entries()){
+   const row=make('div','','field-aid-entry');row.append(make('strong','Foto '+(i+1)+(p.caption?' · '+p.caption:'')));
+   for(const [role,label] of [['before','Antes'],['after','Depois']])row.append(btn(label,()=>{
+    if(photos!==currentPhotos||photos[i]!==p||editing!==null||routine)return;
+    const caption=api.evidenceCaption(p.caption,role);
+    if(caption===p.caption)return;p.caption=caption;
+    const input=$('thumbs')?.querySelector('[data-caption="'+i+'"]');if(input)input.value=caption;
+    save();paintEvidenceAid();paintQualityReview();
+   }));labels.append(row);
+  }
+  if(g.before.length&&g.after.length){
+   const grid=make('div','','evidence-comparison');
+   for(const [role,label] of [['before','Antes'],['after','Depois']]){
+    const box=make('div');box.append(make('strong',label));
+    const select=make('select');select.setAttribute('aria-label','Selecionar foto '+label);
+    for(const i of g[role])select.append(new Option('Foto '+(i+1),String(i)));
+    const img=make('img');img.alt='Evidência '+label.toLowerCase();img.loading='lazy';
+    const update=()=>{const src=String(currentPhotos[Number(select.value)]?.src||'');if(/^data:image\/(?:jpeg|png|webp|gif);base64,/i.test(src))img.src=src;else img.removeAttribute('src');};
+    select.onchange=update;box.append(select,img);grid.append(box);update();
+   }preview.append(grid);
+  }else preview.append(make('p','Classifique uma foto de cada momento para comparar lado a lado.','muted'));
+ }
+ function installPolish(){
+  for(const id of ['problem','impact','action','completionWork','routineObservation']){
+   const field=$(id);if(!field)continue;
+   const button=btn('Revisar texto e acentuação',()=>{
+    if(editing!==null)return;const api=window.VistoriaDescritivo;const next=api?.polish(field.value);if(next===undefined||next===field.value)return notify('Nenhum ajuste de formatação necessário.');
+    if(!confirm('Confira a acentuação e a formatação abaixo antes de aplicar. O conteúdo técnico deve permanecer igual.\n\n'+next))return;
+    field.value=next;field.dispatchEvent(new Event('input',{bubbles:true}));save();
+   });button.classList.add('polish-field');field.closest('label')?.append(button);field.spellcheck=true;
+  }
  }
  const style=document.createElement('style');
  style.textContent=[
@@ -1179,7 +1278,7 @@
   saveHint.hidden=routine||!quickMode;
   if(!saveHint.hidden){const count=missingFields().length;const message=count?`${count} ${count===1?'campo essencial pendente':'campos essenciais pendentes'}`:'Campos essenciais preenchidos. Confira antes de salvar.';if(saveHint.textContent!==message)saveHint.textContent=message;}
   paintQuickExtras(!routine&&quickMode);
-  paintQualityReview();
+  form.dataset.newPoint=String(editing===null);paintQualityReview();paintFieldAid();paintEvidenceAid();
   if(routine){showRoutineUI();return;}
   form.dataset.inspectionMode='corrective';$('problem').required=true;routinePanel.hidden=true;modeBar.hidden=false;$('routineMode').setAttribute('aria-pressed','false');$('correctiveMode').setAttribute('aria-pressed','true');
   form.dataset.fillMode=quickMode?'quick':'guided';
@@ -1386,9 +1485,14 @@
  window.VistoriaScaleChecklist={current(){if(!routine||!profileSelect.value.startsWith('Balança')||access.value==='blocked')throw Error('Selecione uma balança disponível na vistoria de rotina.');updateRoutineFields();if(!scaleState().valid)throw Error('Confira peso padrão, indicação, erro e limite.');const details=readScaleDetails();if(Object.entries(details).some(([k,v])=>!['name','model','activity'].includes(k)&&v!==''&&!Number.isFinite(decimal(v))))throw Error('Confira as constantes e indicações de zero.');return {meta:Object.fromEntries(metaKeys.map(k=>[k,$(k).value])),point:{...Object.fromEntries(itemKeys.map(k=>[k,$(k).value])),photos:structuredClone(photos)},editing};}};
  installCorrectiveEquipment();
  installCorrectiveTag();
+ correctiveTagUI?.historyHint.after(fieldAid);
+ installPolish();
+ document.addEventListener('vistoria-history-refreshed',paintFieldAid);
+ $('thumbs')?.addEventListener('input',()=>{paintEvidenceAid();paintQualityReview()});
+ style.textContent+='\n#form .field-aid{grid-column:1/-1}#form .field-aid-entry{border-top:1px solid #e5ddec;margin-top:8px;padding:8px 0;overflow-wrap:anywhere}#form .field-aid-entry button{margin:4px}#form .point-quality-review progress{width:100%;accent-color:#513275}#form .point-quality-review li{font-size:13px;line-height:1.5;margin:5px 0}#form[data-new-point=false] .polish-field{display:none!important}#form .polish-field{font-size:12px;min-height:44px;margin:4px 0}#form .evidence-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#form .evidence-comparison img{width:100%;max-height:240px;object-fit:contain}#form .evidence-comparison select{min-width:0;width:100%}';
  const qualityPlaceholders={problem:'Descreva o defeito ou a condição observada, a localização e o teste ou valor, se disponível.',impact:'Ex.: perda de indicação confirmada ou possível impacto a avaliar.',action:'Próximo passo proposto. Não registre aqui intervenção já executada.',completionWork:'O que foi feito? Qual teste/resultado confirmou a correção, se verificado?',routineObservation:'Anormalidade, motivo de não execução ou próximo passo, se conhecido.'};
  for(const [id,hint] of Object.entries(qualityPlaceholders)){const el=$(id);if(el)el.placeholder=hint;}
- if(typeof MutationObserver==='function'){const thumbsNode=photo.querySelector('.thumbs');if(thumbsNode)new MutationObserver(()=>paintQualityReview()).observe(thumbsNode,{childList:true,subtree:true});}
+ if(typeof MutationObserver==='function'){const thumbsNode=photo.querySelector('.thumbs');if(thumbsNode)new MutationObserver(()=>{paintQualityReview();paintEvidenceAid()}).observe(thumbsNode,{childList:true,subtree:true});}
  $('workOrder')?.addEventListener('input',paintQualityReview);
  style.textContent+='\n#form .point-quality-review{margin:10px 0;padding:12px;border:1px solid #e0d6ea;border-radius:12px;background:#faf7fc}#form .point-quality-review[hidden]{display:none!important}#form .point-quality-review summary{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;font-size:14px;font-weight:700;color:#452665}#form .point-quality-review summary b{font-size:11px;padding:4px 7px;background:#ece5f5;border-radius:7px;white-space:nowrap}#form .point-quality-review[data-has-alerts=true] summary b{background:#fff1d7;color:#75521a}#form .point-quality-review p{font-size:12px;line-height:1.45;margin:8px 0}#form .point-quality-review [data-quality-list]{display:grid;gap:6px}#form .point-quality-review .quality-item{min-height:44px;text-align:left;white-space:normal;line-height:1.4;font-size:13px;padding:9px 10px;color:#4d365e;background:white;border:1px solid #e5ddec;box-shadow:none;margin:0}';
  style.textContent+="\n #form .corrective-equipment-picker[hidden]{display:none!important}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;grid-column:1/-1}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker label{margin:0;min-width:0}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker p{grid-column:1/-1;margin:0;font-size:12px}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-manual[data-manual=\"false\"]{display:none!important}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-manual[data-manual=\"true\"]{grid-column:1/-1}\n #form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker select{min-height:44px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields{gap:9px 12px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#area),#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#pointWorkOrder){grid-column:span 3}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"] .quick-section-title{background:#f3eef9;border:0;border-radius:8px;padding:10px 12px;margin:12px 0 3px;font-size:15px}\n #form[data-inspection-mode=\"corrective\"] textarea{min-height:110px;resize:vertical;line-height:1.5}\n #form[data-inspection-mode=\"corrective\"] #problem,#form[data-inspection-mode=\"corrective\"] #action,#form[data-inspection-mode=\"corrective\"] #completionWork,#form[data-inspection-mode=\"corrective\"] #analysisDraft{min-height:145px}\n #form[data-inspection-mode=\"corrective\"] .tag-fill{min-height:42px}\n #form[data-inspection-mode=\"corrective\"] .photo .filebtn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row{flex-wrap:wrap}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row #submit{flex:1 0 100%;min-height:48px}\n #form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.quick-save-row #deleteEditingPoint{flex:1 0 100%;background:transparent;color:#9c3729;border:0;min-height:40px;font-size:12px}\n @media(max-width:750px){#form[data-inspection-mode=\"corrective\"] .corrective-equipment-picker{grid-template-columns:minmax(0,1fr)}#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#area),#form[data-inspection-mode=\"corrective\"][data-fill-mode=\"quick\"]>.fields>label:has(#pointWorkOrder){grid-column:1/-1}}\n ";
