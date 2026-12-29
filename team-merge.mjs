@@ -103,6 +103,20 @@ export function autoResolveReport(base,local,remote){
  return {...mergeReport(base,local,remote,new Map(choices.map(c=>[JSON.stringify(c.path),c.choice]))),choices};
 }
 
+// Latest saved revision wins only when BOTH versions changed the same field.
+ // Independent fields survive, and structural/attachment conflicts remain explicit.
+export function resolveLatestReport(base,local,remote,localAt,remoteAt){
+ const first=mergeReport(base,local,remote);
+ if(!first.conflicts.length)return {...first,choices:[]};
+ const l=Date.parse(localAt),r=Date.parse(remoteAt);
+ if(!Number.isFinite(l)||!Number.isFinite(r)||l===r)return {...first,choices:[]};
+ const protectedFields=new Set(['pointId','records','deletedPoints','photos','pending']);
+ if(first.conflicts.some(c=>c.reason!=='same-field'||['pending','deletedPoints'].includes(c.path[0])||c.path.some((k,i)=>i>0&&protectedFields.has(k))||c.path.length<2))return {...first,choices:[]};
+ const choice=l>r?'local':'remote';
+ const choices=first.conflicts.map(c=>({path:c.path,choice}));
+ return {...mergeReport(base,local,remote,new Map(choices.map(c=>[JSON.stringify(c.path),c.choice]))),choices};
+}
+
 /* Envio incremental por campo e ID permanente, protegido pela revisão-base. */
 const deltaObject=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const deltaKey=k=>typeof k==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(k)&&!['constructor','prototype','__proto__'].includes(k);

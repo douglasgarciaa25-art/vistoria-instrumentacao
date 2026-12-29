@@ -177,7 +177,7 @@ export default async function handler(req,res){
  const filter=base+'?report_id=eq.'+encodeURIComponent(id);
  const old=(await teamDb(filter))[0];
  if(req.method==='GET'){
- if(req.query?.state==='1')return old?reply(200,{report_id:id,revision:old.revision,deleted_at:old.deleted_at||null,...(old.purged_at?{purged_at:old.purged_at,purge_completed_at:old.purge_completed_at||null}:{})}):reply(404,{error:'Vistoria não encontrada'});
+ if(req.query?.state==='1')return old?reply(200,{report_id:id,revision:old.revision,...(old.updated_at?{updated_at:old.updated_at}:{}),deleted_at:old.deleted_at||null,...(old.purged_at?{purged_at:old.purged_at,purge_completed_at:old.purge_completed_at||null}:{})}):reply(404,{error:'Vistoria não encontrada'});
  if(old?.purged_at)return reply(410,{error:'Prazo de 30 dias encerrado'});
  if(req.query?.['trash-details']==='1'){
   if(!old?.deleted_at)return reply(404,{error:'Vistoria não está na lixeira'});

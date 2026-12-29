@@ -147,7 +147,10 @@
   renderHistory();
   document.dispatchEvent(new CustomEvent('vistoria-explicit-edit-saved',{detail:{id:session.id}}));
   if(!returnFromWeeklyVistoria(session.id))document.querySelector('[data-view="home"]')?.click();
-  notify('Alterações salvas no aparelho · '+(expected.status||'Situação preservada')+'. '+(navigator.onLine===false?'Envio automático ao reconectar.':'Aguardando confirmação da equipe.'));
+  const original=session.source?.records?.[session.index];
+  const changed=original?new Set([...Object.keys(original),...Object.keys(expected)]):null;
+  const count=changed?[...changed].filter(k=>JSON.stringify(original[k])!==JSON.stringify(expected[k])).length:null;
+  notify('Alterações salvas no aparelho · '+(expected.status||'Situação preservada')+'. '+(count===null?'':count+' campo(s) alterado(s). ')+(navigator.onLine===false?'Envio automático ao reconectar.':'Aguardando confirmação da equipe.'));
  }
  async function discardExplicitEdit(){
   const session=editSession;if(!inSession()||session.committing||busy||historyBusy)return;

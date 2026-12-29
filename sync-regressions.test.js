@@ -1195,3 +1195,37 @@ test('assistência local distingue TAG e área, exclui o ponto em edição e nã
  assert.equal(rows[0].document.records[0].problem,'Sem comunicação');assert.equal(photos[0].caption,'Antes: sensor');
  const w=file('form-wizard.js');assert.match(w,/vistoria-history-refreshed/);assert.match(w,/photos!==currentPhotos\|\|photos\[i\]!==p/);assert.match(w,/Confira a acentuação/);assert.match(w,/Não são causas confirmadas|não são causas confirmadas/);
 });
+
+test('conciliação por campo preserva alterações independentes e usa horário da revisão em conflito',async()=>{
+ const {resolveLatestReport,buildReportDelta}=await import('./team-merge.mjs');
+ const base={version:1,meta:{author:'Original'},records:[{pointId:'point-123',status:'Pendente',problem:'Antes',action:'Original',photos:[{src:'original'}]}]};
+ const local=structuredClone(base),remote=structuredClone(base);
+ local.records[0].problem='Novo problema';local.records[0].status='Corrigido';
+ remote.records[0].action='Ação de outro técnico';remote.records[0].status='Em acompanhamento';
+ const localLatest=resolveLatestReport(base,local,remote,'2026-12-29T09:27:01Z','2026-12-29T09:26:00Z');
+ assert.equal(localLatest.document.records[0].status,'Corrigido');
+ assert.equal(localLatest.document.records[0].action,'Ação de outro técnico');
+ assert.equal(localLatest.document.records[0].problem,'Novo problema');
+ assert.deepEqual(buildReportDelta(remote,localLatest.document).map(x=>x.key).sort(),['problem','status']);
+ const remoteLatest=resolveLatestReport(base,local,remote,'2026-12-29T09:25:00Z','2026-12-29T09:26:00Z');
+ assert.equal(remoteLatest.document.records[0].status,'Em acompanhamento');
+ assert.equal(remoteLatest.document.records[0].problem,'Novo problema');
+ assert.ok(resolveLatestReport(base,local,remote,'','2026-12-29T09:26:00Z').conflicts.length);
+ local.records[0].photos=[{src:'a'}];remote.records[0].photos=[{src:'b'}];
+ assert.ok(resolveLatestReport(base,local,remote,'2026-12-29T09:27:00Z','2026-12-29T09:26:00Z').conflicts.length);
+});
+
+test('conflito 409 relê nuvem e envia campos conciliados antes de confirmar',async()=>{
+ const vm=await import('node:vm'),merge=await import('./team-merge.mjs'),src=file('google-drive-sync.js');
+ const code=src.slice(src.indexOf('  const explicitSavedIds=new Set();'),src.indexOf('  async function prioritizeLatestSavedFields(')).replace("await import('./team-merge.mjs')","merge");
+ const base={version:1,meta:{title:'T'},records:[{pointId:'point-123',problem:'original',action:'original'}]};
+ let row={id:'r',updated:'2026-12-29T09:28:00Z',document:structuredClone(base)};
+ row.document.records[0].problem='local';
+ let cloud=structuredClone(base),revision=1,sends=0,archive,receiptChecked=false;
+ const digest=async d=>JSON.stringify(d),baseline={r:{revision:1,hash:JSON.stringify(base)}};
+ const ctx={merge,accessToken:'t',queueMember:{google_subject:'tech'},appUpdatePriority:false,manualReportPriority:null,validToken:()=>true,validate:()=>true,digest,activeMatchesSaved:async()=>true,window:{},db:{transaction:()=>({objectStore:name=>({get:()=>name==='reports'?row:null})})},idbReq:async v=>v,teamState:async()=>({report_id:'r',revision,updated_at:'2026-12-29T09:27:00Z'}),reportRequest:async()=>({revision,document:structuredClone(cloud)}),recoverVerifiedTeamBase:async()=>({revision:1,document:base}),confirmedTeamBase:async(d,h)=>await digest(d)===h,replaceTeamLocal:async(item,old,doc,member,a)=>{archive=a;row={...row,document:doc};return true;},localStorage:{setItem(){}},rememberTeamSnapshot:async()=>{},sendTeamRevision:async(account,saved,prev)=>{sends++;if(sends===1){cloud.records[0].action='outra pessoa';revision=2;throw Object.assign(Error('Versão desatualizada'),{status:409});}assert.equal(prev.revision,2);cloud=structuredClone(saved.document);return {revision:++revision};},canonicalReceiptMatches:async(id,rev,doc)=>{receiptChecked=true;return rev===revision&&JSON.stringify(doc)===JSON.stringify(cloud);},syncRecordFailures:new Map(),markTeamRenewed(){}};
+ const fn=vm.runInNewContext(code+';syncLatestSavedFields',ctx);
+ const result=await fn({google_subject:'tech'},row,baseline.r,baseline,'key');
+ assert.equal(result.revision,3);assert.equal(sends,2);assert.ok(receiptChecked&&archive);
+ assert.equal(cloud.records[0].problem,'local');assert.equal(cloud.records[0].action,'outra pessoa');
+});
