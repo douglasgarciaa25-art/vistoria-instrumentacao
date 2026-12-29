@@ -67,3 +67,41 @@ test('atalho de navegação mantém a ordem técnica e não altera os campos',()
  assert.match(js,/if\(!pending\)\{status\.textContent=.*?preview\.focus\(\);return;/);
  assert.ok(js.includes('Próxima pergunta pendente: '));
 });
+
+const helpers=context.VistoriaDescritivo;
+const row=(id,reportArea,point,date='2026-12-29')=>({id,document:{meta:{reportArea,date,workOrder:'00123'},records:[point]}});
+test('histórico só sugere equipamento da área organizacional selecionada',()=>{
+ const point={tag:'MC01',area:'Flotação',equipment:'Transmissor'};
+ const rows=[row('bv','BV INST',point,'2026-12-25'),row('dw','DW INST',{...point,equipment:'Válvula'})];
+ const scope={reportArea:'BV INST',area:'Flotação'};
+ assert.equal(helpers.historicalEquipment(rows,'MC01',null,null,scope).equipment,'Transmissor');
+ assert.equal(helpers.historicalEquipment(rows,'MC01',null,null,{reportArea:'Outra'}),null);
+ assert.equal(helpers.matchesHistoryArea({meta:{}},{area:'BV INST'},scope),true);
+});
+test('duplicidade exige mesma TAG, OS, área, tipo e integrador, sem alterar registros',()=>{
+ const p={tag:'MC01',area:'Flotação',inspectionType:'Rotina',status:'Executado',pointWorkOrder:'00123',checklistData:JSON.stringify([{profile:'Balança CF estática',calibration:{name:'BL01'}}])};
+ const rows=[row('one','BV INST',p),row('two','DW INST',p),row('three','BV INST',{...p,pointWorkOrder:'123'}),row('four','BV INST',{...p,inspectionType:'Corretiva'}),row('five','BV INST',{...p,checklistData:JSON.stringify([{profile:'Balança CF estática',calibration:{name:'BL02'}}])})];
+ const before=JSON.stringify(rows);
+ const ctx={reportArea:'BV INST',profile:'Balança CF estática',integrator:'BL01'};
+ assert.equal(helpers.possibleDuplicates(rows,p,ctx).length,1);
+ assert.equal(helpers.possibleDuplicates(rows,p,{...ctx,reportId:'one',pointIndex:0}).length,0);
+ assert.equal(helpers.possibleDuplicates(rows,{...p,pointWorkOrder:''},ctx).length,0);
+ assert.equal(JSON.stringify(rows),before);
+});
+test('histórico de calibração usa apenas medições reais, compatíveis e executadas',()=>{
+ const m={reference:'17,976',indicated:'18,016',unit:'kg',limit:'0,5'};
+ const rows=[{m,date:'2026-12-29'},{m:{...m,unit:'t'}},{m:{...m,access:'blocked'}},{m:{...m,statusChoice:'Não executado'}},{m:{...m,indicated:'',error:'0.1'}}];
+ const out=helpers.calibrationMeasurements(rows,'kg');
+ assert.equal(out.length,1);
+ assert.equal(out[0].reference,17.976);
+ assert.ok(Math.abs(out[0].error-0.2225189141077)<0.000001);
+ assert.equal(out[0].limit,0.5);
+});
+test('prioridade só é sugerida com duas respostas explícitas e legenda não é duplicada',()=>{
+ assert.equal(helpers.prioritySuggestion('critico',''),'');
+ assert.equal(helpers.prioritySuggestion('limitado','planejado'),'Baixa');
+ assert.equal(helpers.prioritySuggestion('relevante','breve'),'Alta');
+ assert.equal(helpers.prioritySuggestion('critico','imediato'),'Crítica');
+ assert.equal(helpers.evidenceCaption('[Antes] Sensor','before'),'Antes: Sensor');
+ assert.equal(helpers.evidenceGroups([{caption:'[Depois] Sensor'}]).after.length,1);
+});
