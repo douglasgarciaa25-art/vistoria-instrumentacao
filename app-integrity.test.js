@@ -585,7 +585,7 @@ test('rotina incompleta ou não conforme salva o ponto sem bloquear nem concluir
  const submit=source.slice(source.indexOf(" form.addEventListener('submit',event=>{"),source.indexOf(" form.addEventListener('input',event=>{",source.indexOf(" form.addEventListener('submit',event=>{")));
  let listener,values=[],saved,blocked=0;
  const fields={tag:{value:'TAG-01'},area:{value:'BV'},status:{value:''}};
- const ctx={cfProfile:'Balança CF estática',observationPrefix:'Observação: ',routine:true,form:{addEventListener:(name,fn)=>listener=fn},$:id=>fields[id],statusChoice:{value:'Corrigido'},access:{value:'available'},profileSelect:{value:'Geral'},routineObservation:{value:'Evidência registrada'},scaleError:{value:''},routineValues:()=>values,updateRoutineFields:()=>{saved=ctx.routineResult(values,ctx.routineObservation.value,ctx.access.value,'A definir',ctx.statusChoice.value);fields.status.value=saved.status;},notify(){},routineManual:false,showRoutineUI(){},photos:[{src:'foto-original'}]};
+ const ctx={cfProfile:'Balança CF estática',observationPrefix:'Observação: ',routine:true,editing:null,form:{addEventListener:(name,fn)=>listener=fn},$:id=>fields[id],statusChoice:{value:'Corrigido'},access:{value:'available'},profileSelect:{value:'Geral'},routineObservation:{value:'Evidência registrada'},scaleError:{value:''},routineValues:()=>values,updateRoutineFields:()=>{saved=ctx.routineResult(values,ctx.routineObservation.value,ctx.access.value,'A definir',ctx.statusChoice.value,{},ctx.editing!==null);fields.status.value=saved.status;},notify(){},routineManual:false,showRoutineUI(){},photos:[{src:'foto-original'}]};
  vm.runInNewContext(resultFn+submit,ctx);
  const run=(status,items)=>{ctx.statusChoice.value=status;values=items;blocked=0;listener({preventDefault(){blocked++},stopImmediatePropagation(){blocked++}});assert.equal(blocked,0);assert.equal(ctx.photos[0].src,'foto-original');return saved;};
  assert.equal(run('Corrigido',[{label:'Proteção',value:'Não conforme'}]).status,'Pendente');assert.equal(ctx.statusChoice.value,'Pendente');assert.match(saved.problem,/Proteção/);
@@ -595,6 +595,10 @@ test('rotina incompleta ou não conforme salva o ponto sem bloquear nem concluir
  assert.equal(run('Corrigido',[{label:'Limpeza',value:'Conforme'}]).status,'Corrigido');
  assert.equal(run('Sem pendência',[{label:'Limpeza',value:'Conforme'}]).status,'Sem pendência');
  assert.match(saved.problem,/Evidência registrada/);
+ ctx.editing=0;
+ const nonconforming=[{label:'Proteção',value:'Não conforme'}],before=JSON.stringify(nonconforming);
+ assert.equal(run('Corrigido',nonconforming).status,'Corrigido');assert.equal(ctx.statusChoice.value,'Corrigido');assert.equal(saved.condition,'Necessita correção');assert.match(saved.problem,/Alertas técnicos preservados/);assert.equal(JSON.stringify(nonconforming),before);
+ assert.equal(run('Sem pendência',[{label:'Limpeza',value:'Não verificado'}]).status,'Sem pendência');assert.equal(saved.condition,'Requer avaliação');
  fields.tag.value='';listener({preventDefault(){blocked++},stopImmediatePropagation(){blocked++}});assert.equal(blocked,2);
 });
 
@@ -1256,4 +1260,18 @@ test('situação da rotina explica divergência de fechamento sem alterar checkl
  assert.equal(JSON.stringify(checks),before);
  const good=[{value:'Conforme'}];
  assert.match(ctx.routineOutcomeText(ctx.routineResult(good,'','available','Baixa','Sem pendência',{}),good,{},'Sem pendência','available','Selecione'),/Executado \/ sem pendência/);
+});
+
+test('edição CF mantém situação mais recente com checklist completo e critério ausente, sem inventar medições',()=>{
+ const src=readFileSync('form-wizard.js','utf8'),ctx={observationPrefix:'Observação: '};
+ vm.runInNewContext(src.slice(src.indexOf(' function routineResult('),src.indexOf(' function updateRoutineFields(')),ctx);
+ const checks=Array.from({length:8},(_,i)=>({label:'Item '+i,value:'Conforme',errorPercent:'0,1',limit:''})),before=JSON.stringify(checks);
+ for(const status of ['Sem pendência','Corrigido','Pendente','Em acompanhamento']){
+  const result=ctx.routineResult(checks,'Muito acúmulo de material.','available','Crítica',status,{unassessed:true},true);
+  assert.equal(result.status,status);assert.equal(result.priority,'Crítica');assert.equal(result.condition,'Requer avaliação');
+  assert.match(result.problem,/Muito acúmulo de material/);assert.equal(JSON.stringify(checks),before);
+  if(['Sem pendência','Corrigido'].includes(status)){assert.match(result.problem,/medição ou critério incompleto/);assert.match(ctx.routineOutcomeText(result,checks,{unassessed:true},status,'available','Selecione'),/situação definida pelo técnico/);}
+ }
+ assert.equal(ctx.routineResult(checks,'','available','Crítica','Sem pendência',{unassessed:true}).status,'Pendente');
+ assert.match(src,/statusChoice.value,assessment,editing!==null/);
 });
