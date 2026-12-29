@@ -334,7 +334,7 @@ test('áreas locais iniciam recolhidas, abrem na busca e preservam escolha expl�
 test('Situação substitui a caixa e preserva áreas e pastas',()=>{
  const source=readFileSync('history.js','utf8'), cloud=readFileSync('google-drive-sync.js','utf8'), html=readFileSync('index.html','utf8');
  const snippet=source.slice(source.indexOf('function vistoriaAllPointsClosed'),source.indexOf('function refreshVistoriaCloudStatuses'));
- const {visible,points}=new Function(snippet+';return {visible:vistoriaVisible,points:vistoriaHistoryPoints};')();
+ const {visible,points}=new Function('window',snippet+';return {visible:vistoriaVisible,points:vistoriaHistoryPoints};')({});
  const mixed={meta:{},records:[{status:'Pendente'},{status:'Corrigido'},{status:'Em acompanhamento'},{status:'Sem pendência'}]};
  assert.equal(points(mixed,'__all').length,4);
  assert.deepEqual(points(mixed,'__finalized').map(p=>p.status),['Corrigido','Sem pendência']);
@@ -352,7 +352,7 @@ test('Situação substitui a caixa e preserva áreas e pastas',()=>{
 test('filtro de finalizadas reconhece pontos corrigidos antigos sem excluir os dados',()=>{
  const source=readFileSync('history.js','utf8');
  const snippet=source.slice(source.indexOf('function vistoriaAllPointsClosed'),source.indexOf('function refreshVistoriaCloudStatuses'));
- const {visible,status,count,points}=new Function(snippet+';return {visible:vistoriaVisible,status:vistoriaReportStatus,count:vistoriaClosedPointCount,points:vistoriaHistoryPoints};')();
+ const {visible,status,count,points}=new Function('window',snippet+';return {visible:vistoriaVisible,status:vistoriaReportStatus,count:vistoriaClosedPointCount,points:vistoriaHistoryPoints};')({});
  const docs=[
   {meta:{finalizedAt:'2026-11-24T12:00:00Z'},records:[{status:'Corrigido'}]},
   {meta:{},records:[{status:'Corrigido'}]},
