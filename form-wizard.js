@@ -99,6 +99,22 @@
  }
  // Busca de TAG cadastrada na corretiva, com o mesmo catálogo da rotina.
  let correctiveTagUI=null;
+ // Área organizacional: respeita aliases e o vínculo dos pontos já salvos.
+ function equipmentInInspectionArea(row,selected,reports,canonical){
+  const areaKey=value=>String(canonical(value)||'').trim().toLocaleLowerCase('pt-BR');
+  const target=areaKey(selected),tagKey=value=>String(value||'').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g,' ');
+  if(!target||!tagKey(row?.tag))return false;
+  if(areaKey(row.area)===target)return true;
+  return (reports||[]).some(report=>areaKey(report.document?.meta?.reportArea)===target&&
+   (report.document?.records||[]).some(point=>tagKey(point.tag)===tagKey(row.tag)&&areaKey(point.area)===areaKey(row.area)));
+ }
+ function inspectionAreaDefault(areas,canonical){
+  const names=[...new Map((Array.isArray(areas)?areas:[]).map(canonical).filter(Boolean).map(n=>[n.toLocaleLowerCase('pt-BR'),n])).values()];
+  return names.length===1?names[0]:'';
+ }
+ const areaCanonical=value=>typeof vistoriaCanonicalAreaName==='function'?vistoriaCanonicalAreaName(value):String(value||'').trim();
+ const scopedEquipment=row=>equipmentInInspectionArea(row,$('reportArea').value,historyItems,areaCanonical);
+ let correctiveCatalog=[];
  function installCorrectiveTag(){
   const tag=$('tag'),label=tag.closest('label'),oldFill=form.querySelector('.tag-fill');
   const panel=document.createElement('div');panel.className='corrective-tag-panel';panel.hidden=true;panel.id='correctiveTagResults';
@@ -113,7 +129,7 @@
   function draw(){
    panel.hidden=!open||routine;tag.setAttribute('aria-expanded',String(open&&!routine));if(!open||routine)return;
    panel.replaceChildren();const results=document.createElement('div');results.className='corrective-tag-results';
-   const query=normalize(tag.value);const items=rows.filter(row=>normalize(row.tag).includes(query));
+   const query=normalize(tag.value);const items=rows.filter(row=>scopedEquipment(row)&&normalize(row.tag).includes(query));
    for(const row of items.slice(0,limit)){
     const button=document.createElement('button');button.type='button';button.className='secondary';
     const name=document.createElement('strong');name.textContent=row.tag;
@@ -126,10 +142,10 @@
     };results.append(button);
    }
    if(items.length>limit){const more=document.createElement('button');more.type='button';more.textContent='Mostrar mais TAGs';more.addEventListener('pointerdown',event=>event.preventDefault());more.onclick=()=>{limit+=30;draw();};results.append(more);}
-   if(!items.length){const message=document.createElement('p');message.className='muted';message.textContent=loading?'Carregando cadastro…':query?'Nova TAG: será cadastrada ao salvar o ponto.':loaded?'Digite a TAG do equipamento.':'Cadastro indisponível. Digite a TAG manualmente.';results.append(message);}
+   if(!items.length){const message=document.createElement('p');message.className='muted';message.textContent=!$('reportArea').value.trim()?'Selecione a área da vistoria primeiro.':loading?'Carregando cadastro…':query?(rows.some(row=>normalize(row.tag)===query)?'TAG não vinculada à área selecionada. Confira a área.':'Nenhuma TAG da área encontrada. Digite uma nova TAG se necessário.'):loaded?'Nenhuma TAG cadastrada nesta área.':'Cadastro indisponível. Digite a TAG manualmente.';results.append(message);}
    panel.append(results);
   }
-  async function load(){if(loading)return;loading=true;draw();try{rows=(await window.exportEquipmentCatalog?.()||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));loaded=true;}catch{loaded=false;}finally{loading=false;draw();}}
+  async function load(){if(loading)return;loading=true;draw();try{rows=(await window.exportEquipmentCatalog?.()||[]).sort((a,b)=>a.tag.localeCompare(b.tag,'pt-BR'));correctiveCatalog=rows;loaded=true;}catch{loaded=false;}finally{loading=false;draw();}}
   function search(){if(routine||selecting)return;open=true;limit=30;draw();if(!loaded)void load();}
   // A TAG digitada pode não ter cadastro atualizado; use apenas histórico exato e campos vazios do novo ponto.
   const historyHint=document.createElement('p');historyHint.className='muted tag-history-hint';historyHint.setAttribute('role','status');historyHint.hidden=true;
@@ -154,7 +170,7 @@
   tag.addEventListener('focusout',event=>{if(!panel.contains(event.relatedTarget))close();});
   document.addEventListener('pointerdown',event=>{if(event.target!==tag&&!panel.contains(event.target))close();});
   document.addEventListener('equipment-saved',()=>{loaded=false;if(open)void load();});
-  correctiveTagUI={panel,label,qr,historyHint,close,isOpen:()=>open};
+  correctiveTagUI={panel,label,qr,historyHint,close,isOpen:()=>open,refresh:draw};
  }
  function showCorrectiveEquipment(){
   if(!correctiveEquipmentUI)return;
@@ -454,7 +470,7 @@
  const typeField=$('inspectionType');
  const routineOption=document.createElement('option');routineOption.value='Rotina';routineOption.textContent='Rotina';typeField.append(routineOption);
  const routinePanel=document.createElement('section');routinePanel.id='routinePanel';routinePanel.hidden=true;
- routinePanel.innerHTML='<h3>Vistoria de rotina</h3><p class="muted">Selecione o equipamento e marque somente o que foi verificado.</p><div id="routineTagBox"><label for="routineTagSearch">Selecione a TAG do equipamento</label><p>Basta selecionar a TAG para iniciar a vistoria.</p><div class="routine-tag-input"><input id="routineTagSearch" type="search" autocomplete="off" placeholder="Selecionar TAG" aria-controls="routineTagOptions" aria-expanded="false"><button type="button" id="routineTagToggle" aria-label="Mostrar TAGs cadastradas" aria-controls="routineTagOptions" aria-expanded="false">▾</button></div><div id="routineTagOptions" role="group" aria-label="TAGs cadastradas" hidden></div><select id="routineEquipment" hidden aria-hidden="true" tabindex="-1"><option value="">Selecionar equipamento</option></select></div><p id="routineEquipmentInfo" class="muted"></p><button type="button" class="secondary" id="routineOtherEquipment">Cadastrar nova TAG / editar identificação</button><div id="routineInlineIdentification" hidden></div><p id="routineNewTagHint" class="muted">Uma nova TAG será cadastrada ao salvar a vistoria com TAG e área.</p><label>Grandeza / família<select id="routineGroup"></select></label><label>Tipo de instrumento / equipamento<select id="routineProfile"></select></label><label>Disponibilidade do equipamento<select id="routineAccess"><option value="available">Disponível para inspeção</option><option value="blocked">Indisponível / inspeção não realizada</option></select></label><div id="routineChecklist"></div><div id="routineScaleFields" hidden><h3>Dados da calibração / aferição</h3><label>Nome da balança (opcional)<input id="scaleName" maxlength="60" placeholder="Ex.: RET04, BL01"></label><label>Integrador / indicador<input id="scaleModel" maxlength="80" placeholder="Ex.: Magcon M3000, Alfa 3103C"></label><label>Atividade<select id="scaleActivity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><div id="scaleConstants"><label>Constante de zero antes<input id="scaleZeroBefore" inputmode="decimal" placeholder="Ex.: 20144"></label><label>Constante de zero após<input id="scaleZeroAfter" inputmode="decimal" placeholder="Ex.: 20099"></label><label>Constante de escala antes<input id="scaleSpanBefore" inputmode="decimal" placeholder="Ex.: 3850"></label><label>Constante de escala após<input id="scaleSpanAfter" inputmode="decimal" placeholder="Ex.: 3854"></label><p class="muted">Digite constantes sem separador de milhar. Não preencha valores que não foram verificados.</p></div><div id="scaleStaticZero" hidden><label>Indicação sem carga antes do zero (opcional)<input id="scaleInitialZero" inputmode="decimal" placeholder="Ex.: -0,3"></label><label>Indicação sem carga após o zero / verificação<input id="scaleFinalZero" inputmode="decimal" placeholder="Ex.: 0,0"></label></div><label>Valor padrão (opcional)<input id="routineReference" inputmode="decimal" placeholder="Ex.: 17,976"></label><label>Valor indicado (mesma unidade)<input id="routineIndicated" inputmode="decimal" placeholder="Ex.: 17,984"></label><label>Unidade<select id="routineUnit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — manual ou calculado<input id="routineScaleError" inputmode="decimal" placeholder="Ex.: -0,0259"></label><label>Limite de aceitação ± % (opcional)<input id="routineLimit" inputmode="decimal" placeholder="Conforme critério técnico"></label><p id="routineErrorResult" class="muted"></p><p class="muted">Informe o erro somente se medido. A conformidade deve ser marcada conforme o critério técnico aplicável.</p></div><h3 class="routine-result-title">Resultado da vistoria</h3><label>Prioridade<select id="routinePriority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="routineStatus"><option value="Não executado">Não executado</option><option value="Pendente">Pendente</option><option value="Em acompanhamento">Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option value="Corrigido">Corrigido (registro anterior)</option></select></label><label>Observação (opcional)<textarea id="routineObservation" rows="3" placeholder="Descreva anormalidades ou informações complementares."></textarea></label><p class="muted routine-result-hint">Não se aplica: não impede a conclusão. Não verificado ou não executado: requer acompanhamento.</p><p id="routineOutcome" role="status" class="muted"></p><button id="routineFollowup" type="button" class="secondary" hidden>Salvar rotina e abrir pendência corretiva</button>';
+ routinePanel.innerHTML='<h3>Vistoria de rotina</h3><p class="muted">Selecione o equipamento e marque somente o que foi verificado.</p><div id="routineTagBox"><label for="routineTagSearch">Selecione a TAG do equipamento</label><p>Basta selecionar a TAG para iniciar a vistoria.</p><div class="routine-tag-input"><input id="routineTagSearch" type="search" autocomplete="off" placeholder="Selecionar TAG" aria-controls="routineTagOptions" aria-expanded="false"><button type="button" id="routineTagToggle" aria-label="Mostrar TAGs cadastradas" aria-controls="routineTagOptions" aria-expanded="false">▾</button></div><div id="routineTagOptions" role="group" aria-label="TAGs cadastradas" hidden></div><select id="routineEquipment" hidden aria-hidden="true" tabindex="-1"><option value="">Selecionar equipamento</option></select></div><p id="routineEquipmentInfo" class="muted"></p><button type="button" class="secondary" id="routineOtherEquipment">Cadastrar nova TAG / editar identificação</button><div id="routineInlineIdentification" hidden></div><p id="routineNewTagHint" class="muted">Uma nova TAG será cadastrada ao salvar a vistoria com TAG e área.</p><label>Grandeza / família<select id="routineGroup"></select></label><label>Tipo de instrumento / equipamento<select id="routineProfile"></select></label><label>Disponibilidade do equipamento<select id="routineAccess"><option value="available">Disponível para inspeção</option><option value="blocked">Indisponível / inspeção não realizada</option></select></label><div id="routineChecklist"></div><div id="routineScaleFields" hidden><h3>Dados da calibração / aferição</h3><label>Nome da balança (opcional)<input id="scaleName" maxlength="60" placeholder="Ex.: RET04, BL01"></label><label>Integrador / indicador<input id="scaleModel" maxlength="80" placeholder="Ex.: Magcon M3000, Alfa 3103C"></label><label>Atividade<select id="scaleActivity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><div id="scaleConstants"><label>Constante de zero antes<input id="scaleZeroBefore" inputmode="decimal" placeholder="Ex.: 20144"></label><label>Constante de zero após<input id="scaleZeroAfter" inputmode="decimal" placeholder="Ex.: 20099"></label><label>Constante de escala antes<input id="scaleSpanBefore" inputmode="decimal" placeholder="Ex.: 3850"></label><label>Constante de escala após<input id="scaleSpanAfter" inputmode="decimal" placeholder="Ex.: 3854"></label><p class="muted">Digite constantes sem separador de milhar. Não preencha valores que não foram verificados.</p></div><div id="scaleStaticZero" hidden><label>Indicação sem carga antes do zero (opcional)<input id="scaleInitialZero" inputmode="decimal" placeholder="Ex.: -0,3"></label><label>Indicação sem carga após o zero / verificação<input id="scaleFinalZero" inputmode="decimal" placeholder="Ex.: 0,0"></label></div><label>Valor padrão (opcional)<input id="routineReference" inputmode="decimal" placeholder="Ex.: 17,976"></label><label>Valor indicado (mesma unidade)<input id="routineIndicated" inputmode="decimal" placeholder="Ex.: 17,984"></label><label>Unidade<select id="routineUnit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — manual ou calculado<input id="routineScaleError" inputmode="decimal" placeholder="Ex.: -0,0259"></label><label>Limite de aceitação ± % (opcional)<input id="routineLimit" inputmode="decimal" placeholder="Conforme critério técnico"></label><p id="routineErrorResult" class="muted"></p><p class="muted">Informe o erro somente se medido. A conformidade deve ser marcada conforme o critério técnico aplicável.</p></div><h3 class="routine-result-title">Resultado da vistoria</h3><label>Prioridade<select id="routinePriority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="routineStatus"><option value="">Selecione a situação</option><option value="Não executado">Não executado</option><option value="Pendente">Pendente</option><option value="Em acompanhamento">Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option value="Corrigido">Corrigido (registro anterior)</option></select></label><label>Observação (opcional)<textarea id="routineObservation" rows="3" placeholder="Descreva anormalidades ou informações complementares."></textarea></label><p class="muted routine-result-hint">Não se aplica: não impede a conclusão. Não verificado ou não executado: requer acompanhamento.</p><p id="routineOutcome" role="status" class="muted"></p><button id="routineFollowup" type="button" class="secondary" hidden>Salvar rotina e abrir pendência corretiva</button>';
  modeBar.before(routinePanel);
  const typeBar=document.createElement('div');typeBar.className='wizard-mode-bar inspection-type-bar';typeBar.setAttribute('role','group');typeBar.setAttribute('aria-label','Tipo de vistoria');
  typeBar.innerHTML='<button type="button" class="secondary" id="routineMode" aria-label="Vistoria de rotina">Rotina</button><button type="button" class="secondary" id="correctiveMode" aria-label="Vistoria corretiva">Corretiva</button>';
@@ -601,7 +617,7 @@
   return {error,valid:(manualOnly||!String(ref).trim()&&!String(ind).trim()||hasPair&&Number.isFinite(a)&&a>0&&Number.isFinite(b))&&(!String(manual).trim()||Number.isFinite(m))&&(!String(tol).trim()||Number.isFinite(t)&&t>=0),outside:Number.isFinite(error)&&Number.isFinite(t)&&t>=0&&Math.abs(error)>t,unassessed:Number.isFinite(error)&&!Number.isFinite(t)};
  }
  function scaleState(){return scaleAssessment(reference.value,indicated.value,scaleError.value,limit.value)}
- function resetRoutineExtras(){scalePrefillTag='';scalePrefill.textContent='';fillScaleDetails();access.value='available';priorityChoice.value='A definir';statusChoice.value='Não executado';reference.value='';indicated.value='';unit.value='kg';limit.value='';scaleError.value='';$('routineOutcome').textContent='';$('routineErrorResult').textContent='';$('routineFollowup').hidden=true;}
+ function resetRoutineExtras(){scalePrefillTag='';scalePrefill.textContent='';fillScaleDetails();access.value='available';priorityChoice.value='A definir';statusChoice.value='';reference.value='';indicated.value='';unit.value='kg';limit.value='';scaleError.value='';$('routineOutcome').textContent='';$('routineErrorResult').textContent='';$('routineFollowup').hidden=true;}
 
  const normalizeTag=s=>String(s||'').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g,' ');
  const observationPrefix='Observação: ';
@@ -615,8 +631,8 @@
   const allNotApplicable=!blocked&&values.length>0&&values.every(x=>x.value==='Não se aplica');
   const incomplete=blocked||!values.length||values.some(x=>!['Conforme','Não conforme','Não se aplica'].includes(x.value))||!!assessment.unassessed||assessment.valid===false;
   const notExecuted=chosenStatus==='Não executado';
-  const open=notExecuted||abnormal||incomplete;
-  let status=notExecuted?'Pendente':chosenStatus==='auto'?(open?'Pendente':'Sem pendência'):chosenStatus;
+  const open=!chosenStatus||notExecuted||abnormal||incomplete;
+  let status=!chosenStatus||notExecuted?'Pendente':chosenStatus==='auto'?(open?'Pendente':'Sem pendência'):chosenStatus;
   if(open&&['Sem pendência','Corrigido'].includes(status))status='Pendente';
   const result={condition:blocked?'Requer avaliação':abnormal?'Necessita correção':(incomplete||notExecuted)?'Requer avaliação':allNotApplicable?'Não se aplica':'Em boas condições',status,priority:chosenPriority,problem:(blocked?'Rotina: equipamento indisponível / inspeção não realizada.':notExecuted?'Rotina: não executada.':abnormal?'Rotina: anormalidade identificada.':incomplete?'Rotina: verificação incompleta.':allNotApplicable?'Rotina: todos os itens marcados como não aplicáveis.':'Rotina: itens aplicáveis verificados e conformes.')};
   const failures=values.filter(x=>x.value==='Não conforme').map(x=>x.label);
@@ -651,7 +667,7 @@
    $('checklistData').value=JSON.stringify(values);
   for(const key of ['condition','status','priority','problem'])$(key).value=result[key];
   if(!$('tag').value.trim()&&!routineObservation.value.trim()&&access.value==='available'&&!values.some(x=>x.value!=='Não verificado')&&!reference.value.trim()&&!indicated.value.trim()&&!scaleError.value.trim())$('problem').value='';
-  $('routineOutcome').textContent='Situação registrada: '+(result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
+  $('routineOutcome').textContent=!statusChoice.value?'Selecione a situação da rotina.':'Situação registrada: '+(result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
   $('routineFollowup').hidden=!result.abnormal||access.value==='blocked';
   if(typeof paintQualityReview==='function')paintQualityReview();
   const messages=window.VistoriaDescritivo?.reviewRecord?.({tag:$('tag').value,equipment:$('equipment').value,inspectionType:'Rotina',condition:result.condition,status:result.status,priority:result.priority},{editing:editing!==null,workOrder:$('workOrder').value,checks:values,statusChoice:statusChoice.value,observation:routineObservation.value})||[];
@@ -672,16 +688,17 @@
  function routineSearchText(value){return normalizeTag(value).replace(/[\s\-_.\/]+/g,'');}
  function refreshEquipmentChoice(){
   const tag=normalizeTag($('tag').value);
-  const query=routineSearchText(tagMenuQuery),available=routineCatalog;
+  const query=routineSearchText(tagMenuQuery),available=routineCatalog.filter(scopedEquipment);
   const matches=available.filter(r=>normalizeTag(r.tag)===tag||routineSearchText([r.tag,r.area,r.equipment].join(' ')).includes(query));
    routineSelect.replaceChildren(new Option('Selecionar equipamento',''),...matches.map(r=>new Option(r.tag+' — '+r.area+(r.equipment?' · '+r.equipment:''),r.tag)));
-  const registered=routineCatalog.find(r=>normalizeTag(r.tag)===tag);
-  const selectedTag=routineSelectedTag(routineCatalog,tag);
+  const registered=available.find(r=>normalizeTag(r.tag)===tag);
+  const selectedTag=routineSelectedTag(available,tag);
   routineSelect.value=selectedTag;
-  const registration=routineRegistrationState(routineCatalog,tag,catalogState);
+  const registration=routineRegistrationState(available,tag,catalogState);
+   const otherArea=tag&&routineCatalog.some(r=>normalizeTag(r.tag)===tag)&&!registered;
   $('routineOtherEquipment').textContent=registration==='registered'?'Editar identificação':registration==='new'?'Cadastrar esta TAG':registration==='unknown'?'Editar identificação / conferir cadastro':'Cadastrar nova TAG';
   const hint=$('routineNewTagHint');hint.hidden=registration==='registered';
-  hint.textContent=registration==='new'?'TAG ainda não cadastrada. Confira os dados abaixo. O cadastro será criado ao salvar a vistoria.':registration==='unknown'?(catalogState==='error'?'Não foi possível conferir o cadastro. Abra a lista para tentar novamente.':'Conferindo se a TAG já está cadastrada…'):'Uma nova TAG será cadastrada ao salvar a vistoria com TAG e área.';
+  hint.textContent=otherArea?'TAG cadastrada em outra área. Confira a área selecionada.':registration==='new'?'TAG ainda não cadastrada. Confira os dados abaixo. O cadastro será criado ao salvar a vistoria.':registration==='unknown'?(catalogState==='error'?'Não foi possível conferir o cadastro. Abra a lista para tentar novamente.':'Conferindo se a TAG já está cadastrada…'):'Uma nova TAG será cadastrada ao salvar a vistoria com TAG e área.';
   if(!tagMenuOpen)routineTagSearch.value=selectedTag;
   if(tagMenuOpen){
    const list=available.filter(r=>routineSearchText([r.tag,r.area,r.equipment].join(' ')).includes(query));
@@ -691,7 +708,7 @@
     const detail=document.createElement('small');detail.textContent=[r.area,r.equipment].filter(Boolean).join(' · ');button.append(detail);
     button.addEventListener('click',()=>chooseRoutineTag(r.tag));return button;
    }));
-   if(!list.length){const empty=document.createElement('p');empty.textContent=catalogState==='loading'?'Carregando TAGs cadastradas…':catalogState==='error'?'Cadastro indisponível. Tente novamente.':'Nenhuma TAG encontrada. Confira a pesquisa ou informe uma nova TAG.';tagOptions.append(empty);}
+   if(!list.length){const empty=document.createElement('p');empty.textContent=!$('reportArea').value.trim()?'Selecione a área da vistoria primeiro.':catalogState==='loading'?'Carregando TAGs cadastradas…':catalogState==='error'?'Cadastro indisponível. Tente novamente.':'Nenhuma TAG encontrada. Confira a pesquisa ou informe uma nova TAG.';tagOptions.append(empty);}
   }else tagOptions.replaceChildren();
   routineInfo.hidden=!registered;
   routineInfo.textContent=registered?[registered.tag,$('area').value,$('equipment').value,'Cadastro localizado'].filter(Boolean).join(' · '):'';
@@ -786,7 +803,7 @@
   return '[Calibração: '+role+'] TAG '+(String(tag||'').trim()||'a informar')+' — '+role+(clean?' | '+clean:'');
  }
  window.VistoriaCFPhotoCaption={role:cfCaptionRole,note:cfCaptionNote,make:cfCaption};
- cfSecond.innerHTML='<h3>2 · Integrador BL02</h3><p class="muted">Mesmo TAG e mesma OS do BL01. Checklist, medições e fotos independentes.</p><h4>Identificação</h4><p>Identificação do integrador: <strong>BL02</strong></p><p id="cf2Prefill" class="muted" role="status"></p><label>Indicador / integrador<input id="cf2Model"></label><label>Atividade<select id="cf2Activity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><h4>Checklist</h4><p class="muted">✓ Conforme · ✕ Não conforme · N/A Não se aplica · — A avaliar</p><p id="cf2ProgressText" role="status" class="muted">0 de 8 itens avaliados</p><progress id="cf2Progress" max="100" value="0" aria-label="Progresso do checklist da balança 2"></progress><div id="cf2Checklist" class="routine-compact-checklist"></div><h4>Aferição</h4><label>Zero antes<input id="cf2InitialZero" inputmode="decimal"></label><label>Zero após<input id="cf2FinalZero" inputmode="decimal"></label><label>Peso padrão<input id="cf2Reference" inputmode="decimal"></label><label>Peso indicado<input id="cf2Indicated" inputmode="decimal"></label><label>Unidade<select id="cf2Unit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — opcional<input id="cf2Error" inputmode="decimal"></label><label>Limite de aceitação ± %<input id="cf2Limit" inputmode="decimal"></label><p id="cf2Result" class="muted"></p><h3 class="routine-result-title">Resultado · BL02</h3><label>Prioridade<select id="cf2Priority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="cf2Status"><option value="Não executado">Não executado</option><option value="Pendente">Pendente</option><option value="Em acompanhamento">Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option value="Corrigido">Corrigido (registro anterior)</option></select></label><label>Observação (opcional)<textarea id="cf2Observation" rows="3" placeholder="Descreva anormalidades ou informações complementares."></textarea></label><p class="muted routine-result-hint">Não se aplica: não impede a conclusão. Não verificado ou não executado: requer acompanhamento.</p><p id="cf2Outcome" role="status" class="muted"></p><div id="cf2Evidence"><h4>Fotos · BL02</h4><p class="muted">Escolha o tipo de evidência. A legenda é preenchida automaticamente com a TAG e o vínculo; acrescente detalhes se necessário.</p><label>Tipo de evidência<select id="cf2PhotoRole"></select></label><label class="filebtn">Galeria / Google Fotos<input id="cf2File" type="file" accept="image/*" multiple hidden></label><label class="filebtn secondary">Tirar foto agora<input id="cf2Camera" type="file" accept="image/*" capture="environment" hidden></label><div id="cf2Photos" class="thumbs"></div></div>';
+ cfSecond.innerHTML='<h3>2 · Integrador BL02</h3><p class="muted">Mesmo TAG e mesma OS do BL01. Checklist, medições e fotos independentes.</p><h4>Identificação</h4><p>Identificação do integrador: <strong>BL02</strong></p><p id="cf2Prefill" class="muted" role="status"></p><label>Indicador / integrador<input id="cf2Model"></label><label>Atividade<select id="cf2Activity"><option value="verification">Verificação / aferição</option><option value="calibration">Calibração / ajuste</option></select></label><h4>Checklist</h4><p class="muted">✓ Conforme · ✕ Não conforme · N/A Não se aplica · — A avaliar</p><p id="cf2ProgressText" role="status" class="muted">0 de 8 itens avaliados</p><progress id="cf2Progress" max="100" value="0" aria-label="Progresso do checklist da balança 2"></progress><div id="cf2Checklist" class="routine-compact-checklist"></div><h4>Aferição</h4><label>Zero antes<input id="cf2InitialZero" inputmode="decimal"></label><label>Zero após<input id="cf2FinalZero" inputmode="decimal"></label><label>Peso padrão<input id="cf2Reference" inputmode="decimal"></label><label>Peso indicado<input id="cf2Indicated" inputmode="decimal"></label><label>Unidade<select id="cf2Unit"><option>kg</option><option>t</option><option>t/h</option><option>kg/h</option></select></label><label>Erro medido (%) — opcional<input id="cf2Error" inputmode="decimal"></label><label>Limite de aceitação ± %<input id="cf2Limit" inputmode="decimal"></label><p id="cf2Result" class="muted"></p><h3 class="routine-result-title">Resultado · BL02</h3><label>Prioridade<select id="cf2Priority"><option>A definir</option><option>Baixa</option><option>Média</option><option>Alta</option><option>Crítica</option><option>Não se aplica</option></select></label><label>Situação<select id="cf2Status"><option value="">Selecione a situação</option><option value="Não executado">Não executado</option><option value="Pendente">Pendente</option><option value="Em acompanhamento">Em acompanhamento</option><option value="Sem pendência">Executado / sem pendência</option><option value="Corrigido">Corrigido (registro anterior)</option></select></label><label>Observação (opcional)<textarea id="cf2Observation" rows="3" placeholder="Descreva anormalidades ou informações complementares."></textarea></label><p class="muted routine-result-hint">Não se aplica: não impede a conclusão. Não verificado ou não executado: requer acompanhamento.</p><p id="cf2Outcome" role="status" class="muted"></p><div id="cf2Evidence"><h4>Fotos · BL02</h4><p class="muted">Escolha o tipo de evidência. A legenda é preenchida automaticamente com a TAG e o vínculo; acrescente detalhes se necessário.</p><label>Tipo de evidência<select id="cf2PhotoRole"></select></label><label class="filebtn">Galeria / Google Fotos<input id="cf2File" type="file" accept="image/*" multiple hidden></label><label class="filebtn secondary">Tirar foto agora<input id="cf2Camera" type="file" accept="image/*" capture="environment" hidden></label><div id="cf2Photos" class="thumbs"></div></div>';
  routinePanel.append(cfSecond);
  const cfEvidence=document.createElement('section');cfEvidence.id='cfEvidence';cfEvidence.hidden=true;
  cfEvidence.innerHTML='<h3>3 · Evidências fotográficas</h3><p class="muted">Anexe ou vincule várias fotos ao integrador correto. As legendas acompanham as evidências no PDF e no slide.</p><div id="cf1Evidence"><h4>Fotos · BL01</h4></div>';
@@ -865,7 +882,7 @@
  function cfSecondOutcome(){
   const values=routineProfiles[cfProfile].map((label,i)=>({label,value:cfSecond.querySelector('input[name="cf2-check-'+i+'"]:checked')?.value||'Não verificado'}));
   const result=routineResult(values,$('cf2Observation').value,'available',$('cf2Priority').value,$('cf2Status').value,cfSecondAssessment());
-  $('cf2Outcome').textContent='Situação registrada: '+(result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
+  $('cf2Outcome').textContent=!$('cf2Status').value?'Selecione a situação da balança BL02.':'Situação registrada: '+(result.notExecuted?'Não executado':result.status==='Sem pendência'?'Executado / sem pendência':result.status)+(result.open?' · Requer tratamento ou complementação.':'');
   const warnings=window.VistoriaDescritivo?.reviewRecord?.({tag:$('tag').value,equipment:'Balança CF estática',inspectionType:'Rotina',condition:result.condition,status:result.status,priority:result.priority},{editing:editing!==null,workOrder:$('workOrder').value,checks:values,statusChoice:$('cf2Status').value,observation:$('cf2Observation').value})||[];
   const notes=warnings.filter(x=>x.field.startsWith('routine')).map(x=>x.message);
   if(notes.length)$('cf2Outcome').textContent+=' '+notes.join(' ');
@@ -883,7 +900,8 @@
   const tag=$('tag').value.trim(),os=cfHeaderOs(),firstOs=os;
   if(!tag)throw Error('Informe o TAG geral do CF.');
   if(!os)throw Error('Informe o número da OS no cabeçalho da vistoria.');
-  if(editing===null&&$('cf2Status').value==='Não executado'&&!$('cf2Observation').value.trim())throw Error('BL02: informe o motivo da não execução ou selecione Pendente se a inspeção foi parcial.');
+  if(!$('cf2Status').value)throw Error('Selecione a situação da balança BL02.');
+  if($('cf2Status').value==='Não executado'&&!$('cf2Observation').value.trim())throw Error('Informe a justificativa da balança BL02 não executada.');
   const a=cfSecondAssessment();if(!a.valid||['cf2InitialZero','cf2FinalZero'].some(id=>$(id).value.trim()&&!Number.isFinite(decimal($(id).value))))throw Error('Confira os dados de aferição da balança 2.');
   const calibration={name:'BL02',model:$('cf2Model').value.trim(),activity:$('cf2Activity').value,initialZero:$('cf2InitialZero').value.trim(),finalZero:$('cf2FinalZero').value.trim(),zeroBefore:'',zeroAfter:'',spanBefore:'',spanAfter:''};
   const meta={type:'Rotina',profile:cfProfile,access:'available',priorityChoice:$('cf2Priority').value,statusChoice:$('cf2Status').value,observation:$('cf2Observation').value,reference:$('cf2Reference').value,indicated:$('cf2Indicated').value,unit:$('cf2Unit').value,errorPercent:$('cf2Error').value,limit:$('cf2Limit').value,calibration};
@@ -945,7 +963,7 @@
    routineObservation.value=restore?(oldProblem.split('\n'+observationPrefix).slice(1).join('\n'+observationPrefix).split('\nErro medido: ')[0]):oldProblem;
    if(!restore)$('checklistData').value='';
    const saved=checklistValues(),savedProfile=saved[0]?.profile;legacyRoutineLabels=restore&&saved.length?saved.map(x=>x.label).filter(Boolean):null;
-   setRoutineProfile(routineProfiles[savedProfile]?savedProfile:inferRoutineProfile($('equipment').value));resetRoutineExtras();if(restore){const m=saved[0]||{};access.value=m.access||'available';priorityChoice.value=m.priorityChoice||$('priority').value||'A definir';statusChoice.value=m.statusChoice&&m.statusChoice!=='auto'?m.statusChoice:($('status').value||'Não executado');reference.value=m.reference||'';indicated.value=m.indicated||'';unit.value=m.unit||'kg';limit.value=m.limit||'';scaleError.value=m.errorPercent||'';fillScaleDetails(m.calibration||{});if(typeof m.observation==='string')routineObservation.value=m.observation;}
+   setRoutineProfile(routineProfiles[savedProfile]?savedProfile:inferRoutineProfile($('equipment').value));resetRoutineExtras();if(restore){const m=saved[0]||{};access.value=m.access||'available';priorityChoice.value=m.priorityChoice||$('priority').value||'A definir';statusChoice.value=Object.hasOwn(m,'statusChoice')&&m.statusChoice!=='auto'?m.statusChoice:(saved.length?$('status').value:'');reference.value=m.reference||'';indicated.value=m.indicated||'';unit.value=m.unit||'kg';limit.value=m.limit||'';scaleError.value=m.errorPercent||'';fillScaleDetails(m.calibration||{});if(typeof m.observation==='string')routineObservation.value=m.observation;}
    if(!restore&&editing===null&&$('tag').value.trim())weeklyCatalogTag=normalizeTag($('tag').value);
    drawRoutine();refreshEquipmentChoice();void loadRoutineCatalog();
    if(!restore&&$('tag').value){fillScaleFromTag();updateRoutineFields();}else if(restore){$('routineOutcome').textContent='Situação registrada: '+(statusChoice.value==='Não executado'?'Não executado':$('status').value);$('routineFollowup').hidden=!saved.some(x=>x.value==='Não conforme')&&!scaleState().outside;}
@@ -965,7 +983,7 @@
  $('routineMode').onclick=event=>{if(event.isTrusted)switchInspectionMode(true);};
  $('correctiveMode').onclick=event=>{if(event.isTrusted)switchInspectionMode(false);};
  routineSelect.onchange=()=>{
-  const row=routineCatalog.find(r=>r.tag===routineSelect.value);if(!row)return;
+  const row=routineCatalog.find(r=>r.tag===routineSelect.value&&scopedEquipment(r));if(!row)return;
   if($('tag').value&&normalizeTag($('tag').value)!==normalizeTag(row.tag)&&!confirm('Substituir a identificação do equipamento? As marcações e observações serão reiniciadas. Revise as fotos antes de salvar.')){refreshEquipmentChoice();return;}
   const changed=normalizeTag($('tag').value)!==normalizeTag(row.tag);if(changed){$('checklistData').value='';routineObservation.value='';resetRoutineExtras();legacyRoutineLabels=null;setRoutineProfile(inferRoutineProfile(row.equipment));}
   weeklyCatalogTag='';$('tag').value=row.tag;$('area').value=row.area||(!changed?$('area').value:'')||$('reportArea').value.trim();$('equipment').value=row.equipment||(!changed?$('equipment').value:'')||'';inheritedArea=row.area?'':$('area').value;routineManual=!$('area').value.trim();fillScaleFromTag();drawRoutine();updateRoutineFields();refreshEquipmentChoice();showRoutineUI();save();
@@ -1223,7 +1241,8 @@
    const next=reportAreaPicker.value;
    reportAreaManual=next==='__vistoria_manual_area__';
    if(reportAreaManual){refreshReportAreaPicker();reportAreaInput.focus();return;}
-   reportAreaInput.value=next;
+   if(next!==reportAreaInput.value&&editing===null){$('area').value=next;inheritedArea=next;}
+    reportAreaInput.value=next;
    reportAreaInput.dispatchEvent(new Event('input',{bubbles:true}));
    reportAreaInput.dispatchEvent(new Event('change',{bubbles:true}));
   });
@@ -1372,6 +1391,21 @@
  back.addEventListener('click',()=>setStep(current-1,true));
  next.addEventListener('click',()=>{if(validate(current))setStep(current+1,true)});
  more.addEventListener('click',()=>{expanded[current]=!expanded[current];render()});
+ // Valida novas escolhas antes de salvar; mantém a edição histórica sem reclassificar TAGs antigas.
+ form.addEventListener('submit',function validateInspectionChoices(event){
+  const stop=(message,field)=>{event.preventDefault();event.stopImmediatePropagation();notify(message);field?.scrollIntoView({block:'center'});field?.focus();};
+  if(routine){
+   if(!statusChoice.value){stop('Selecione a situação da rotina (executada, pendente ou não executada).',statusChoice);return;}
+   if(statusChoice.value==='Não executado'&&!routineObservation.value.trim()){stop('Informe a justificativa da rotina não executada.',routineObservation);return;}
+  }else if($('status').value==='Sem pendência'&&['Necessita correção','Requer avaliação'].includes($('condition').value)){
+   stop('A condição informada exige acompanhamento ou correção. Confira a situação.',$('status'));return;
+  }
+  if(editing!==null&&normalizeTag(records[editing]?.tag)===normalizeTag($('tag').value))return;
+  const known=[...routineCatalog,...correctiveCatalog].filter(row=>normalizeTag(row.tag)===normalizeTag($('tag').value));
+  if(known.length&&$('reportArea').value.trim()&&!known.some(scopedEquipment)){
+   stop('Esta TAG está cadastrada em outra área. Confira a área ou escolha uma TAG vinculada.',$('reportArea'));return;
+  }
+ },true);
  form.addEventListener('submit',event=>{
   if(routine&&profileSelect.value===cfProfile&&!cfPairSaving&&!cfSecond.hidden){event.preventDefault();event.stopImmediatePropagation();$('cfPairSave').scrollIntoView({block:'center'});notify('Preencha a segunda balança e use Salvar as duas balanças CF.');return;}
   if(routine){
@@ -1443,16 +1477,17 @@
   const field=$('area'),general=$('reportArea').value.trim(),old=field.value;
   const next=inheritedPointArea(old,inheritedArea,general,editing!==null);
   if(editing===null&&(!old.trim()||old===inheritedArea)){field.value=next;inheritedArea=next;}
-  refreshCompactPointArea();if(routine)refreshEquipmentChoice();
+  refreshCompactPointArea();if(routine)refreshEquipmentChoice();correctiveTagUI?.refresh?.();
  }
  window.VistoriaAreaDefault={
   isInherited:()=>editing===null&&!!inheritedArea&&$('area').value===inheritedArea,
+   matchesEquipment:scopedEquipment,
   markSpecific:()=>{inheritedArea='';if(routine)refreshEquipmentChoice();}
  };
  $('reportArea').addEventListener('change',()=>{applyReportArea();save();});
  $('area').addEventListener('input',()=>{inheritedArea='';});
  const oldBlankReport=blankReport;
- blankReport=function(){const result=oldBlankReport.apply(this,arguments);$('author').value=window.VistoriaGoogleDrive?.currentTechnician?.()||'';$('sector').value=preferredSector();$('company').value='CMOC Brasil — Unidade Nióbio Planta';$('watermark').value='';reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';if(routine)refreshEquipmentChoice();return result;};
+ blankReport=function(){const result=oldBlankReport.apply(this,arguments);$('author').value=window.VistoriaGoogleDrive?.currentTechnician?.()||'';$('sector').value=preferredSector();$('company').value='CMOC Brasil — Unidade Nióbio Planta';$('watermark').value='';$('reportArea').value=inspectionAreaDefault(window.VistoriaGoogleDrive?.currentInspectionAreas?.(),areaCanonical);reportAreaManual=false;pointOsManual=false;setReportExpanded(false);inheritedArea='';$('area').value='';applyReportArea();refreshReportSummary();if(routine)refreshEquipmentChoice();return result;};
  const oldReset=reset;
  reset=function(){const keep=routine;const result=oldReset.apply(this,arguments);quickExtrasOpen=false;if(!cfPairSaving){cfPhotos=[];cfPrefillKey='';cfAutoValues.clear();cfPaintPhotos();cfSecondProgress();}pointOsManual=false;weeklyCatalogTag='';setTagMenu(false);routine=false;routineObservation.value='';routineManual=false;legacyRoutineLabels=null;profileSelect.value='Geral';resetRoutineExtras();expanded.fill(false);if(keep){routine=true;typeField.value='Rotina';drawRoutine();refreshEquipmentChoice();}form.querySelectorAll('[aria-invalid="true"]').forEach(el=>el.removeAttribute('aria-invalid'));inheritedArea='';applyReportArea();setStep(0);return result};
  const oldFill=fill;
