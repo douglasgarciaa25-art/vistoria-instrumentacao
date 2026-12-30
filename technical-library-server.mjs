@@ -34,10 +34,20 @@ export default async function handler(req,res){
    const entries=[...byId.values()];
    const shared=entries.filter(f=>f.source==='shared');
    const files=entries.filter(f=>f.source==='shared'||!shared.some(s=>s.id===f.id||sameBytes(s,f)));
-   return res.status(200).json({...library,files,canAuthorize,confirmedCount:files.filter(f=>f.source==='shared').length,pendingCount:files.filter(f=>f.source!=='shared').length});
+   let brandAliases=[],canRenameBrand=false;try{brandAliases=await teamDb('vistoria_library_brand_alias?select=brand_key,display_name&order=brand_key&limit=2000');canRenameBrand=member.role==='admin';}catch(e){console.warn('library-brand-alias-unavailable');}
+   return res.status(200).json({...library,files,canAuthorize,brandAliases,canRenameBrand,confirmedCount:files.filter(f=>f.source==='shared').length,pendingCount:files.filter(f=>f.source!=='shared').length});
   }
   if(req.method==='POST'){
    const body=req.body||{};
+   if(body.action==='rename-brand'){
+    if(member.role!=='admin')return res.status(403).json({error:'Somente administradores podem editar nomes de fabricantes.'});
+    const valid=v=>typeof v==='string'&&v.trim().length>0&&v.trim().length<=60&&!/[\u0000-\u001f\u007f]/.test(v);
+    if(!valid(body.brandKey)||!valid(body.displayName)||['todos','documentos'].includes(body.displayName.trim().toLowerCase()))return res.status(400).json({error:'Informe um nome válido de até 60 caracteres.'});
+    const brand_key=body.brandKey,display_name=body.displayName.trim();
+    const rows=await teamDb('vistoria_library_brand_alias?on_conflict=brand_key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify({brand_key,display_name,updated_at:new Date().toISOString()})});
+    if(rows?.[0]?.brand_key!==brand_key||rows[0].display_name!==display_name)throw Error('Renomeação não confirmada');
+    return res.status(200).json({brand_key,display_name});
+   }
    if(body.action==='begin'){
     const {name,mimeType,size,category,manufacturer,hash}=body;
     const ext={'application/pdf':'.pdf','text/plain':'.txt','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'.xlsx'}[mimeType];
