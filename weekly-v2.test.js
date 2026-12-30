@@ -87,10 +87,21 @@ test('indicadores de equipe seguem o painel e não confundem ausência de HH pes
  assert.equal(C.directTeamDone(items[8],true),true);
  assert.equal(items.filter(x=>x.technicians[0].minutes>0).length,5);
  assert.equal(items.reduce((n,x)=>n+x.technicians[0].minutes,0),2400);
- metrics[2].value='29';assert.equal(C.directTeamSummary(g).mismatch,true);assert.equal(C.directTeamSummary(g).remaining,14);
+ metrics[2].value='29';assert.equal(C.directTeamSummary(g).mismatch,true);assert.equal(C.directTeamSummary(g).remaining,13);assert.equal(C.directTeamSummary(g).source,'rows');
  assert.deepEqual(C.directTeamSummary({planned:false,items:[{total_minutes:60},{total_minutes:0}]}),{count:2,done:1,minutes:60,remaining:1,mismatch:false,source:'rows'});
  assert.equal(C.directTeamDone({executed:'NÃO',total_minutes:60},true),false);
- assert.equal(C.directTeamDone({executed:' sim ',total_minutes:0},true),true);
+ assert.equal(C.directTeamDone({executed:' sim ',total_minutes:0},true),false);
+ assert.equal(C.directTeamDone({executed:'SIM',total_minutes:0,team_total_minutes:60},true),true);
+ assert.equal(C.directTeamDone({executed:'SIM',total_minutes:60,team_total_minutes:0},true),false);
+ for(const invalid of [null,undefined,-1,NaN,Infinity,'invalid'])assert.equal(C.directTeamDone({executed:'SIM',total_minutes:invalid},true),false);
+});
+
+test('regressão OS 40558172: SIM residual com zero HH nunca conclui nem infla painel',()=>{
+ const items=[{os:'40558172',executed:'SIM',planned_minutes:480,total_minutes:0,team_total_minutes:0},{os:'ok',executed:'SIM',total_minutes:480}];
+ const metrics=Array.from({length:10},()=>({value:''}));metrics[1].value='2';metrics[2].value='2';metrics[3].value='8:00';
+ assert.equal(C.directTeamDone(items[0],true),false);
+ assert.deepEqual(C.directTeamSummary({planned:true,items,manager:{metrics}}),{count:2,done:1,minutes:480,remaining:1,mismatch:true,source:'rows'});
+ const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/Aguardando apontamento de horas/);assert.match(ui,/v.state==='match'\|\|!v.actual/);
 });
 
 test('layout compacto: preenchimento principal sem gestão ou históricos, foco exclusivo ao lançar',async()=>{
@@ -452,7 +463,7 @@ test('layout compacto de execução mantém os rádios nativos e justificativa o
 
 test('divergência de HH abaixo e acima usa o mesmo destaque vermelho e mensagem explícita',()=>{const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');assert.match(ui,/Incompatível com o programado — Acima do planejado/);assert.match(ui,/Incompatível com o programado — Abaixo do planejado/);assert.match(ui,/\.wd-variance\[data-variance=short\],#view-weekly \.wd-variance\[data-variance=excess\]\{background:#fde4e4;color:#a12626/);assert.match(ui,/✓ Conforme planejado/);});
 
-test('justificativa de diferença autentica técnico e mantém operação separada da não execução',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');let data;const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit:'BV',week:currentProgrammingWeek(),signature:'sig'}]:[],justifyDifference:async b=>{data=b;return {state:'synced'}}});const b={action:'direct-justify-difference',week:currentProgrammingWeek(),unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Motivo',expected_planned:120,expected_actual:60};assert.equal((await invoke(handler,'POST',{...b,expected_actual:120})).status,400);assert.equal((await invoke(handler,'POST',b)).status,200);assert.equal(data.actor,tech.google_subject);assert.equal(data.expectedActual,60);assert.equal(data.executed,undefined);const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Justificar diferença/);assert.match(ui,/Diferença justificada/);assert.match(ui,/action:'direct-justify-difference'/);});
+test('justificativa de diferença autentica técnico e mantém operação separada da não execução',async()=>{const {currentProgrammingWeek}=await import('./api/weekly-v2.mjs');let data;const handler=makeHandler({auth:async()=>tech,db:async p=>p.includes('vistoria_weekly_direct_binding?')?[{unit:'BV',week:currentProgrammingWeek(),signature:'sig'}]:[],justifyDifference:async b=>{data=b;return {state:'synced'}}});const b={action:'direct-justify-difference',week:currentProgrammingWeek(),unit:'BV',row_key:'row',signature:'sig',technician:'Roger',reason:'Motivo',expected_planned:120,expected_actual:60};assert.equal((await invoke(handler,'POST',{...b,expected_actual:120})).status,400);assert.equal((await invoke(handler,'POST',{...b,expected_actual:0})).status,400);assert.equal((await invoke(handler,'POST',b)).status,200);assert.equal(data.actor,tech.google_subject);assert.equal(data.expectedActual,60);assert.equal(data.executed,undefined);const ui=readFileSync('weekly-v2-ui.js','utf8');assert.match(ui,/Justificar diferença/);assert.match(ui,/Diferença justificada/);assert.match(ui,/action:'direct-justify-difference'/);});
 
 test('reprogramação valida novo dia e informa OS e horário que causam conflito',()=>{
  const week='2026-11-30',old=C.directDay(week,'QUARTA'),day=C.directDay(week,'QUINTA'),base=d=>Date.parse(d+'T00:00:00Z')/60000;
