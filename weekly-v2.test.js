@@ -371,8 +371,8 @@ test('painel gerencial de BV e DW é o mesmo para técnico aprovado e administra
  const src=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
  const fn=src.slice(src.indexOf(' function renderNativeManager('),src.indexOf(' let wdTeamPendingId='));
  const el=()=>({hidden:false,innerHTML:'',querySelector:()=>({append(){}})}),els={wdNativeManager:el(),wdSummary:el(),wdChart:el()};
- const ctx={week:()=>w,wdAreaLabel:u=>u,$:id=>els[id],member:{admin:false},direct:{groups},C,esc:v=>String(v??''),wdValid:()=>true,wdHH:v=>String(v),document:{createElement:()=>({setAttribute(){}})}};
- vm.runInNewContext(fn,ctx);assert.equal(ctx.renderNativeManager('DW'),true);assert.equal(els.wdNativeManager.hidden,false);assert.equal(els.wdSummary.hidden,true);assert.equal(els.wdChart.hidden,true);assert.match(els.wdNativeManager.innerHTML,/Alenir/);assert.match(els.wdNativeManager.innerHTML,/Urias/);assert.match(els.wdNativeManager.innerHTML,/#57bb8a/);assert.match(els.wdNativeManager.innerHTML,/OS 00123/);assert.match(els.wdNativeManager.innerHTML,/Equipamento indisponível/);const techHtml=els.wdNativeManager.innerHTML;ctx.member.admin=true;ctx.renderNativeManager('DW');assert.equal(els.wdNativeManager.innerHTML,techHtml);
+ let pcmRenders=0;const ctx={week:()=>w,wdAreaLabel:u=>u,$:id=>els[id],member:{admin:false},direct:{groups},C,esc:v=>String(v??''),wdValid:()=>true,wdHH:v=>String(v),renderPcmSummary:()=>{pcmRenders++;},document:{createElement:()=>({setAttribute(){}})}};
+ vm.runInNewContext(fn,ctx);assert.equal(ctx.renderNativeManager('DW'),true);assert.equal(els.wdNativeManager.hidden,false);assert.equal(els.wdSummary.hidden,true);assert.equal(els.wdChart.hidden,true);assert.match(els.wdNativeManager.innerHTML,/Alenir/);assert.match(els.wdNativeManager.innerHTML,/Urias/);assert.match(els.wdNativeManager.innerHTML,/#57bb8a/);assert.match(els.wdNativeManager.innerHTML,/OS 00123/);assert.match(els.wdNativeManager.innerHTML,/Equipamento indisponível/);const techHtml=els.wdNativeManager.innerHTML;ctx.member.admin=true;ctx.renderNativeManager('DW');assert.equal(els.wdNativeManager.innerHTML,techHtml);assert.equal(pcmRenders,2,'O resumo PCM é atualizado para técnico e administrador');
  assert.match(src,/el.hidden=!member\?\.admin\|\|!g\|\|wdReadOnly\(\)/);
 });
 
@@ -922,4 +922,26 @@ test('salvamento rápido confirma somente após gravar na fila e não aguarda a 
  const b={action:'direct-log',queue_only:true,week,id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',unit:'BV',planned:true,signature,row_key:C.directRowKey(group.items[0]),start:'08:00',end:'16:00',executed:true,technician:'Edriel'};
  const first=await invoke(handler,'POST',b);assert.equal(first.status,200);assert.equal(first.body.state,'pending');assert.equal(first.body.job.id,b.id);assert.equal(first.body.job.end_min-first.body.job.start_min,480);assert.equal(writes,1);assert.equal(syncs,0);
  const repeat=await invoke(handler,'POST',b);assert.equal(repeat.body.state,'pending');assert.equal(writes,1);assert.equal(syncs,0);
+});
+
+test('apontamento seleciona a área ativa do técnico antes de seguir a semana, sem substituir escolha manual ou retorno',()=>{
+ const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ const start=ui.indexOf(' function wdPreferredArea('),end=ui.indexOf(' function sourcePeriod(',start);
+ assert.ok(start>=0&&end>start);
+ const fields=Object.fromEntries(['wdSearch','wdDay','wdArea','wdFilter'].map(id=>[id,{value:'antigo'}]));
+ fields.wdUnit={value:'BV',options:[{value:'BV'},{value:'DW'}],add(o){this.options.push(o);}};
+ const ctx={wdInitialAreaPending:true,mode:'live',weeklyReturnContext:null,direct:null,$:id=>fields[id],wdAreaLabel:u=>u,Option:class{constructor(label,value){this.label=label;this.value=value;}}};
+ vm.createContext(ctx);vm.runInContext(ui.slice(start,end),ctx);
+ const group=(unit,own_tech='Douglas',planned=true,read_only=false)=>({unit,planned,own_tech,read_only,techs:own_tech?[own_tech]:[]});
+ ctx.direct={groups:[group('BV',null),group('DW')]};ctx.wdSelectInitialArea();
+ assert.equal(fields.wdUnit.value,'DW');assert.equal(fields.wdSearch.value,'');
+ fields.wdUnit.value='BV';ctx.wdSelectInitialArea();assert.equal(fields.wdUnit.value,'BV');
+ ctx.wdInitialAreaPending=true;ctx.weeklyReturnContext={unit:'BV'};ctx.wdSelectInitialArea();assert.equal(fields.wdUnit.value,'BV');
+ ctx.weeklyReturnContext=null;ctx.direct={groups:[group('BV',null),group('BVFR/BVO')]};ctx.wdSelectInitialArea();
+ assert.equal(fields.wdUnit.value,'BVFR/BVO');assert.ok(fields.wdUnit.options.some(o=>o.value==='BVFR/BVO'));
+ assert.equal(ctx.wdPreferredArea([group('BV'),group('DW')],'DW'),'DW');
+ assert.equal(ctx.wdPreferredArea([group('BV','[INATIVO] Douglas'),group('DW','Douglas',true,true)],'BV'),'');
+ assert.equal(ctx.wdPreferredArea([group('BV',null)],'BV'),'');
+ assert.match(ui,/direct=data\.direct\|\|null;wdSelectInitialArea\(\);if\(mode==='live'&&!cacheUsed&&followSource\(direct\)\)/);
+ assert.match(ui,/wdInitialAreaPending=!c&&!wdRefreshContext/);
 });
