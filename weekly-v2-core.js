@@ -137,7 +137,7 @@
   if(matches.length!==1)return '';
   return clean(matches[0].slice(matches[0].indexOf(' | Motivo: ')+' | Motivo: '.length));
  }
- function directTeamDone(item,planned){return planned?norm(item?.executed)==='sim':Number(item?.total_minutes||0)>0;}
+ function directTeamDone(item,planned){const hh=Number(item?.team_total_minutes??item?.total_minutes);return Number.isFinite(hh)&&hh>0&&(!planned||norm(item?.executed)==='sim');}
  function directTeamSummary(group){
   const rows=group?.items||[],planned=group?.planned===true,done=rows.filter(x=>directTeamDone(x,planned)).length;
   const count=rows.length,minutes=rows.reduce((n,x)=>n+Number(x.team_total_minutes??x.total_minutes??0),0);
@@ -147,8 +147,8 @@
   const native=planned&&Array.isArray(metrics)&&metrics.length===10?{count:parseCount(metrics[1]?.value),done:parseCount(metrics[2]?.value),minutes:parseHH(metrics[3]?.value)}:null;
   const complete=native&&Object.values(native).every(x=>x!==null)&&native.done<=native.count;
   const mismatch=Boolean(complete&&(native.count!==count||native.done!==done||Math.abs(native.minutes-minutes)>0.01));
-  const values=complete?native:{count,done,minutes};
-  return {...values,remaining:values.count-values.done,mismatch,source:complete?'manager':'rows'};
+  const values=complete&&!mismatch?native:{count,done,minutes};
+  return {...values,remaining:values.count-values.done,mismatch,source:complete&&!mismatch?'manager':'rows'};
  }
  function activeManager(manager,activeNames){if(!manager)return manager;const active=Array.isArray(activeNames)?new Set(activeNames.filter(n=>clean(n)&&!/^\[INATIVO\]/i.test(clean(n))).map(norm)):null;const matrix=part=>{if(!part||!Array.isArray(part.names)||!Array.isArray(part.rows))return part;const keep=part.names.map((name,i)=>({name,i})).filter(({name})=>clean(name)&&!/^\[INATIVO\]/i.test(clean(name))&&(!active||active.has(norm(name))));return {...part,names:keep.map(x=>x.name),rows:part.rows.map(row=>({...row,cells:keep.map(({i})=>row.cells?.[i]||{value:'',color:''})}))};};return {...manager,daily:matrix(manager.daily),weekend:matrix(manager.weekend)};}
  function managerUnplanned(group){if(!group||group.planned!==false||!Array.isArray(group.items))return null;const minutes=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);return group.items.map(x=>({os:clean(x.os),description:clean(x.description),tag:clean(x.tag),day:clean(x.day),row:x.row??null,total_minutes:minutes(x.team_total_minutes??x.total_minutes),technicians:(x.technicians||[]).filter(t=>clean(t.name)&&(t.start||t.end||Number(t.minutes)>0)).map(t=>({name:clean(t.name).replace(/^\[INATIVO\]\s*/i,''),start:clean(t.start),end:clean(t.end),minutes:minutes(t.minutes)}))})).filter(x=>x.os&&x.description);}

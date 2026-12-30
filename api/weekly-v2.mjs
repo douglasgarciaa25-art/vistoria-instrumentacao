@@ -104,7 +104,7 @@ export function makeHandler({auth=approvedMember,db=teamDb,rosterSync=runRosterI
    }
    if(req.method==='POST'&&req.body?.action==='direct-justify-difference'){
     const b=req.body;
-    if(!validAreaUnit(b.unit)||typeof b.signature!=='string'||typeof b.row_key!=='string'||typeof b.technician!=='string'||typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000||!Number.isSafeInteger(b.expected_planned)||!Number.isSafeInteger(b.expected_actual)||b.expected_planned<0||b.expected_actual<0||b.expected_planned===b.expected_actual)return reply(400,{error:'Informe uma justificativa válida para a diferença de HH.'});
+    if(!validAreaUnit(b.unit)||typeof b.signature!=='string'||typeof b.row_key!=='string'||typeof b.technician!=='string'||typeof b.reason!=='string'||!b.reason.trim()||b.reason.trim().length>1000||!Number.isSafeInteger(b.expected_planned)||!Number.isSafeInteger(b.expected_actual)||b.expected_planned<0||b.expected_actual<=0||b.expected_planned===b.expected_actual)return reply(400,{error:'Informe uma justificativa válida para a diferença de HH.'});
     try{await requireConfirmed(b.unit);return reply(200,{ok:true,...await justifyDifference({unit:b.unit,rowKey:b.row_key,week,signature:b.signature,actor:member.google_subject,technician:b.technician,registeredBy:tech,reason:b.reason,expectedPlanned:b.expected_planned,expectedActual:b.expected_actual},{db})});}catch(e){return reply(409,{error:e.message});}
    }
    if(req.method==='POST'&&req.body?.action==='direct-not-executed'){
