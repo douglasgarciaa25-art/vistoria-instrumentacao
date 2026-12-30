@@ -519,7 +519,7 @@ function scheduleDraftCleanup(){
  clearTimeout(draftCleanupTimer);
  draftCleanupTimer=setTimeout(()=>void expireLocalDrafts(),1000);
 }
-window.VistoriaScheduleDraftCleanup=scheduleDraftCleanup;
+if(typeof window!=='undefined')window.VistoriaScheduleDraftCleanup=scheduleDraftCleanup;
 async function expireLocalDrafts({startup=false}={}){
  if(draftCleanupRunning||!db||(!startup&&(!historyReady||historyBusy||busy||saveTimer))||!window.VistoriaTeamTrash||!window.VistoriaBackground?.list||vistoriaDraftSyncBusy())return 0;
  draftCleanupRunning=true;
