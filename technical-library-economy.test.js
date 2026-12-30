@@ -57,6 +57,8 @@ test('successful catalog refresh after upload tolerates missing optional text no
  window.VistoriaLibrary.setHost(root);
  await window.VistoriaLibrary.refresh(true);
  assert.equal(window.VistoriaLibrary.state().count,42);
+ const findEdit=node=>node.className==='lib-brand-edit'?node:(node.children||[]).map(findEdit).find(Boolean);
+ const edit=findEdit(nodes.get('#libList'));assert.ok(edit,'Botão de edição visível para integrante conectado mesmo sem flag administrativa');assert.equal(edit.disabled,false);
  catalog=[...docs,{id:'new-manual',source:'shared',name:'Novo manual.pdf',size:100}];
  await window.VistoriaLibrary.refresh(true);
  assert.equal(window.VistoriaLibrary.state().count,43);
@@ -122,13 +124,26 @@ test('manufacturer display names keep original group identity and validate input
  assert.equal(lib.validBrandLabel('a'.repeat(61)),false);
  assert.equal(lib.validBrandLabel('Magcon'),true);
 });
-test('rename requires an admin-confirmed online operation and duplicate names are blocked',async()=>{
+test('rename requires a session with online team access and duplicate names are blocked',async()=>{
  let calls=0,prompt='NOVUS',message='',subject='admin';
  const window={prompt:()=>prompt,VistoriaGoogleDrive:{weeklyOfflineSubject:()=>subject},VistoriaLibraryRequest:async(method,payload)=>{calls++;assert.equal(method,'POST');assert.equal(payload.brandKey,'Magcom');assert.equal(payload.displayName,'Magcon Instrumentos');return {json:async()=>({brand_key:'Magcom',display_name:'Magcon Instrumentos'})};}};
  const patched=source.replace('window.VistoriaLibrary={mount,refresh,checkSync};','window.VistoriaLibrary={renameBrand,brandLabel,setup(admin){canRenameBrand=admin;account=subjectNow();files=[{manufacturer:"Magcom"},{manufacturer:"NOVUS"}];},msg:()=>brandLabel("Magcom")};');
  // Inject status, paint, refresh in the test scope without contacting the production API.
  vm.runInNewContext(patched.replace('window.VistoriaLibrary={renameBrand','status=m=>capture(m);paint=()=>{};refresh=async()=>{};window.VistoriaLibrary={renameBrand'),{window,navigator:{onLine:true},Date,Map,capture:m=>{message=m;}});
- const lib=window.VistoriaLibrary;lib.setup(false);await lib.renameBrand('Magcom');assert.equal(calls,0);
- lib.setup(true);await lib.renameBrand('Magcom');assert.equal(calls,0);assert.match(message,/Já existe/);
+ const lib=window.VistoriaLibrary;lib.setup(false);subject='';await lib.renameBrand('Magcom');assert.equal(calls,0);
+ subject='technician';lib.setup(false);await lib.renameBrand('Magcom');assert.equal(calls,0);assert.match(message,/Já existe/);
  prompt='Magcon Instrumentos';await lib.renameBrand('Magcom');assert.equal(calls,1);assert.equal(lib.msg(),'Magcon Instrumentos');assert.match(message,/Nome atualizado/);
+});
+test('shared rename accepts approved technicians and administrators, rejects outsiders and invalid labels',async()=>{
+ const server=readFileSync(new URL('./technical-library-server.mjs',import.meta.url),'utf8');
+ let member=null,writes=0;
+ const context={approvedMember:async()=>member,teamDb:async(path,options)=>{assert.match(path,/vistoria_library_brand_alias\?on_conflict=brand_key/);writes++;return [JSON.parse(options.body)];},Date,console};
+ const stub=server.replace(/^import .*;$/gm,'').replace('export default async function handler','async function handler');
+ vm.runInNewContext(stub,context);
+ const invoke=async body=>{const result={status:null,body:null};const res={setHeader(){},status(n){result.status=n;return this;},json(v){result.body=v;return this;}};await context.handler({method:'POST',body},res);return result;};
+ const rename={action:'rename-brand',brandKey:'Magcom',displayName:'Magcon'};
+ assert.equal((await invoke(rename)).status,403);assert.equal(writes,0);
+ member={role:'technician',status:'approved'};assert.equal((await invoke(rename)).status,200);assert.equal(writes,1);
+ member={role:'admin',status:'approved'};assert.equal((await invoke(rename)).body.display_name,'Magcon');assert.equal(writes,2);
+ assert.equal((await invoke({...rename,displayName:'Todos'})).status,400);assert.equal(writes,2);
 });
