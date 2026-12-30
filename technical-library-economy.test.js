@@ -104,3 +104,31 @@ test('cached catalog does not block online PDF preview or download; offline and 
  navigator.onLine=false;assert.equal(lib.canOpenFile(manual),true);await download.onclick();assert.equal(downloads,1);assert.equal(requests,1);
  subject='user-b';assert.equal(lib.canOpenFile(manual),false);await lib.openFile(manual,preview,true);assert.equal(previews,1);
 });
+
+
+test('manufacturer display names keep original group identity and validate input',()=>{
+ const window={VistoriaGoogleDrive:{weeklyOfflineSubject:()=> 'admin'}};
+ vm.runInNewContext(source.replace('window.VistoriaLibrary={mount,refresh,checkSync};','window.VistoriaLibrary={brandLabel,brand,validBrandLabel,apply(rows){brandAliases=readBrandAliases(rows);}};'),{window,navigator:{onLine:true},Date,Map});
+ const lib=window.VistoriaLibrary;
+ assert.equal(lib.brandLabel('Magcom'),'Magcon');
+ const manual={name:'Manual.pdf',manufacturer:'Magcom',id:'original'};
+ assert.equal(lib.brand(manual),'Magcom');
+ lib.apply([{brand_key:'Magcom',display_name:'Magcon Instrumentos'}]);
+ assert.equal(lib.brandLabel('Magcom'),'Magcon Instrumentos');
+ assert.equal(lib.brand(manual),'Magcom');
+ assert.equal(manual.id,'original');
+ assert.equal(lib.validBrandLabel(''),false);
+ assert.equal(lib.validBrandLabel('Todos'),false);
+ assert.equal(lib.validBrandLabel('a'.repeat(61)),false);
+ assert.equal(lib.validBrandLabel('Magcon'),true);
+});
+test('rename requires an admin-confirmed online operation and duplicate names are blocked',async()=>{
+ let calls=0,prompt='NOVUS',message='',subject='admin';
+ const window={prompt:()=>prompt,VistoriaGoogleDrive:{weeklyOfflineSubject:()=>subject},VistoriaLibraryRequest:async(method,payload)=>{calls++;assert.equal(method,'POST');assert.equal(payload.brandKey,'Magcom');assert.equal(payload.displayName,'Magcon Instrumentos');return {json:async()=>({brand_key:'Magcom',display_name:'Magcon Instrumentos'})};}};
+ const patched=source.replace('window.VistoriaLibrary={mount,refresh,checkSync};','window.VistoriaLibrary={renameBrand,brandLabel,setup(admin){canRenameBrand=admin;account=subjectNow();files=[{manufacturer:"Magcom"},{manufacturer:"NOVUS"}];},msg:()=>brandLabel("Magcom")};');
+ // Inject status, paint, refresh in the test scope without contacting the production API.
+ vm.runInNewContext(patched.replace('window.VistoriaLibrary={renameBrand','status=m=>capture(m);paint=()=>{};refresh=async()=>{};window.VistoriaLibrary={renameBrand'),{window,navigator:{onLine:true},Date,Map,capture:m=>{message=m;}});
+ const lib=window.VistoriaLibrary;lib.setup(false);await lib.renameBrand('Magcom');assert.equal(calls,0);
+ lib.setup(true);await lib.renameBrand('Magcom');assert.equal(calls,0);assert.match(message,/Já existe/);
+ prompt='Magcon Instrumentos';await lib.renameBrand('Magcom');assert.equal(calls,1);assert.equal(lib.msg(),'Magcon Instrumentos');assert.match(message,/Nome atualizado/);
+});
