@@ -97,6 +97,9 @@ test('cached catalog does not block online PDF preview or download; offline and 
  vm.runInNewContext(instrumented,{window,document,navigator,cache,Blob,Date,clearTimeout(){},setTimeout(){},console,URL:{createObjectURL:()=> 'blob:manual',revokeObjectURL(){}},previewGeneratedPdf:async(b,n,options)=>{assert.equal(b.size,pdf.size);assert.equal(n,manual.name);assert.equal(options.library,true);previews++;}});
  const lib=window.VistoriaLibrary;lib.setHost(root);await lib.refresh(true);
  assert.equal(lib.state().offlineMode,true);assert.equal(lib.state().viewMode,'all');
+ const findEdit=node=>node.className==='lib-brand-edit'?node:(node.children||[]).map(findEdit).find(Boolean);
+ assert.equal(findEdit(nodes.get('#libList')).disabled,false,'Cache local ainda permite editar com sessão online');
+ navigator.onLine=false;lib.paint();assert.equal(findEdit(nodes.get('#libList')).disabled,true,'Sem internet o lápis permanece visível, mas desativado');navigator.onLine=true;lib.paint();
  function findText(node,label){if(node.textContent===label)return node;for(const child of node.children||[]){const found=findText(child,label);if(found)return found;}}
  const preview=findText(nodes.get('#libList'),'Visualizar PDF');const download=findText(nodes.get('#libList'),'Baixar PDF');
  assert.ok(preview);assert.equal(preview.disabled,false);assert.equal(download.disabled,false);
