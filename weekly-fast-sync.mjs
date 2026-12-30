@@ -149,7 +149,10 @@ export function reconcileManagerHours(planned,corrective){
    })};
   }
   const metrics=m.metrics||[];
-  const count=metrics.find(x=>norm(x.label)===norm('Não Programado N° Ordens'));
+  const completed=metrics.find(x=>norm(x.label)===norm('Ordens concluídas'));
+   const verifiedDone=planned.items.filter(x=>C.directTeamDone(x,true)).length;
+   if(completed&&complete&&String(completed.value).trim()!==String(verifiedDone)){completed.value=String(verifiedDone);changes.push({indicator:'Ordens concluídas'});}
+   const count=metrics.find(x=>norm(x.label)===norm('Não Programado N° Ordens'));
   if(count&&String(count.value).trim()!==String(corrective.items.length)){count.value=String(corrective.items.length);changes.push({indicator:'Quantidade de corretivas'});}
   const hours=metrics.find(x=>norm(x.label)===norm('Não Programado HH'));
   if(hours&&correctiveComplete&&parse(hours.value)!==correctiveHH){hours.value=hh(correctiveHH);changes.push({indicator:'HH corretivas'});}
@@ -536,7 +539,7 @@ export async function markWeeklyNotExecuted({unit,rowKey,week,signature,actor,te
   const first=await read();check(first);
   if(offlineExpectedHours!==undefined){const rawHH=val(first.entry[layout.total]),m=rawHH.match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/),actual=m?Number(m[1])*60+Number(m[2])+Number(m[3]||0)/60:rawHH===''?0:NaN;if(!Number.isFinite(actual)||Math.abs(actual-offlineExpectedHours)>0.02)throw Error('Horas da OS alteradas desde o registro offline. Confira antes de justificar.');}
   const variance=varianceOnly?liveVariance(first.entry):null;
-  if(varianceOnly&&(!variance||variance.state==='match'||variance.planned!==expectedPlanned||variance.actual!==expectedActual))throw Error('Horas alteradas ou sem diferença. Atualize a lista antes de justificar.');
+  if(varianceOnly&&(!variance||variance.actual<=0||variance.state==='match'||variance.planned!==expectedPlanned||variance.actual!==expectedActual))throw Error('Horas alteradas ou sem diferença. Atualize a lista antes de justificar.');
   const t=target[0],key=createHash('sha256').update(JSON.stringify([week,t.os,t.tag,t.day,t.description,...(varianceOnly?['difference-hh']:[])])).digest('hex').slice(0,24);
   const line=varianceOnly?C.differenceJustificationPrefix(week,t,variance)+'Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why:'Semana '+week+' | OS '+clean(t.os)+' | '+clean(t.tag)+' | '+clean(t.day)+' | Técnico: '+clean(technician)+(registeredBy?' | Registrado por: '+clean(registeredBy):'')+' | Motivo: '+why;
   const existingText=raw(first.cell).stringValue||'';
