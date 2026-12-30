@@ -1030,3 +1030,25 @@ test('solução manual de conflito usa modo de conferência sem reenvio',async()
  const result=await invoke(makeHandler({auth:async()=>tech,db,hoursSync:async(id,opts)=>{called={id,only:opts.reconcileOnly};return {state:'synced'};}}),'POST',{action:'direct-retry',week:w,id:rosterTestId,reconcile:true});
  assert.equal(result.body.state,'synced');assert.deepEqual(called,{id:rosterTestId,only:true});
 });
+
+test('apontamento seleciona a área ativa do técnico antes de seguir a semana, sem substituir escolha manual ou retorno',()=>{
+ const ui=readFileSync(new URL('./weekly-v2-ui.js',import.meta.url),'utf8');
+ const start=ui.indexOf(' function wdPreferredArea('),end=ui.indexOf(' function sourcePeriod(',start);
+ assert.ok(start>=0&&end>start);
+ const fields=Object.fromEntries(['wdSearch','wdDay','wdArea','wdFilter'].map(id=>[id,{value:'antigo'}]));
+ fields.wdUnit={value:'BV',options:[{value:'BV'},{value:'DW'}],add(o){this.options.push(o);}};
+ const ctx={wdInitialAreaPending:true,mode:'live',weeklyReturnContext:null,direct:null,$:id=>fields[id],wdAreaLabel:u=>u,Option:class{constructor(label,value){this.label=label;this.value=value;}}};
+ vm.createContext(ctx);vm.runInContext(ui.slice(start,end),ctx);
+ const group=(unit,own_tech='Douglas',planned=true,read_only=false)=>({unit,planned,own_tech,read_only,techs:own_tech?[own_tech]:[]});
+ ctx.direct={groups:[group('BV',null),group('DW')]};ctx.wdSelectInitialArea();
+ assert.equal(fields.wdUnit.value,'DW');assert.equal(fields.wdSearch.value,'');
+ fields.wdUnit.value='BV';ctx.wdSelectInitialArea();assert.equal(fields.wdUnit.value,'BV');
+ ctx.wdInitialAreaPending=true;ctx.weeklyReturnContext={unit:'BV'};ctx.wdSelectInitialArea();assert.equal(fields.wdUnit.value,'BV');
+ ctx.weeklyReturnContext=null;ctx.direct={groups:[group('BV',null),group('BVFR/BVO')]};ctx.wdSelectInitialArea();
+ assert.equal(fields.wdUnit.value,'BVFR/BVO');assert.ok(fields.wdUnit.options.some(o=>o.value==='BVFR/BVO'));
+ assert.equal(ctx.wdPreferredArea([group('BV'),group('DW')],'DW'),'DW');
+ assert.equal(ctx.wdPreferredArea([group('BV','[INATIVO] Douglas'),group('DW','Douglas',true,true)],'BV'),'');
+ assert.equal(ctx.wdPreferredArea([group('BV',null)],'BV'),'');
+ assert.match(ui,/direct=data\.direct\|\|null;wdSelectInitialArea\(\);if\(mode==='live'&&!cacheUsed&&followSource\(direct\)\)/);
+ assert.match(ui,/wdInitialAreaPending=!c&&!wdRefreshContext/);
+});
